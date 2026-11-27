@@ -29,6 +29,8 @@ using Patchouli.Host.Composition;
 using Patchouli.Host.Import;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Catalog;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -36,7 +38,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 {
     internal const int LibraryPageSize = 100;
     private static readonly TimeSpan FilterSelectionThrottle = TimeSpan.FromMilliseconds(30);
-    private static readonly TimeSpan RevisionBufferWindow = TimeSpan.FromMilliseconds(20);
+
     private static readonly TimeSpan SidebarEventThrottle = TimeSpan.Zero;
     private static readonly TimeSpan CollectionMembershipThrottle = TimeSpan.FromMilliseconds(50);
     private readonly MainWindowViewModel _main;
@@ -48,7 +50,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     private readonly Subject<Unit> _tagReconcileRequests = new();
     private readonly Subject<Unit> _collectionReconcileRequests = new();
     private readonly Subject<Unit> _collectionMembershipRefreshRequests = new();
-    private readonly SerialDisposable _revisionSubscription = new();
+
     private CancellationTokenSource _pagingSession = new();
     private TaskCompletionSource _refreshCompletion = NewRefreshCompletion(true);
     private LibraryPageQuery? _pageQuery;
@@ -60,7 +62,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     private int _filterSelectionGeneration;
     private bool _sidebarCatalogLoaded;
     private ItemId? _pendingInspectorItemId;
-    private ILibraryRevisionService? _observedLibraryRevisions;
+    private bool _sessionChangesEnabled;
     private CancellationTokenSource? _purgeCancellation;
     private AsyncOperationLifetime? _purgeWorkLifetime;
     internal Func<IItemPurgeService, IItemPurgeService>? ItemPurgeDecorator { get; set; }
@@ -79,7 +81,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             async () => (await _main.ServicesAsync()).Collections);
         Register(Sidebar);
         Register(Inspector);
-        Register(_revisionSubscription);
+
 
         // The sidebar replaces its collection catalog on every reload, so the shell must re-raise
         // the computed context-menu source and visibility flags or the item context menu keeps a
@@ -142,13 +144,15 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             _operationLifetime));
 
         // Rapid selection changes must not stack inspector loads: only the latest selection
-        // resolves, and the inspector pipeline cancels the superseded fetch.
+        // resolves, and the inspector pipeline cancels the superseded fetch. The selected row's
+        // device-local file location resolves in the same latest-wins pipeline: the catalog page
+        // is path-free, so the inspector asks the Host-owned lookup for exactly the selected id.
         Register(ReactiveUiFlow.SubscribeLatest(
             _selectionChangedRequests,
             SidebarEventThrottle,
             _timingScheduler,
             _uiScheduler,
-            token => Inspector.LoadAsync(_pendingInspectorItemId, token),
+            token => LoadInspectorWithLocationAsync(_pendingInspectorItemId, token),
             exception => UnexpectedExceptions.Sink.Report(exception, "library-shell-inspector-load"),
             _operationLifetime));
 
@@ -250,7 +254,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         RemoveSelectedItemsFromCurrentCollectionCommand =
             new AsyncCommand(RemoveSelectedItemsFromCurrentCollectionAsync);
         CreateCollectionCommand = new AsyncCommand(CreateCollectionAsync);
-        RefreshCommand = new AsyncCommand(RefreshItemsAsync);
+        RefreshCommand = new AsyncCommand(async () =>
+        {
+            await _main.RestartSessionChangesAsync();
+            await RefreshItemsAsync();
+        });
         ShowRecentItemsCommand = new AsyncCommand(ShowRecentItemsAsync);
         SwitchToReadingModeCommand = new AsyncCommand(SwitchToReadingModeAsync);
         LookupMetadataBatchCommand = new AsyncCommand(LookupMetadataBatchAsync);
@@ -324,13 +332,18 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     internal void ObserveLibraryRevisions(ILibraryRevisionService? revisions)
     {
-        if (ReferenceEquals(_observedLibraryRevisions, revisions))
+        ObserveSessionChanges(revisions is not null);
+    }
+
+    internal void ObserveSessionChanges(bool enabled)
+    {
+        if (_sessionChangesEnabled == enabled)
         {
             return;
         }
 
-        _revisionSubscription.Disposable = null;
-        if (revisions is null)
+        _sessionChangesEnabled = enabled;
+        if (!enabled)
         {
             // The main window detaches before switching databases: cancel any metadata batch in
             // flight so its completion cannot refresh the grid or editors against the next Library.
@@ -347,39 +360,38 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             _sidebarCatalogLoaded = false;
             Interlocked.Increment(ref _cursorVersion);
             HasMoreItems = false;
-            _observedLibraryRevisions = null;
-            return;
         }
-
-        ILibraryRevisionService observedRevisions = revisions;
-        _observedLibraryRevisions = observedRevisions;
-        IObservable<LibraryChangeSet> changes = Observable
-            .FromEventPattern<LibraryRevisionCommittedEventArgs>(
-                handler => observedRevisions.ChangeCommitted += handler,
-                handler => observedRevisions.ChangeCommitted -= handler)
-            .Select(eventPattern => eventPattern.EventArgs.ChangeSet);
-        _revisionSubscription.Disposable = ReactiveUiFlow.SubscribeBufferedSequential(
-            changes,
-            RevisionBufferWindow,
-            _timingScheduler,
-            _uiScheduler,
-            (batch, cancellationToken) =>
-                ApplyBufferedChangeSetsAsync(observedRevisions, batch, cancellationToken),
-            exception => UnexpectedExceptions.Sink.Report(exception, "library-shell-revision"), _operationLifetime);
     }
 
-    private async Task ApplyBufferedChangeSetsAsync(
-        ILibraryRevisionService revisions,
-        IReadOnlyList<LibraryChangeSet> batch,
-        CancellationToken cancellationToken)
+    internal async Task WaitForVisibleRefreshAsync(CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(revisions, _observedLibraryRevisions))
+        while (_sessionChangesEnabled && IsRefreshingItems)
+        {
+            await CurrentRefreshCompletion.WaitAsync(cancellationToken);
+        }
+    }
+
+    internal async Task ApplySessionChangeAsync(LibraryChangeSet change, CancellationToken cancellationToken)
+    {
+        await WaitForVisibleRefreshAsync(cancellationToken);
+        if (_sessionChangesEnabled)
+        {
+            await ApplyChangeSetAsync(change, cancellationToken);
+        }
+    }
+
+    internal async Task RefreshForSessionChangeAsync(CancellationToken cancellationToken)
+    {
+        await WaitForVisibleRefreshAsync(cancellationToken);
+        if (!_sessionChangesEnabled)
         {
             return;
         }
 
-        await ApplyChangeSetAsync(MergeChangeSets(batch), cancellationToken);
+        _sidebarCatalogLoaded = false;
+        await RefreshItemsCoreAsync(cancellationToken);
+        await ReconcileTagsAfterCommittedChangeAsync(cancellationToken);
+        await ReconcileCollectionsAfterCommittedChangeAsync(cancellationToken);
     }
 
     internal static LibraryChangeSet MergeChangeSets(IReadOnlyList<LibraryChangeSet> changeSets)
@@ -401,6 +413,26 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     }
 
     [ObservableProperty] public partial string LibraryName { get; set; } = "我的书库";
+
+    [ExcludeFromDerivedGeneration] public bool CanUseLocalLibrary => !_main.IsRemoteSession;
+
+    internal void NotifyRemoteContextChanged()
+    {
+        Raise(nameof(CanUseLocalLibrary));
+    }
+
+    internal void ClearForRemoteSession()
+    {
+        Interlocked.Increment(ref _pagingGeneration);
+        _pagingSession.Cancel();
+        _pageQuery = null;
+        _nextPageCursor = null;
+        HasMoreItems = false;
+        Items.Clear();
+        SelectedItems.Clear();
+        SelectedItem = null;
+        LibraryName = "远程书库";
+    }
 
     public LibrarySidebarViewModel Sidebar { get; }
     public ItemInspectorViewModel Inspector { get; }
@@ -1065,6 +1097,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 ? new HashSet<string>(_librarySelectionIds ?? [], StringComparer.Ordinal)
                 : SelectedItems.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
             HostServices services = await _main.ServicesAsync();
+            await _main.AwaitLibraryChangeBaselineAsync(refreshToken);
+            refreshToken.ThrowIfCancellationRequested();
             // Microsoft.Data.Sqlite executes synchronously under the async facade, so the database
             // reads run on a thread-pool thread to keep scope switching responsive.
             Result<LibraryMetadata> library = await Task.Run(
@@ -1123,8 +1157,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 _metadataSearch,
                 _main.LibraryGeneration,
                 pagingGeneration);
+            // The active list has one code path: the session's catalog use case (ADR 0058) —
+            // in-process for a local session, pass-through for a future remote one. The trash
+            // scope keeps the legacy read-model query until its own migration slice.
+            ILibraryUseCases useCases = await _main.UseCasesAsync();
             LibraryVisiblePage page = await Task.Run(
-                () => FetchVisiblePageAsync(services, pageQuery, null, refreshToken), refreshToken);
+                () => FetchVisiblePageAsync(services, useCases, pageQuery, null, refreshToken), refreshToken);
 
             refreshToken.ThrowIfCancellationRequested();
             if (pagingGeneration != Volatile.Read(ref _pagingGeneration) ||
@@ -1149,7 +1187,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 _sidebarCatalogLoaded = true;
             }
 
-            List<LibraryItemViewModel> refreshedItems = page.Rows.Select(CreateItemViewModel).ToList();
+            List<LibraryItemViewModel> refreshedItems = CreateItemViewModels(page);
             Dictionary<string, LibraryItemViewModel> existingById =
                 Items.ToDictionary(item => item.ItemId, StringComparer.Ordinal);
             for (int index = 0; index < refreshedItems.Count; index++)
@@ -1157,18 +1195,28 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 LibraryItemViewModel replacement = refreshedItems[index];
                 if (existingById.TryGetValue(replacement.ItemId, out LibraryItemViewModel? existing))
                 {
-                    existing.ApplyRow(page.Rows[index]);
+                    if (page.CatalogItems is not null)
+                    {
+                        existing.ApplyCatalogItem(page.CatalogItems[index]);
+                    }
+                    else
+                    {
+                        existing.ApplyRow(page.TrashRows![index]);
+                    }
+
                     refreshedItems[index] = existing;
                 }
             }
 
+            // After the row application, one pass fills the resolved device-local file names
+            // for the rows that asked for them (a visible File column).
+            ApplyLocalFileLocations(page, refreshedItems);
             SortRefreshedItems(refreshedItems);
             Items = new ObservableCollection<LibraryItemViewModel>(refreshedItems);
-            RecentItems = new ObservableCollection<string>(isTrashScope ? [] : page.Rows.Select(row => row.Title));
-            RecentDocuments = new ObservableCollection<string>(isTrashScope
+            RecentItems = new ObservableCollection<string>(isTrashScope || page.CatalogItems is null
                 ? []
-                : page.Rows.Where(row => !string.IsNullOrWhiteSpace(row.LinkedFileName))
-                    .Select(row => row.LinkedFileName!));
+                : page.CatalogItems.Select(static item => item.Title));
+            RecentDocuments = new ObservableCollection<string>(BuildRecentDocumentNames(page));
             _pageQuery = pageQuery;
             _nextPageCursor = page.NextCursor;
             Interlocked.Increment(ref _cursorVersion);
@@ -1278,8 +1326,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         try
         {
             HostServices services = await _main.ServicesAsync();
+            // The active list keeps its single code path: the session's catalog use case owns the
+            // worker boundary, so the shell only captures inputs, awaits and applies.
+            ILibraryUseCases useCases = await _main.UseCasesAsync();
             LibraryVisiblePage page = await Task.Run(
-                () => FetchVisiblePageAsync(services, query, cursor, pageToken), pageToken);
+                () => FetchVisiblePageAsync(services, useCases, query, cursor, pageToken), pageToken);
             pageToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(query, _pageQuery) ||
                 query.PagingGeneration != Volatile.Read(ref _pagingGeneration) ||
@@ -1289,34 +1340,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             }
 
             HashSet<string> presentIds = Items.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
-            foreach (LibraryItemRow row in page.Rows)
-            {
-                if (!presentIds.Add(row.ItemId.ToString()))
-                {
-                    continue;
-                }
-
-                LibraryItemViewModel addedItem = CreateItemViewModel(row);
-                if (HasActiveSort)
-                {
-                    // The already-loaded rows are in sort order, so each new row lands at its
-                    // sorted position and the whole list stays ordered.
-                    Items.Insert(FindSortedInsertIndex(addedItem), addedItem);
-                }
-                else
-                {
-                    Items.Add(addedItem);
-                }
-
-                if (!query.IsTrashScope)
-                {
-                    RecentItems.Add(row.Title);
-                    if (!string.IsNullOrWhiteSpace(row.LinkedFileName))
-                    {
-                        RecentDocuments.Add(row.LinkedFileName);
-                    }
-                }
-            }
+            AppendVisiblePage(page, presentIds);
 
             _nextPageCursor = page.NextCursor;
             Interlocked.Increment(ref _cursorVersion);
@@ -1336,29 +1360,246 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    private static async Task<LibraryVisiblePage> FetchVisiblePageAsync(
+    /// <summary>
+    /// Fetches one visible page. The active scope goes through the session's catalog use case
+    /// (issue #84: in-process for a local session, pass-through for a future remote one); the
+    /// trash scope keeps the legacy read-model query. When the File column is visible, the
+    /// page's ids also resolve through the device-local file location lookup — with the default
+    /// columns no such extra query is made, and the active list never has a second paging path.
+    /// </summary>
+    private async Task<LibraryVisiblePage> FetchVisiblePageAsync(
         HostServices services,
+        ILibraryUseCases useCases,
         LibraryPageQuery query,
         LibraryItemCursor? after,
         CancellationToken cancellationToken)
     {
-        Result<LibraryItemPage> result = query.IsTrashScope
-            ? await services.LibraryItems.ListTrashedRowsAsync(LibraryPageSize, after, cancellationToken)
-            : await services.LibraryItems.ListRowsAsync(
+        if (query.IsTrashScope)
+        {
+            Result<LibraryItemPage> trashed =
+                await services.LibraryItems.ListTrashedRowsAsync(LibraryPageSize, after, cancellationToken);
+            if (trashed.IsFailure)
+            {
+                throw new InvalidOperationException(trashed.ErrorMessage);
+            }
+
+            return new LibraryVisiblePage(trashed.Value.Rows, null, trashed.Value.NextCursor,
+                trashed.Value.HasMore, null);
+        }
+
+        Result<LibraryCatalogPage> browsed = await useCases.Catalog.BrowseItemsAsync(
+            new LibraryCatalogBrowseRequest(
                 LibraryPageSize,
                 after,
                 query.RequiredTags.Count == 0 ? null : query.RequiredTags,
                 query.RequiredCollectionId,
                 query.NoTagSelected,
-                query.MetadataSearch,
-                cancellationToken);
-        if (result.IsFailure)
+                query.MetadataSearch),
+            cancellationToken);
+        if (browsed.IsFailure)
         {
-            throw new InvalidOperationException(result.ErrorMessage);
+            throw new InvalidOperationException(browsed.ErrorMessage);
         }
 
-        LibraryItemPage page = result.Value;
-        return new LibraryVisiblePage(page.Rows, page.NextCursor, page.HasMore);
+        LibraryCatalogPage page = browsed.Value;
+        IReadOnlyDictionary<ItemId, LocalFileLocation>? localFiles = null;
+        if (ShowFileColumn && page.Items.Count > 0)
+        {
+            Result<IReadOnlyDictionary<ItemId, LocalFileLocation>> located = await services.LocalFileLocations
+                .LocateAsync(page.Items.Select(static item => item.ItemId).ToArray(), cancellationToken);
+            // A failed auxiliary lookup leaves the column blank rather than failing the page:
+            // the catalog rows themselves are complete.
+            localFiles = located.IsSuccess ? located.Value : null;
+        }
+
+        return new LibraryVisiblePage(null, page.Items, page.NextCursor, page.HasMore, localFiles);
+    }
+
+    /// <summary>Appends a fetched page's rows, keeping the active sort order and the recent lists.</summary>
+    private void AppendVisiblePage(LibraryVisiblePage page, HashSet<string> presentIds)
+    {
+        if (page.CatalogItems is { } catalogItems)
+        {
+            foreach (LibraryCatalogItem row in catalogItems)
+            {
+                if (!presentIds.Add(row.ItemId.ToString()))
+                {
+                    continue;
+                }
+
+                LibraryItemViewModel addedItem = CreateItemViewModel(row);
+                ApplyLocalFileLocations(page, [addedItem]);
+                InsertLoadedItem(addedItem);
+                RecentItems.Add(row.Title);
+                if (!string.IsNullOrWhiteSpace(addedItem.FileName))
+                {
+                    RecentDocuments.Add(addedItem.FileName);
+                }
+            }
+
+            return;
+        }
+
+        foreach (LibraryItemRow row in page.TrashRows!)
+        {
+            if (!presentIds.Add(row.ItemId.ToString()))
+            {
+                continue;
+            }
+
+            InsertLoadedItem(CreateItemViewModel(row));
+        }
+    }
+
+    /// <summary>Inserts one committed row at the position dictated by the active sort, or appends it.</summary>
+    private void InsertLoadedItem(LibraryItemViewModel addedItem)
+    {
+        if (HasActiveSort)
+        {
+            // The already-loaded rows are in sort order, so each new row lands at its
+            // sorted position and the whole list stays ordered.
+            Items.Insert(FindSortedInsertIndex(addedItem), addedItem);
+        }
+        else
+        {
+            Items.Add(addedItem);
+        }
+    }
+
+    private List<LibraryItemViewModel> CreateItemViewModels(LibraryVisiblePage page)
+    {
+        return page.CatalogItems is { } catalogItems
+            ? catalogItems.Select(CreateItemViewModel).ToList()
+            : page.TrashRows!.Select(CreateItemViewModel).ToList();
+    }
+
+    /// <summary>
+    /// Applies the page's resolved device-local file locations to the given rows. The catalog
+    /// page itself stays path-free; a null map means no consumer asked for locations.
+    /// </summary>
+    private static void ApplyLocalFileLocations(LibraryVisiblePage page,
+        IReadOnlyList<LibraryItemViewModel> targets)
+    {
+        if (page.LocalFiles is not { } localFiles)
+        {
+            return;
+        }
+
+        foreach (LibraryItemViewModel target in targets)
+        {
+            if (ParseItemIdOrNull(target.ItemId) is { } itemId &&
+                localFiles.TryGetValue(itemId, out LocalFileLocation? location))
+            {
+                target.ApplyLocalFileLocation(location.FileName, location.SourcePath);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Recent document names from the page's resolved local locations, in page order. Without a
+    /// resolved map (File column hidden) this stays empty — no extra query is made for it.
+    /// </summary>
+    private static IEnumerable<string> BuildRecentDocumentNames(LibraryVisiblePage page)
+    {
+        return page.CatalogItems is { } catalogItems && page.LocalFiles is { } localFiles
+            ? catalogItems
+                .Where(item => localFiles.TryGetValue(item.ItemId, out LocalFileLocation? location) &&
+                               !string.IsNullOrWhiteSpace(location.FileName))
+                .Select(item => localFiles[item.ItemId].FileName)
+            : [];
+    }
+
+    /// <summary>
+    /// Loads the inspector for the selected row, then resolves that row's device-local file
+    /// location — the selected-row consumer of the Host-owned lookup (ADR 0058). The catalog
+    /// page is path-free, so the path is resolved for exactly the selected id, latest-wins.
+    /// </summary>
+    private async Task LoadInspectorWithLocationAsync(ItemId? itemId, CancellationToken cancellationToken)
+    {
+        await Inspector.LoadAsync(itemId, cancellationToken);
+        await ResolveSelectedFileLocationAsync(cancellationToken);
+    }
+
+    private async Task ResolveSelectedFileLocationAsync(CancellationToken cancellationToken)
+    {
+        LibraryItemViewModel? selected = SelectedItem;
+        if (selected is null || !string.IsNullOrWhiteSpace(selected.SourcePath) ||
+            ParseItemIdOrNull(selected.ItemId) is not { } selectedId)
+        {
+            return;
+        }
+
+        HostServices services = await _main.ServicesAsync();
+        int generation = _main.LibraryGeneration;
+        Result<IReadOnlyDictionary<ItemId, LocalFileLocation>> located = await Task.Run(
+            () => services.LocalFileLocations.LocateAsync([selectedId], cancellationToken), cancellationToken);
+        if (!_main.IsCurrentLibraryContext(services, generation) || located.IsFailure)
+        {
+            // An unavailable lookup leaves the inspector path blank; the row itself stays intact.
+            return;
+        }
+
+        if (located.Value.TryGetValue(selectedId, out LocalFileLocation? location) &&
+            ReferenceEquals(selected, SelectedItem))
+        {
+            selected.ApplyLocalFileLocation(location.FileName, location.SourcePath);
+            Raise(nameof(InspectorPath));
+        }
+    }
+
+    /// <summary>
+    /// Resolves the device-local file locations an explicit OCR/open action needs, applying them
+    /// to the rows so the enqueue gate sees fresh paths. Only rows whose path is still unknown
+    /// are looked up, in bounded chunks; a failed lookup aborts the action explicitly.
+    /// </summary>
+    private async Task<Dictionary<string, LocalFileLocation>?> ResolveActionFileLocationsAsync(
+        IReadOnlyList<LibraryItemViewModel> items)
+    {
+        ItemId[] unresolved = items
+            .Where(item => string.IsNullOrWhiteSpace(item.SourcePath))
+            .Select(item => ParseItemIdOrNull(item.ItemId))
+            .OfType<ItemId>()
+            .Distinct()
+            .ToArray();
+        if (unresolved.Length == 0)
+        {
+            return new Dictionary<string, LocalFileLocation>(StringComparer.Ordinal);
+        }
+
+        HostServices services = await _main.ServicesAsync();
+        int generation = _main.LibraryGeneration;
+        Dictionary<string, LocalFileLocation> locations = new(StringComparer.Ordinal);
+        foreach (ItemId[] chunk in unresolved.Chunk(LocalFileLocationLimits.MaxItemIds))
+        {
+            Result<IReadOnlyDictionary<ItemId, LocalFileLocation>> located =
+                await Task.Run(() => services.LocalFileLocations.LocateAsync(chunk));
+            if (!_main.IsCurrentLibraryContext(services, generation))
+            {
+                return null;
+            }
+
+            if (located.IsFailure)
+            {
+                _main.ReportError($"无法确定所选题录的本地文件位置：{located.ErrorMessage}");
+                return null;
+            }
+
+            foreach (KeyValuePair<ItemId, LocalFileLocation> pair in located.Value)
+            {
+                locations[pair.Key.ToString()] = pair.Value;
+            }
+        }
+
+        foreach (LibraryItemViewModel item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item.SourcePath) &&
+                locations.TryGetValue(item.ItemId, out LocalFileLocation? location))
+            {
+                item.ApplyLocalFileLocation(location.FileName, location.SourcePath);
+            }
+        }
+
+        return locations;
     }
 
     private async Task<IReadOnlyList<string>> LoadPinnedTagsAsync(
@@ -2297,6 +2538,36 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             hasOcrText: row.HasOcrText);
     }
 
+    /// <summary>
+    /// Creates a row from the path-free catalog page (issue #84). The file columns stay empty
+    /// here on purpose: the device-local lookup fills them only for rows that are actually
+    /// being displayed with the File column visible, selected, or acted on.
+    /// </summary>
+    private LibraryItemViewModel CreateItemViewModel(LibraryCatalogItem item)
+    {
+        return new LibraryItemViewModel(
+            item.ItemId.ToString(),
+            item.Title,
+            item.ItemType,
+            item.Authors,
+            item.Year ?? "",
+            item.PublicationTitle ?? "",
+            item.Publisher,
+            item.DocumentInstanceId?.ToString(),
+            null,
+            "",
+            "",
+            item.PageCount,
+            item.SearchUnitCount,
+            item.IndexStatus,
+            RunOcrForItemAsync,
+            EditMetadataForItemAsync,
+            ViewPdfForItemAsync,
+            createdAt: item.CreatedAt,
+            primaryDocumentOcrIndexState: item.PrimaryDocumentOcrIndexState,
+            hasOcrText: item.HasOcrText);
+    }
+
     private void InsertItemByCreatedAt(LibraryItemViewModel item)
     {
         int insertAt = Items.Count;
@@ -2385,26 +2656,45 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return RunOcrForItemsAsync(items, OcrQueuePriority.BatchCollection, "所选题录 OCR");
     }
 
-    private Task RunQuickFillOcrAsync()
+    private async Task RunQuickFillOcrAsync()
     {
         IReadOnlyList<LibraryItemViewModel> candidates = SelectQuickFillOcrCandidates(Items);
         if (candidates.Count == 0)
         {
             _main.Report("当前筛选结果中没有可快速补全 OCR 的文献。");
-            return Task.CompletedTask;
+            return;
         }
 
-        return RunOcrForItemsAsync(candidates, OcrQueuePriority.BatchCollection, "快速补全 OCR");
+        // The candidate filter is path-free; the batch gate resolves the local documents, so
+        // quick fill only offers rows that actually have a usable local file.
+        if (await ResolveActionFileLocationsAsync(candidates) is null)
+        {
+            return;
+        }
+
+        List<LibraryItemViewModel> withLocalFile = candidates
+            .Where(item => !string.IsNullOrWhiteSpace(item.SourcePath))
+            .ToList();
+        if (withLocalFile.Count == 0)
+        {
+            _main.Report("当前筛选结果中没有可快速补全 OCR 的文献。");
+            return;
+        }
+
+        await RunOcrForItemsAsync(withLocalFile, OcrQueuePriority.BatchCollection, "快速补全 OCR");
     }
 
+    /// <summary>
+    /// OCR-eligible loaded rows: path-free by design (issue #84) — a document id is enough to
+    /// try; the local document source is resolved by the action that actually enqueues.
+    /// </summary>
     internal static IReadOnlyList<LibraryItemViewModel> SelectQuickFillOcrCandidates(
         IEnumerable<LibraryItemViewModel> items)
     {
         return items.Where(static item =>
                 !item.HasOcrText &&
                 item.OcrIndexState != PrimaryDocumentOcrIndexState.OcrRunning &&
-                !string.IsNullOrWhiteSpace(item.DocumentInstanceId) &&
-                !string.IsNullOrWhiteSpace(item.SourcePath))
+                !string.IsNullOrWhiteSpace(item.DocumentInstanceId))
             .ToArray();
     }
 
@@ -2419,12 +2709,19 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         IsBusy = true;
         Raise(nameof(InspectorStatus));
         LibraryItemViewModel[] selected = items.ToArray();
-        OcrEnqueueItem[] enqueueItems = selected
-            .Select(item => new OcrEnqueueItem(item.Title, item.DocumentInstanceId, item.SourcePath, item.ItemId))
-            .ToArray();
         string minerUToken = MinerUToken;
         try
         {
+            // The catalog rows are path-free: an explicit OCR action resolves the device-local
+            // document sources for exactly the rows it enqueues before building the batch.
+            if (await ResolveActionFileLocationsAsync(selected) is null)
+            {
+                return;
+            }
+
+            OcrEnqueueItem[] enqueueItems = selected
+                .Select(item => new OcrEnqueueItem(item.Title, item.DocumentInstanceId, item.SourcePath, item.ItemId))
+                .ToArray();
             string documentEngine = _main.AppOptions.OcrEngines.EngineFor(OcrScope.Document);
             HostServices services = await _main.ServicesAsync();
             int generation = _main.LibraryGeneration;
@@ -2509,7 +2806,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             Raise(nameof(InspectorStatus));
             if (summary.Queue is not null)
             {
-                _main.OcrQueue.ObserveQueue(summary.Queue);
+                _main.OcrQueue.ObserveQueue((await _main.UseCasesAsync()).OcrQueue);
             }
 
             await _main.OcrQueue.RefreshAsync();
@@ -3136,10 +3433,18 @@ internal sealed record LibraryPageQuery(
     int LibraryGeneration,
     int PagingGeneration);
 
+/// <summary>
+/// One fetched page for the shell. The active scope carries the catalog use case's path-free
+/// items plus the optional device-local file locations resolved for a visible File column; the
+/// trash scope keeps the legacy read-model rows until its own migration slice. Exactly one of
+/// the two row lists is non-null.
+/// </summary>
 internal sealed record LibraryVisiblePage(
-    IReadOnlyList<LibraryItemRow> Rows,
+    IReadOnlyList<LibraryItemRow>? TrashRows,
+    IReadOnlyList<LibraryCatalogItem>? CatalogItems,
     LibraryItemCursor? NextCursor,
-    bool HasMore);
+    bool HasMore,
+    IReadOnlyDictionary<ItemId, LocalFileLocation>? LocalFiles);
 
 internal sealed record MetadataLookupOutcome(
     bool IsSuccess,
@@ -3422,5 +3727,36 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
         IndexStatus = row.IndexStatus;
         HasOcrText = row.HasOcrText;
         ApplyPrimaryDocumentOcrIndexState(row.PrimaryDocumentOcrIndexState);
+    }
+
+    /// <summary>
+    /// Replaces the domain fields from a path-free catalog row (issue #84). The file columns
+    /// reset to unknown: the catalog page cannot know them, and the device-local lookup is the
+    /// only source allowed to fill them for rows actually displayed or acted on.
+    /// </summary>
+    public void ApplyCatalogItem(LibraryCatalogItem item)
+    {
+        Title = item.Title;
+        ItemType = item.ItemType;
+        Authors = item.Authors;
+        Year = item.Year ?? "";
+        PublicationTitle = item.PublicationTitle ?? "";
+        Publisher = item.Publisher;
+        DocumentInstanceId = item.DocumentInstanceId?.ToString();
+        FileAssetId = null;
+        FileName = "";
+        SourcePath = "";
+        PageCount = item.PageCount;
+        SearchUnitCount = item.SearchUnitCount;
+        IndexStatus = item.IndexStatus;
+        HasOcrText = item.HasOcrText;
+        ApplyPrimaryDocumentOcrIndexState(item.PrimaryDocumentOcrIndexState);
+    }
+
+    /// <summary>Applies one device-local file location resolved by the Host-owned lookup.</summary>
+    public void ApplyLocalFileLocation(string fileName, string sourcePath)
+    {
+        FileName = fileName;
+        SourcePath = sourcePath;
     }
 }

@@ -11,6 +11,11 @@ using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Documents;
 using Patchouli.Core.View;
+using Patchouli.UseCases.Citations;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Catalog;
+using Patchouli.UseCases.Import;
+using Patchouli.UseCases.Browse;
 
 namespace Patchouli.Mcp;
 
@@ -22,11 +27,48 @@ namespace Patchouli.Mcp;
 /// </summary>
 public sealed partial class McpCommandService
 {
-    private readonly IMcpReadApi _read;
-    private readonly IMcpWriteApi _write;
-    private readonly IBiblatexImportService _biblatex;
-    private readonly IItemService _items;
-    private readonly IVersionedEvidenceReader _evidenceReader;
+    private readonly IMcpReadApi? _legacyRead;
+    private readonly IMcpWriteApi? _legacyWrite;
+    private readonly IBiblatexImportService? _legacyBiblatex;
+    private readonly IItemService? _legacyItems;
+    private readonly IVersionedEvidenceReader? _legacyEvidence;
+    private IMcpReadApi _read => _legacyRead ?? throw new InvalidOperationException("Legacy read is unavailable.");
+
+    private IMcpWriteApi _write =>
+        _legacyWrite ?? throw new InvalidOperationException("Legacy writes are unavailable.");
+
+    private IBiblatexImportService _biblatex =>
+        _legacyBiblatex ?? throw new InvalidOperationException("Legacy bibliography is unavailable.");
+
+    private IItemService _items => _legacyItems ?? throw new InvalidOperationException("Legacy items are unavailable.");
+
+    private IVersionedEvidenceReader _evidenceReader =>
+        _legacyEvidence ?? throw new InvalidOperationException("Legacy evidence is unavailable.");
+
+    private readonly McpCitationUseCaseAdapter? _citationUseCases;
+    private readonly ILibraryImportUseCases? _imports;
+    private readonly ILibraryCatalogUseCases? _catalog;
+    private readonly bool _useCasesOnly;
+    private readonly ILibraryBrowseUseCases? _browse;
+    private readonly UseCases.ItemRead.ILibraryItemReadUseCases? _itemRead;
+    private readonly bool _itemReadAdvertised = true;
+    private readonly McpDocumentPageReadAdapter? _documentPageRead;
+    private readonly bool _documentPageReadAdvertised = true;
+    private readonly UseCases.ItemWrite.ILibraryItemWriteUseCases? _itemWrite;
+    private readonly bool _itemWriteAdvertised = true;
+    private readonly UseCases.Documents.IPageContentUseCases? _pageContent;
+    private readonly bool _pageWriteAdvertised = true;
+    private readonly UseCases.Documents.IDocumentMapReadUseCases? _documentMapRead;
+    private readonly McpTranslationReadAdapter? _translationRead;
+    private readonly bool _mapReadAdvertised = true;
+    private readonly bool _translationReadAdvertised = true;
+    private readonly UseCases.Resources.IStyleReadUseCases? _styleRead;
+    private readonly UseCases.Resources.ILibraryAggregateReadUseCases? _libraryAggregateRead;
+    private readonly bool _styleReadAdvertised = true;
+    private readonly bool _aggregateReadAdvertised = true;
+    private readonly UseCases.Resources.ILegacyBibReadUseCases? _legacyBibRead;
+    private readonly bool _legacyBibReadAdvertised = true;
+    private readonly bool _browseAdvertised = true;
     private readonly IMcpOcrRunsApi? _ocrRuns;
     private readonly bool _exposeLibraryTags;
     private readonly bool _exposeLibraryCollections;
@@ -42,8 +84,8 @@ public sealed partial class McpCommandService
     private readonly IMcpPluginApi? _pluginApi;
     private readonly Func<CancellationToken, Task<McpServerSettings>>? _permissionSettings;
 
-    public McpCommandService(IMcpReadApi read, IMcpWriteApi write, IBiblatexImportService biblatex,
-        IItemService items, IVersionedEvidenceReader evidenceReader,
+    public McpCommandService(IMcpReadApi? read, IMcpWriteApi? write, IBiblatexImportService? biblatex,
+        IItemService? items, IVersionedEvidenceReader? evidenceReader,
         bool exposeLibraryTags = true, bool exposeLibraryCollections = true,
         IMcpOcrRunsApi? ocrRuns = null, bool putEnabled = true, bool sendEnabled = true,
         Func<CancellationToken, Task<McpServerSettings>>? permissionSettings = null,
@@ -52,13 +94,37 @@ public sealed partial class McpCommandService
         IMcpOcrCommandApi? ocrCommands = null, IMcpTranslationRunsApi? translationRuns = null,
         IMcpMetadataRunsApi? metadataRuns = null,
         IMcpImplementationCatalogApi? implementationCatalog = null,
-        IMcpPluginApi? pluginApi = null)
+        IMcpPluginApi? pluginApi = null,
+        ICitationUseCases? citations = null, ILibraryImportUseCases? imports = null,
+        ILibraryCatalogUseCases? catalog = null, ILibraryBrowseUseCases? browse = null,
+        UseCases.ItemRead.ILibraryItemReadUseCases? itemRead = null,
+        UseCases.Documents.IDocumentPageReadUseCases? documentPageRead = null,
+        UseCases.ItemWrite.ILibraryItemWriteUseCases? itemWrite = null,
+        UseCases.Documents.IDocumentMapReadUseCases? documentMapRead = null,
+        UseCases.Documents.ITranslationReadUseCases? translationRead = null,
+        UseCases.Resources.IStyleReadUseCases? styleRead = null,
+        UseCases.Resources.ILibraryAggregateReadUseCases? libraryAggregateRead = null,
+        UseCases.Documents.IPageContentUseCases? pageContent = null,
+        UseCases.Resources.ILegacyBibReadUseCases? legacyBibRead = null)
     {
-        _read = read;
-        _write = write;
-        _biblatex = biblatex;
-        _items = items;
-        _evidenceReader = evidenceReader;
+        _legacyRead = read;
+        _imports = imports;
+        _catalog = catalog;
+        _browse = browse;
+        _itemRead = itemRead;
+        _itemWrite = itemWrite;
+        _pageContent = pageContent;
+        _legacyBibRead = legacyBibRead;
+        _documentMapRead = documentMapRead;
+        _styleRead = styleRead;
+        _libraryAggregateRead = libraryAggregateRead;
+        _translationRead = translationRead is null ? null : new McpTranslationReadAdapter(translationRead);
+        _documentPageRead = documentPageRead is null ? null : new McpDocumentPageReadAdapter(documentPageRead);
+        _citationUseCases = citations is null ? null : new McpCitationUseCaseAdapter(citations);
+        _legacyWrite = write;
+        _legacyBiblatex = biblatex;
+        _legacyItems = items;
+        _legacyEvidence = evidenceReader;
         _ocrRuns = ocrRuns;
         _exposeLibraryTags = exposeLibraryTags;
         _exposeLibraryCollections = exposeLibraryCollections;
@@ -74,6 +140,34 @@ public sealed partial class McpCommandService
         _pluginApi = pluginApi;
         _permissionSettings = permissionSettings;
         _actions = CreateActionRegistry();
+    }
+
+    /// <summary>Delivered contracts only. No local legacy graph is created for a remote Library.</summary>
+    public McpCommandService(ILibraryUseCases useCases, bool exposeLibraryTags = true,
+        bool exposeLibraryCollections = true,
+        bool putEnabled = true, bool sendEnabled = true, bool addEnabled = true,
+        Func<CancellationToken, Task<McpServerSettings>>? permissionSettings = null)
+        : this(null, null, null, null, null, exposeLibraryTags, exposeLibraryCollections,
+            putEnabled: putEnabled, sendEnabled: sendEnabled, addEnabled: addEnabled,
+            permissionSettings: permissionSettings,
+            citations: useCases.Citations, imports: useCases.Import, catalog: useCases.Catalog, browse: useCases.Browse,
+            itemRead: useCases.ItemRead, documentPageRead: useCases.DocumentPageRead, itemWrite: useCases.ItemWrite,
+            documentMapRead: useCases.DocumentMapRead, translationRead: useCases.TranslationRead,
+            styleRead: useCases.StyleRead, libraryAggregateRead: useCases.LibraryAggregateRead,
+            pageContent: useCases.PageContent, legacyBibRead: useCases.LegacyBibRead)
+    {
+        _useCasesOnly = true;
+        _browseAdvertised = useCases.Capabilities.ItemBrowse;
+        _itemReadAdvertised = useCases.Capabilities.ItemRead;
+        _documentPageReadAdvertised = LibraryDataDelivery.DocumentPageRead(useCases);
+        _itemWriteAdvertised = LibraryDataDelivery.ItemWrite(useCases);
+        _pageWriteAdvertised = LibraryDataDelivery.PageContent(useCases);
+        _legacyBibReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.LegacyBibRead;
+        _mapReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.DocumentMapRead;
+        _styleReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.StyleRead;
+        _aggregateReadAdvertised =
+            useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.LibraryAggregateRead;
+        _translationReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.TranslationRead;
     }
 
     public const int MaxLimit = 50;
@@ -108,6 +202,22 @@ public sealed partial class McpCommandService
     public async Task<McpCommandResult<McpFindMeta, object>> FindAsync(McpFindRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (_browse is not null)
+        {
+            McpCommandResult<McpFindMeta, object>?
+                delivered = await FindDeliveredItemsAsync(request, cancellationToken);
+            if (delivered is not null)
+            {
+                return WithLegacyWarnings(delivered, [request.In], new McpFindMeta("lib:0", 0, 0, 0));
+            }
+        }
+
+        if (_useCasesOnly)
+        {
+            return McpCommandResult<McpFindMeta, object>.Fail(McpErrorCode.Unavailable,
+                "capability_unavailable: This find scope is not delivered remotely.");
+        }
+
         string? original = request.In;
         McpFindRequest normalized = request with { In = original is null ? null : McpResourceUris.Normalize(original) };
         return WithLegacyWarnings(await FindCoreAsync(normalized, cancellationToken), [original],
@@ -117,6 +227,54 @@ public sealed partial class McpCommandService
     public async Task<McpCommandResult<McpFetchMeta, McpFetchResult>> FetchAsync(McpFetchRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (_useCasesOnly && !_mapReadAdvertised && request.Uris?.Any(IsMapFetchUri) == true)
+        {
+            return RejectedDataFetch("capability_unavailable: Document map reads are not delivered by this session.");
+        }
+
+        if (_useCasesOnly && !_translationReadAdvertised && request.Uris?.Any(IsTranslationFetchUri) == true)
+        {
+            return RejectedDataFetch(
+                "capability_unavailable: Translation status/content reads are not delivered by this session.");
+        }
+
+        if (_useCasesOnly && !_styleReadAdvertised && request.Uris?.Any(IsStyleFetchUri) == true)
+        {
+            return RejectedDataFetch("capability_unavailable: Style resource reads are not delivered by this session.");
+        }
+
+        if (_useCasesOnly && !_aggregateReadAdvertised && request.Uris?.Any(IsLibraryFetchUri) == true)
+        {
+            return RejectedDataFetch(
+                "capability_unavailable: Library aggregate reads are not delivered by this session.");
+        }
+
+        if (_useCasesOnly && !_legacyBibReadAdvertised && request.Uris?.Any(IsLegacyBibFetchUri) == true)
+        {
+            return RejectedDataFetch(
+                "capability_unavailable: Obsolete BibLaTeX reads are not delivered by this session.");
+        }
+
+        // Reject these undelivered scopes BEFORE FetchCore can ask catalog/descriptor/transport for state.
+        if (_useCasesOnly && !_documentPageReadAdvertised && request.Uris is { } uris && uris.Any(IsPageReadUri))
+        {
+            return RejectedDataFetch(
+                "capability_unavailable: Committed texts and page navigation are not delivered by this session.");
+        }
+
+        if (_useCasesOnly && !_itemReadAdvertised && request.Uris?.Any(IsItemWriteUri) == true)
+        {
+            return RejectedDataFetch("capability_unavailable: Item YAML fetch is not delivered by this session.");
+        }
+
+        if (_useCasesOnly && !_itemReadAdvertised && !_documentPageReadAdvertised && !_mapReadAdvertised &&
+            !_translationReadAdvertised && !_styleReadAdvertised && !_aggregateReadAdvertised &&
+            !_legacyBibReadAdvertised)
+        {
+            return McpCommandResult<McpFetchMeta, McpFetchResult>.Fail(McpErrorCode.Unavailable,
+                "capability_unavailable: Item YAML fetch is not delivered by this session.");
+        }
+
         return WithLegacyWarnings(await FetchCoreAsync(request, cancellationToken), request.Uris ?? [],
             new McpFetchMeta("lib:0"));
     }
@@ -124,6 +282,27 @@ public sealed partial class McpCommandService
     public async Task<McpCommandResult<McpPutMeta, McpPutResult>> PutAsync(McpPutRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (_useCasesOnly && !(IsItemWriteUri(request.Uri) && _itemWriteAdvertised) &&
+            !(IsSourcePagePutUri(request.Uri) && _pageWriteAdvertised))
+        {
+            McpErrorCode code = _putEnabled ? McpErrorCode.Unavailable : McpErrorCode.PermissionDenied;
+            string detail = IsItemWriteUri(request.Uri)
+                ? "capability_unavailable: Item metadata writes are not delivered by this session."
+                : IsSourcePagePutUri(request.Uri)
+                    ? "capability_unavailable: Page source box writes are not delivered by this session."
+                    : "This session has no MCP resource-write contract.";
+            // Supply the rejection envelope too: protocol serialization must not query remote catalog for an error revision.
+            if (IsItemWriteUri(request.Uri) || IsSourcePagePutUri(request.Uri))
+            {
+                McpEnvelope<McpPutMeta, McpPutResult> rejected = McpEnvelope<McpPutMeta, McpPutResult>.Create(
+                    new McpPutMeta("lib:0"), [],
+                    message: new McpMessage(McpToolError.From(code, detail).ToTerminalLine(), []));
+                return McpCommandResult<McpPutMeta, McpPutResult>.ErrorWithContent(rejected, code, detail);
+            }
+
+            return McpCommandResult<McpPutMeta, McpPutResult>.Fail(code, detail);
+        }
+
         return WithLegacyWarnings(await PutCoreAsync(request, cancellationToken), [request.Uri],
             new McpPutMeta("lib:0"));
     }
@@ -131,6 +310,12 @@ public sealed partial class McpCommandService
     public async Task<McpCommandResult<McpCiteMeta, McpCitationResult>> CiteAsync(McpCiteRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (_useCasesOnly)
+        {
+            return McpCommandResult<McpCiteMeta, McpCitationResult>.Fail(McpErrorCode.Unavailable,
+                "Citation rendering is delivered, but MCP reference/evidence resolution is unavailable in this session.");
+        }
+
         return WithLegacyWarnings(await CiteCoreAsync(request, cancellationToken), request.Refs ?? [],
             new McpCiteMeta("lib:0", null, null, "text", null));
     }
@@ -160,7 +345,7 @@ public sealed partial class McpCommandService
                 "add is disabled by the host's MCP tool switches.");
         }
 
-        if (_fileImport is null)
+        if (_imports is null && _fileImport is null)
         {
             return McpCommandResult<McpAddMeta, McpAddResult>.Fail(McpErrorCode.Unavailable,
                 "The host does not expose local file import.");
@@ -169,10 +354,32 @@ public sealed partial class McpCommandService
         McpServerSettings? permissions = await PermissionSettingsAsync(cancellationToken);
         string revision = await CurrentLibraryRevisionAsync(cancellationToken);
 
-        Result<FileImportResult> imported = await _fileImport.ImportAsync(
-            new FileImportRequest(request.Path, request.Kind, FileImportTrigger.McpAdd, kind =>
-                Task.FromResult(AuthorizeAddKind(permissions, kind))),
-            cancellationToken);
+        Result<FileImportResult> imported;
+        if (_imports is not null)
+        {
+            LibraryImportKinds allowed = LibraryImportKinds.None;
+            if (AuthorizeAddKind(permissions, LocalImportKind.Pdf).IsSuccess)
+            {
+                allowed |= LibraryImportKinds.Pdf;
+            }
+
+            if (AuthorizeAddKind(permissions, LocalImportKind.Csl).IsSuccess)
+            {
+                allowed |= LibraryImportKinds.Csl;
+            }
+
+            imported = await _imports.AddFileAsync(new LibraryAddRequest(request.Path, Guid.CreateVersion7(),
+                request.Kind,
+                LibraryImportOrigin.McpAdd, allowed), cancellationToken);
+        }
+        else
+        {
+            // Embedding compatibility only: an explicitly supplied use case NEVER falls back here.
+            imported = await _fileImport!.ImportAsync(new FileImportRequest(request.Path, request.Kind,
+                FileImportTrigger.McpAdd,
+                kind => Task.FromResult(AuthorizeAddKind(permissions, kind))), cancellationToken);
+        }
+
         if (imported.IsFailure)
         {
             McpErrorCode code = MapImportError(imported.ErrorCode);
@@ -227,6 +434,13 @@ public sealed partial class McpCommandService
             AppErrorCodes.InvalidArgument => McpErrorCode.InvalidArgument,
             AppErrorCodes.NotFound => McpErrorCode.NotFound,
             AppErrorCodes.UnsupportedOperation => McpErrorCode.PermissionDenied,
+            SessionErrorCodes.CapabilityUnavailable or SessionErrorCodes.Unavailable or SessionErrorCodes.Disconnected
+                or SessionErrorCodes.AuthenticationFailed or SessionErrorCodes.RateLimited => McpErrorCode.Unavailable,
+            SessionErrorCodes.Timeout => McpErrorCode.DeadlineExceeded,
+            LibraryImportErrors.TooLarge or LibraryImportErrors.Unsupported or LibraryImportErrors.InvalidFile
+                or LibraryImportErrors.HashMismatch
+                or LibraryImportErrors.LengthMismatch => McpErrorCode.InvalidArgument,
+            LibraryImportErrors.Quota => McpErrorCode.Unavailable,
             FileImportErrorCodes.UrlNotAllowed => McpErrorCode.InvalidArgument,
             FileImportErrorCodes.KindMismatch => McpErrorCode.InvalidArgument,
             FileImportErrorCodes.UnsupportedFormat => McpErrorCode.InvalidArgument,
@@ -248,6 +462,15 @@ public sealed partial class McpCommandService
     {
         try
         {
+            if (_catalog is not null)
+            {
+                Result<LibraryCatalogIdentity> identity = await _catalog.GetIdentityAsync(cancellationToken);
+                return identity.IsSuccess
+                    ? "lib:" + identity.Value.LibraryRevision.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture)
+                    : "lib:0";
+            }
+
             Result<McpLibraryStateResponse> state = await _read.GetCurrentLibraryStateAsync(cancellationToken);
             return state.IsSuccess && !string.IsNullOrWhiteSpace(state.Value.LibraryRevision)
                 ? state.Value.LibraryRevision
@@ -469,7 +692,9 @@ public sealed partial class McpCommandService
 
         limitBytes = Math.Min(limitBytes, MaxLimitBytes);
 
-        Result<McpLibraryStateResponse> state = await _read.GetCurrentLibraryStateAsync(cancellationToken);
+        Result<McpLibraryStateResponse> state = _useCasesOnly || (_itemRead is not null && _catalog is not null)
+            ? await ReadDeliveredLibraryStateAsync(cancellationToken)
+            : await _read.GetCurrentLibraryStateAsync(cancellationToken);
         if (state.IsFailure)
         {
             return McpCommandResult<McpFetchMeta, McpFetchResult>.Fail(
@@ -604,7 +829,10 @@ public sealed partial class McpCommandService
                 "Only library.yml, item, csl-style, document map, and writable page resources can be put.");
         }
 
-        Result<McpLibraryStateResponse> beforeWrite = await _read.GetCurrentLibraryStateAsync(cancellationToken);
+        bool deliveredItem = kind == McpUriKind.Item && !parsed.Value.IsLegacy && _itemWrite is not null;
+        Result<McpLibraryStateResponse> beforeWrite = deliveredItem && _catalog is not null
+            ? await ReadDeliveredLibraryStateAsync(cancellationToken)
+            : await _read.GetCurrentLibraryStateAsync(cancellationToken);
         string baseRevision = beforeWrite.IsSuccess ? beforeWrite.Value.LibraryRevision : "lib:0";
 
         McpPutRequest effectiveRequest = request with
@@ -612,7 +840,9 @@ public sealed partial class McpCommandService
             PreserveTags = request.PreserveTags || !_exposeLibraryTags,
             PreserveCollections = request.PreserveCollections || !_exposeLibraryCollections
         };
-        Result<McpPutResponse> result = await _write.PutAsync(effectiveRequest, cancellationToken);
+        Result<McpPutResponse> result = kind == McpUriKind.Item && !parsed.Value.IsLegacy && _itemWrite is not null
+            ? await PutDeliveredItemAsync(effectiveRequest, parsed.Value.ItemId!.Value, cancellationToken)
+            : await _write.PutAsync(effectiveRequest, cancellationToken);
         if (result.IsFailure)
         {
             McpErrorCode code = McpErrorMappings.ToWriteError(result.ErrorCode);
@@ -624,7 +854,9 @@ public sealed partial class McpCommandService
             return McpCommandResult<McpPutMeta, McpPutResult>.ErrorWithContent(failed, code, detail);
         }
 
-        Result<McpLibraryStateResponse> afterWrite = await _read.GetCurrentLibraryStateAsync(cancellationToken);
+        Result<McpLibraryStateResponse> afterWrite = deliveredItem && _catalog is not null
+            ? await ReadDeliveredLibraryStateAsync(cancellationToken)
+            : await _read.GetCurrentLibraryStateAsync(cancellationToken);
         string newRevision = afterWrite.IsSuccess ? afterWrite.Value.LibraryRevision : baseRevision;
         McpPutResult putResult = new(parsed.Value.CanonicalUri, result.Value.ResourceType, result.Value.Committed,
             result.Value.ContentBytes, SourceRevision: result.Value.SourceRevision,
@@ -642,28 +874,26 @@ public sealed partial class McpCommandService
     {
         DocumentInstanceId documentId = target.DocumentId!.Value;
         int pageIndex = target.PageIndex!.Value;
-        Result<McpDocumentOutlineResponse> outline = await _read.GetDocumentOutlineAsync(documentId, cancellationToken);
-        if (outline.IsFailure)
+        Result<PageId> resolved = await ResolvePagePutAsync(target, cancellationToken);
+        if (resolved.IsFailure)
         {
-            return McpCommandResult<McpPutMeta, McpPutResult>.Fail(
-                McpErrorMappings.ToReadError(outline.ErrorCode),
-                outline.ErrorMessage ?? outline.ErrorCode ?? "Document was not found.");
+            return McpCommandResult<McpPutMeta, McpPutResult>.Fail(McpErrorMappings.ToReadError(resolved.ErrorCode),
+                resolved.ErrorMessage!);
         }
 
-        McpDocumentPageRef? pageRef = outline.Value.Pages.FirstOrDefault(page => page.PageIndex + 1 == pageIndex);
-        if (pageRef is null)
-        {
-            return McpCommandResult<McpPutMeta, McpPutResult>.Fail(McpErrorCode.NotFound,
-                $"Page '{pageIndex}' does not exist in document '{documentId}'.");
-        }
-
-        Result<McpLibraryStateResponse> beforeWrite = await _read.GetCurrentLibraryStateAsync(cancellationToken);
+        PageId pageId = resolved.Value;
+        bool deliveredSource = target.Kind == McpUriKind.Page && _pageContent is not null;
+        Result<McpLibraryStateResponse> beforeWrite = deliveredSource && _catalog is not null
+            ? await ReadDeliveredLibraryStateAsync(cancellationToken)
+            : await _read.GetCurrentLibraryStateAsync(cancellationToken);
         string baseRevision = beforeWrite.IsSuccess ? beforeWrite.Value.LibraryRevision : "lib:0";
-        Result<McpPutResponse> result = target.IsLegacy
-            ? await _write.PutPageTranslationAsync(target.CanonicalUri, documentId, pageRef.PageId,
-                request.Content ?? string.Empty, cancellationToken)
-            : await _write.PutPageXmlAsync(request, documentId, pageRef.PageId, pageIndex,
-                target.Kind == McpUriKind.TranslationPage, cancellationToken);
+        Result<McpPutResponse> result = deliveredSource
+            ? await PutDeliveredSourceAsync(request, documentId, pageId, cancellationToken)
+            : target.IsLegacy
+                ? await _write.PutPageTranslationAsync(target.CanonicalUri, documentId, pageId,
+                    request.Content ?? string.Empty, cancellationToken)
+                : await _write.PutPageXmlAsync(request, documentId, pageId, pageIndex,
+                    target.Kind == McpUriKind.TranslationPage, cancellationToken);
         if (result.IsFailure)
         {
             McpErrorCode code = McpErrorMappings.ToWriteError(result.ErrorCode);
@@ -685,7 +915,9 @@ public sealed partial class McpCommandService
             return McpCommandResult<McpPutMeta, McpPutResult>.ErrorWithContent(failed, code, detail);
         }
 
-        Result<McpLibraryStateResponse> afterWrite = await _read.GetCurrentLibraryStateAsync(cancellationToken);
+        Result<McpLibraryStateResponse> afterWrite = deliveredSource && _catalog is not null
+            ? await ReadDeliveredLibraryStateAsync(cancellationToken)
+            : await _read.GetCurrentLibraryStateAsync(cancellationToken);
         string newRevision = afterWrite.IsSuccess ? afterWrite.Value.LibraryRevision : baseRevision;
         McpPutResult putResult = new(target.CanonicalUri, result.Value.ResourceType, result.Value.Committed,
             result.Value.ContentBytes, SourceRevision: result.Value.SourceRevision,
@@ -839,8 +1071,10 @@ public sealed partial class McpCommandService
                 continue;
             }
 
-            Result<McpRenderBibliographyResponse> rendered = await _read.RenderItemBibliographyAsync(
-                resolved.Value, styleId, request.Locale, cancellationToken);
+            Result<McpRenderBibliographyResponse> rendered = _citationUseCases is null
+                ? await _read.RenderItemBibliographyAsync(resolved.Value, styleId, request.Locale, cancellationToken)
+                : await _citationUseCases.RenderAsync(
+                    new McpRenderBibliographyRequest([resolved.Value], styleId, request.Locale), cancellationToken);
             if (rendered.IsFailure)
             {
                 McpErrorCode code = McpErrorMappings.ToReadError(rendered.ErrorCode);
@@ -861,9 +1095,11 @@ public sealed partial class McpCommandService
         string? bibliographyError = null;
         if (request.Bibliography && itemIds.Count > 0)
         {
-            Result<McpRenderBibliographyResponse> bibliographyRender = await _read.RenderItemsBibliographyAsync(
-                new McpRenderBibliographyRequest(itemIds.Distinct().ToArray(), styleId, request.Locale,
-                    true), cancellationToken);
+            McpRenderBibliographyRequest bibliographyRequest = new(itemIds.Distinct().ToArray(), styleId,
+                request.Locale, true);
+            Result<McpRenderBibliographyResponse> bibliographyRender = _citationUseCases is null
+                ? await _read.RenderItemsBibliographyAsync(bibliographyRequest, cancellationToken)
+                : await _citationUseCases.RenderAsync(bibliographyRequest, cancellationToken);
             if (bibliographyRender.IsSuccess)
             {
                 bibliography = bibliographyRender.Value.RenderedText;
@@ -903,6 +1139,18 @@ public sealed partial class McpCommandService
                 topError);
     }
 
+    private static bool IsPageReadTarget(McpUriParseResult target)
+    {
+        return !target.IsLegacy &&
+               target.Kind is McpUriKind.Document or McpUriKind.Page or McpUriKind.Evidence;
+    }
+
+    private static bool IsPageReadUri(string uri)
+    {
+        Result<McpUriParseResult> parsed = McpResourceUris.Parse(uri);
+        return parsed.IsSuccess && IsPageReadTarget(parsed.Value);
+    }
+
     private async Task<McpFetchResult> FetchSingleAsync(string uri, string? range, int limitBytes,
         McpLibraryStateResponse state, CancellationToken cancellationToken)
     {
@@ -911,6 +1159,19 @@ public sealed partial class McpCommandService
         {
             return FailedFetch(uri, McpToolError.From(McpErrorCode.InvalidArgument,
                 parsed.ErrorMessage ?? "Invalid URI."), limitBytes);
+        }
+
+        if (_useCasesOnly && (parsed.Value.Kind != McpUriKind.Item || parsed.Value.IsLegacy) &&
+            !(_documentPageReadAdvertised && IsPageReadTarget(parsed.Value)) &&
+            !(_mapReadAdvertised && parsed.Value.Kind == McpUriKind.DocumentMap) &&
+            !(_translationReadAdvertised &&
+              parsed.Value.Kind is McpUriKind.TranslationDocument or McpUriKind.TranslationPage) &&
+            !(_styleReadAdvertised && parsed.Value.Kind == McpUriKind.Style) &&
+            !(_aggregateReadAdvertised && parsed.Value.Kind == McpUriKind.Library) &&
+            !(_legacyBibReadAdvertised && parsed.Value.Kind == McpUriKind.Item && parsed.Value.IsLegacy))
+        {
+            return FailedFetch(parsed.Value.CanonicalUri, McpToolError.From(McpErrorCode.Unavailable,
+                "capability_unavailable: Only items/{guid}.yml fetch is delivered remotely."), limitBytes);
         }
 
         if (!parsed.Value.IsLegacy &&
@@ -933,7 +1194,11 @@ public sealed partial class McpCommandService
         {
             McpUriKind.RunEndpoint => await FetchEndpointDescriptionAsync(parsed.Value,
                 range, limitBytes, state, cancellationToken),
-            McpUriKind.Item => await FetchItemAsync(parsed.Value, range, limitBytes, state, cancellationToken),
+            McpUriKind.Item => parsed.Value.IsLegacy && _legacyBibRead is not null
+                ? await FetchDeliveredBibAsync(parsed.Value, range, limitBytes, state, cancellationToken)
+                : _itemRead is not null && !parsed.Value.IsLegacy
+                    ? await FetchDeliveredItemAsync(parsed.Value, range, limitBytes, state, cancellationToken)
+                    : await FetchItemAsync(parsed.Value, range, limitBytes, state, cancellationToken),
             McpUriKind.Document => await FetchDocumentAsync(parsed.Value, range, limitBytes, state, cancellationToken),
             McpUriKind.Page => await FetchPageAsync(parsed.Value, range, limitBytes, state, cancellationToken),
             McpUriKind.DocumentMap => await FetchMapAsync(parsed.Value, range, limitBytes, state, cancellationToken),
@@ -1055,7 +1320,11 @@ public sealed partial class McpCommandService
     {
         string uri = target.CanonicalUri;
         Result<McpDocumentOutlineResponse> outline =
-            await _read.GetDocumentOutlineAsync(target.DocumentId!.Value, cancellationToken);
+            target.Kind == McpUriKind.TranslationPage && _translationRead is not null
+                ? await _translationRead.GetDocumentOutlineAsync(target.DocumentId!.Value, cancellationToken)
+                : IsPageReadTarget(target) && _documentPageRead is not null
+                    ? await _documentPageRead.GetDocumentOutlineAsync(target.DocumentId!.Value, cancellationToken)
+                    : await _read.GetDocumentOutlineAsync(target.DocumentId!.Value, cancellationToken);
         if (outline.IsFailure)
         {
             return FailedFetch(uri,
@@ -1068,9 +1337,13 @@ public sealed partial class McpCommandService
             return FailedFetch(uri, McpToolError.From(McpErrorCode.NotFound, "Page not found."), limitBytes);
         }
 
-        Result<McpPageXmlResponse> xml = await _read.GetPageXmlAsync(new McpPageXmlRequest(
-            target.DocumentId.Value, page.PageId, target.PageIndex!.Value,
-            target.Kind == McpUriKind.TranslationPage, target.TreeRevisionId, target.BoxId), cancellationToken);
+        McpPageXmlRequest pageRequest = new(target.DocumentId.Value, page.PageId, target.PageIndex!.Value,
+            target.Kind == McpUriKind.TranslationPage, target.TreeRevisionId, target.BoxId);
+        Result<McpPageXmlResponse> xml = target.Kind == McpUriKind.TranslationPage && _translationRead is not null
+            ? await _translationRead.ReadXmlAsync(pageRequest, cancellationToken)
+            : IsPageReadTarget(target) && _documentPageRead is not null
+                ? await _documentPageRead.GetPageXmlAsync(pageRequest, cancellationToken)
+                : await _read.GetPageXmlAsync(pageRequest, cancellationToken);
         if (xml.IsFailure)
         {
             return FailedFetch(uri, McpToolError.From(McpErrorMappings.ToReadError(xml.ErrorCode), xml.ErrorMessage),
@@ -1277,8 +1550,10 @@ public sealed partial class McpCommandService
         McpLibraryStateResponse state, CancellationToken cancellationToken, bool legacy = false)
     {
         string uri = McpResourceUris.LibraryUri();
-        Result<McpLibraryProjection> projection = await _read.GetLibraryProjectionAsync(
-            _exposeLibraryTags, _exposeLibraryCollections, cancellationToken);
+        Result<McpLibraryProjection> projection = _libraryAggregateRead is not null
+            ? await ReadDeliveredAggregateAsync(cancellationToken)
+            : await _read.GetLibraryProjectionAsync(
+                _exposeLibraryTags, _exposeLibraryCollections, cancellationToken);
         if (projection.IsFailure)
         {
             return FailedFetch(uri,
@@ -1359,18 +1634,7 @@ public sealed partial class McpCommandService
         if (!target.IsLegacy)
         {
             JsonObject root = (JsonObject)McpYamlCodec.Decode(exported.Value);
-            JsonObject extensions = root["extensions"] as JsonObject ?? new JsonObject();
-            JsonObject patchouli = extensions["patchouli"] as JsonObject ?? new JsonObject();
-            if (extensions["patchouli"] is null)
-            {
-                extensions["patchouli"] = patchouli;
-            }
-
-            if (root["extensions"] is null)
-            {
-                root["extensions"] = extensions;
-            }
-
+            IReadOnlyList<CollectionId>? collections = null;
             if (_exposeLibraryCollections)
             {
                 Result<IReadOnlyList<CollectionId>> membership =
@@ -1378,18 +1642,13 @@ public sealed partial class McpCommandService
                 if (membership.IsFailure)
                 {
                     return FailedFetch(uri,
-                        McpToolError.From(McpErrorMappings.ToReadError(membership.ErrorCode),
-                            membership.ErrorMessage), limitBytes);
+                        McpToolError.From(McpErrorMappings.ToReadError(membership.ErrorCode), membership.ErrorMessage),
+                        limitBytes);
                 }
 
-                patchouli["collections"] = new JsonArray(
-                    membership.Value.Select(id => (JsonNode?)JsonValue.Create(id.ToString())).ToArray());
+                collections = membership.Value;
             }
 
-            // Document links are a read-only discovery projection: they save the agent a
-            // filtered browse to learn the item's texts/, images/, and translations/
-            // directories. Entries whose every link is denied by the VFS permission
-            // matrix are omitted; a failed or unimplemented link query skips the block.
             IReadOnlyList<McpItemDocumentLink>? links = null;
             try
             {
@@ -1405,12 +1664,8 @@ public sealed partial class McpCommandService
                 links = null;
             }
 
-            if (links is not null)
-            {
-                McpServerSettings? permissions = await PermissionSettingsAsync(cancellationToken);
-                patchouli["documents"] = BuildDocumentLinkEntries(links, permissions);
-            }
-
+            McpServerSettings? permissions = links is null ? null : await PermissionSettingsAsync(cancellationToken);
+            DecorateItemProjection(root, collections, links, permissions);
             exported = Result<string>.Success(McpYamlCodec.Encode(root));
         }
 
@@ -1430,8 +1685,9 @@ public sealed partial class McpCommandService
         McpLibraryStateResponse state, CancellationToken cancellationToken)
     {
         string uri = McpResourceUris.DocumentUri(target.DocumentId!.Value);
-        Result<McpDocumentOutlineResponse> outline = await _read.GetDocumentOutlineAsync(target.DocumentId.Value,
-            cancellationToken);
+        Result<McpDocumentOutlineResponse> outline = !target.IsLegacy && _documentPageRead is not null
+            ? await _documentPageRead.GetDocumentOutlineAsync(target.DocumentId.Value, cancellationToken)
+            : await _read.GetDocumentOutlineAsync(target.DocumentId.Value, cancellationToken);
         if (outline.IsFailure)
         {
             return FailedFetch(uri,
@@ -1473,8 +1729,9 @@ public sealed partial class McpCommandService
         McpLibraryStateResponse state, CancellationToken cancellationToken)
     {
         string uri = McpResourceUris.MapUri(target.DocumentId!.Value);
-        Result<McpDocumentOutlineResponse> outline = await _read.GetDocumentOutlineAsync(target.DocumentId.Value,
-            cancellationToken);
+        Result<McpDocumentOutlineResponse> outline = _documentMapRead is not null
+            ? await ReadDeliveredMapOutlineAsync(target.DocumentId.Value, cancellationToken)
+            : await _read.GetDocumentOutlineAsync(target.DocumentId.Value, cancellationToken);
         if (outline.IsFailure)
         {
             return FailedFetch(uri,
@@ -1488,7 +1745,9 @@ public sealed partial class McpCommandService
             return FailedFetch(uri, McpToolError.From(McpErrorCode.InvalidArgument, rangeError), limitBytes);
         }
 
-        Result<string> yaml = await _read.GetDocumentMapYamlAsync(target.DocumentId.Value, cancellationToken);
+        Result<string> yaml = _documentMapRead is not null
+            ? await ReadDeliveredMapAsync(target.DocumentId.Value, cancellationToken)
+            : await _read.GetDocumentMapYamlAsync(target.DocumentId.Value, cancellationToken);
         if (yaml.IsFailure)
         {
             return FailedFetch(uri,
@@ -1551,7 +1810,9 @@ public sealed partial class McpCommandService
         McpLibraryStateResponse state, CancellationToken cancellationToken)
     {
         string uri = McpResourceUris.StyleUri(target.StyleId!);
-        Result<McpCslStyleResponse> style = await _read.GetCslStyleAsync(target.StyleId!, cancellationToken);
+        Result<McpCslStyleResponse> style = _styleRead is not null
+            ? await ReadDeliveredStyleAsync(target.StyleId!, cancellationToken)
+            : await _read.GetCslStyleAsync(target.StyleId!, cancellationToken);
         if (style.IsFailure)
         {
             return FailedFetch(uri,
@@ -1619,7 +1880,9 @@ public sealed partial class McpCommandService
         int pageIndex = target.PageIndex!.Value;
         string uri = McpResourceUris.TranslationPageUri(documentId, pageIndex);
 
-        Result<McpDocumentOutlineResponse> outline = await _read.GetDocumentOutlineAsync(documentId, cancellationToken);
+        Result<McpDocumentOutlineResponse> outline = _translationRead is not null
+            ? await _translationRead.GetDocumentOutlineAsync(documentId, cancellationToken)
+            : await _read.GetDocumentOutlineAsync(documentId, cancellationToken);
         if (outline.IsFailure)
         {
             return FailedFetch(uri,
@@ -1636,8 +1899,10 @@ public sealed partial class McpCommandService
                     $"Page '{pageIndex}' does not exist in document '{documentId}'."), limitBytes);
         }
 
-        Result<McpPageTranslationResponse> translation = await _read.GetPageTranslationAsync(
-            new McpPageTranslationRequest(documentId, pageRef.PageId), cancellationToken);
+        Result<McpPageTranslationResponse> translation = _translationRead is not null
+            ? await _translationRead.ReadMarkdownAsync(documentId, pageRef.PageId, cancellationToken)
+            : await _read.GetPageTranslationAsync(new McpPageTranslationRequest(documentId, pageRef.PageId),
+                cancellationToken);
         if (translation.IsFailure)
         {
             if (string.Equals(translation.ErrorCode, AppErrorCodes.NotFound, StringComparison.Ordinal))

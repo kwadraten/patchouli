@@ -6,6 +6,20 @@ namespace Patchouli.Mcp;
 /// <summary>Read-only, text-only service surface for the structured v3 MCP protocol adapters.</summary>
 public interface IMcpReadApi
 {
+    Task<Result<McpPageXmlResponse>> GetTranslationXmlReadOnlyAsync(McpPageXmlRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<McpPageXmlResponse>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Read-only translation XML unavailable."));
+    }
+
+    Task<Result<McpPageTranslationResponse>> GetTranslationMarkdownReadOnlyAsync(McpPageTranslationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<McpPageTranslationResponse>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Read-only translation Markdown unavailable."));
+    }
+
     Task<Result<string>> GetItemYamlAsync(ItemId itemId, bool includeTags,
         CancellationToken cancellationToken = default)
     {

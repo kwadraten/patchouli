@@ -180,3 +180,134 @@ Library must become switchable beneath them.
   responses is a starting hypothesis), where plugin views run in a remote session, and the order
   relative to the 0.6.0 Dock work (#79–#83), which keeps its own gate. Zotero Local API and
   Word / LibreOffice integration are out of scope and need their own issues.
+
+## Device app-settings owner (checkpoint 9c-4)
+
+The owner composes the existing store: authoritative Current delegates to that sole store, while
+an explicitly named presented snapshot preserves AppOptions' legacy read view. Public device
+projections exclude secrets and peer/Library filesystem identity; full settings snapshots remain in Host
+compatibility glue. Checkpoint 9c-7 clarifies that this device's own executable overrides may cross its
+device-only configuration contract, but never a Library/session/peer contract.
+No settings page is claimed migrated by this owner checkpoint.
+
+RefreshPresentedFromCurrent copies the draft. Post-credential ReloadPresentedFromDisk replaces
+only the presented view: dirty edits, category revisions and pending writes survive in Current.
+A store-only/debounced commit does not refresh the presented view. An explicit update/save
+continuation does; an in-flight save completing after reload may make the surviving draft visible again.
+These behaviours are preserved, not flattened into immediate visibility of Current.
+
+The presented value can contain an uncommitted draft because it is silently captured before awaiting
+the save. The narrower invariant is that the presentation-changed/toolbar callback follows the store's
+committed notification, not that all draft visibility is delayed until commit. Credential notifications
+retain their position after id-based credential mutation and before configuration save. Existing
+store debounce/write gating, dirty/category revisions and commit-sequence ordering are unchanged.
+
+Library MetadataLookup overlays are caller-supplied id/generation-scoped values applied only during
+effective-read projection. They never dirty or enter device settings, including when a legacy deferred
+closure captures an effective view. Captured edits retain their original values across reloads instead
+of rebinding to a newer presented snapshot. A different Library or generation cannot see the overlay.
+
+MainWindow delegates category merge, updates/saves, sync-binding completion refresh, initialization,
+credential reload and credential notification to the owner; it holds no separate app-settings snapshot.
+The owner can be tested with a fake IAppSettingsStore (Current/Update/Save/Flush/events), a fake disk
+read delegate and recording callbacks, without HostServices, a Library session or database.
+
+## LLM configuration page boundary (checkpoint 9c-5)
+
+The LLM page uses the device owner's typed Llm/provider/translation configuration DTOs: initial
+reads are from PresentedSettings.Llm (the legacy AppOptions source), while SaveLlmAsync merges the
+Llm category into authoritative Current and performs the same presented-view completion update.
+Defaults, normalization, provider lookup/update/removal, readiness and validation bounds delegate to
+the existing Llm implementations inside the owner, not a second policy implementation in DTOs/UI.
+
+The page has a constructor taking owner/catalog contracts, its existing Core credential-store factory
+and a generation callback. It needs no MainWindow, Library or database for configuration. Production
+passes the same LibraryGeneration callback as before; late credential saves/refreshes are guarded at
+the same points. A completed id-based credential write is not rolled back when the UI generation
+changes; its stale UI notification/configuration save is skipped exactly as before.
+
+The split is explicit: contract for configuration; old paths for credential CRUD/subscriptions,
+extension-source discovery and navigation. No new contract for those blocked concerns was invented.
+HostServices/HostHttpPurpose remain for the existing credential resolver and proxy-aware subscription
+transport; TranslationExtensionCatalog remains for source discovery/configuration; subscription
+service/account/model/catalog/provider types remain for login, model refresh, logout and row metadata.
+Navigation still needs the existing UI settings/dialog context. Local layout model values in the new
+DTO are logical model IDs only, never installer/weight paths. OCR/agent/local-file pages are not
+migrated by this boundary.
+
+## OCR scope-configuration boundary (checkpoint 9c-6)
+
+OCR settings are explicitly split. Scope selections and different-preset parallelism use the device
+owner with a caller-supplied current-Library configuration capability. Registry/default/picker metadata
+is path-free. The owner never obtains a Library session or returns HostServices. Selection validation
+and persistence still call the existing OcrPresetSelectionService: every chosen id is validated before
+one canonical shared-file gated mutation of the existing settings-path.ocr-presets.json file and its
+Libraries/LibraryId keys. The app-settings Current snapshot is not another OCR-selection store.
+
+Unavailable stored choices remain omitted from unrelated writes. A successful mutation updates the
+page's persisted baseline before queue wake; failed validation changes no selection/app-settings keys
+and does not wake the scheduler. Generation guards and parallel edits during a read are preserved.
+The scope page can be constructed with the owner, fake app-settings store and fake typed scope alone.
+
+Composition rows remain on the legacy path: component capture freezes model paths and other resolved
+configuration into an immutable preset version, saves metadata plus version pointer atomically, then
+reads back before refreshing selections. Archive retains history and refreshes afterward. No frozen
+version, composition payload, ModelPath, installer/storage root or native handle crosses the device
+configuration contract. Those operations still require a typed Library-preset composition capability
+before they can leave the existing context. Agent/local-file pages are not migrated by this boundary.
+
+## Agent configuration boundary and deliberate merge correction (checkpoint 9c-7)
+
+The entire Core AgentIntegrationAppSettings edit unit is device configuration: Enabled, selected
+catalog id and CustomPaths travel together. These executable paths belong to THIS device, not a peer;
+no Library/session/peer contract carries them. There are no installer URLs, credentials, Host types,
+opaque draft handles or additional storage. The existing Agents section/file remains authoritative.
+Normalization and path handling delegate to the existing Core implementation.
+
+The page retains its single save gate and edit-revision outcomes. One owner save commits the whole
+Agents category atomically. Failed writes retain both edits dirty in Current/presented state while
+leaving disk and committed runtime notifications unchanged (no new in-memory rollback). Discard and
+sync reload flags and paths together from the presented snapshot. Standalone contract construction,
+load and path edits do not start runtime detection/installer/skill probes.
+
+Intentional semantic correction: category merging now has an explicit AGENTS arm. The legacy default
+branch copied an entire presented snapshot and could silently discard another page's newer dirty
+in-memory edits. An Agent save now changes ONLY Current.Agents. No other category merge arm changed.
+The owner requests only Agents persistence using SaveCategoriesImmediatelyAsync; unrelated dirty
+categories remain dirty and pending and are later saved by debounce/flush instead of being saved
+incidentally by the Agent page. The generic set-filtered operation reuses the existing snapshot,
+write gate, revision and commit-notification algorithm. Null means all dirty categories; existing
+SaveImmediately/Flush cancellation/wait logic and unfiltered behaviour remain unchanged. A filtered
+write does not cancel/replace unrelated debounce state or clear the all-fields-dirty sentinel.
+
+Detection, skill status/install/clear, downloads, confirmation UI and native agent installation stay
+on their existing runtime paths. They need explicit device runtime/skill/download capabilities before
+another migration, not a new contract invented merely to shrink the ratchet. Local-file management
+is not migrated by this checkpoint.
+
+## Local-file preference and document-export slices (checkpoint 9c-8)
+
+Only the local-file page's RenderCache limit/PNG-quality preference unit is migrated. Initial/load
+reads, normalization and deferred writes go through the device owner. The old spinner rounding and
+clamping expression is moved into RenderCacheAppSettings.FromPreferenceValues, which delegates to
+its unchanged Normalize policy. The shared DTO contains only byte limit and quality, no policy.
+The owner intentionally compares against normalized PRESENTED settings, not dirty Current, then
+uses the same deferred UpdatePresented/RenderCache category path. No immediate save, early committed
+notification or reordered debounce is introduced. Contract-only construction/load never starts
+inventory scans, download probes or shell operations. Inventory/directory identity, authorization
+plans, cache usage/deletion/open and managed downloads remain on their existing paths.
+
+The approved extension to Part B adds only a document-export use case. DocumentInstanceId plus
+Source/Translation/Bilingual returns the existing TranslationDocumentExporter payload with no second
+formatter. The local adapter owns its worker/admission/drain, validates document existence and returns
+distinct no-document/unknown-document/export-failed/no-content errors rather than an empty success.
+No edit session, working revision or native page snapshot is opened. The UI retains save dialog,
+destination and File.WriteAllText; it checks generation/document identity before writing. Only the
+export member changes in PdfWorkspace; rendering, media and all editing paths are untouched.
+Local DocumentExport capability is true; peer descriptor and RemoteLibrarySession explicitly mask it
+false and return capability_unavailable without a request or local fallback. No remote transport was
+added. The false bit is omitted on the version-1 wire to preserve strict older descriptor readers.
+
+The next coherent unit is content reads PLUS the complete edit lifecycle, not a read facade with
+HostServices writes. Its scope, ordering/atomicity and tests are documented in
+[the source assessment](../pdf-workspace-capability-assessment.md).

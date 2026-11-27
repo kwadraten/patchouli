@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel
     {
         get
         {
-            string? raw = AppOptions.Llm.Translation.EngineId;
+            string? raw = DeviceSettingsOwner.PresentedTranslationEngineId;
             return string.IsNullOrWhiteSpace(raw) ? TranslationSettings.DefaultEngineId : raw.Trim();
         }
     }
@@ -199,7 +199,7 @@ public sealed partial class MainWindowViewModel
     ///     against the same metadata-only catalog the menu listed — a stale entry (package
     ///     edited, removed, or re-kinded since the menu opened) or an unavailable marker fails
     ///     instead of storing an id that can never activate. Only
-    ///     <see cref="Patchouli.Llm.TranslationAppSettings.EngineId" /> changes; every other
+    ///     <c>EngineId</c> changes; every other
     ///     translation/model preference is read from the live settings record at merge time.
     /// </summary>
     internal async Task SelectTranslationEngineAsync(string engineId,
@@ -238,14 +238,7 @@ public sealed partial class MainWindowViewModel
 
         // Field-level save: only the Llm.Translation.EngineId member changes — the record is
         // rebuilt from the live store so newer edits made elsewhere survive this write.
-        PatchouliAppSettings current = _settingsStore.Current;
-        SettingsSaveResult saved = await UpdateAppOptionsAsync(current with
-        {
-            Llm = current.Llm with
-            {
-                Translation = current.Llm.Translation with { EngineId = engineId }
-            }
-        }, "Llm");
+        SettingsSaveResult saved = await DeviceSettingsOwner.SaveTranslationEngineAsync(engineId);
         if (!IsCurrentLibraryContext(services, generation))
         {
             return;

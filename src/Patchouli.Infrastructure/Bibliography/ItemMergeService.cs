@@ -867,16 +867,7 @@ public sealed class ItemMergeService : IItemMergeService
             return "";
         }
 
-        return string.Join("; ", creators.Select(static creator =>
-        {
-            if (!string.IsNullOrWhiteSpace(creator.Literal))
-            {
-                return creator.Literal.Trim();
-            }
-
-            return string.Join(" ", new[] { creator.Given, creator.Particles, creator.Family, creator.Suffix }
-                .Where(value => !string.IsNullOrWhiteSpace(value)));
-        }));
+        return string.Join("; ", creators.Select(static creator => creator.DisplayName));
     }
 
     private static string NormalizeCreatorsForComparison(IReadOnlyList<ItemCreator> creators)
@@ -971,13 +962,7 @@ public sealed class ItemMergeService : IItemMergeService
 
     private static string FormatCreator(ItemCreator creator)
     {
-        if (!string.IsNullOrWhiteSpace(creator.Literal))
-        {
-            return creator.Literal.Trim();
-        }
-
-        return string.Join(" ", new[] { creator.Given, creator.Particles, creator.Family, creator.Suffix }
-            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        return creator.DisplayName;
     }
 
     private static IReadOnlyList<string> ParseTags(string tagsJson)

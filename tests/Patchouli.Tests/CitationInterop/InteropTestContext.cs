@@ -27,6 +27,7 @@ internal sealed class InteropTestContext : IAsyncDisposable
         LibraryItemQueryService query,
         CslStyleStore store,
         CslRenderer renderer,
+        FakeBiblatexHelperClient helper,
         CitationInteropService interop)
     {
         Database = database;
@@ -34,6 +35,7 @@ internal sealed class InteropTestContext : IAsyncDisposable
         Query = query;
         Store = store;
         Renderer = renderer;
+        Helper = helper;
         Interop = interop;
     }
 
@@ -46,6 +48,8 @@ internal sealed class InteropTestContext : IAsyncDisposable
     public CslStyleStore Store { get; }
 
     public CslRenderer Renderer { get; }
+
+    public FakeBiblatexHelperClient Helper { get; }
 
     public CitationInteropService Interop { get; }
 
@@ -71,7 +75,7 @@ internal sealed class InteropTestContext : IAsyncDisposable
         FakeBiblatexHelperClient helper = new();
         BiblatexImportService biblatex = new(helper, items, null!, null!);
         CitationInteropService interop = new(query, items, mapper, renderer, biblatex);
-        return new InteropTestContext(database, items, query, store, renderer, interop);
+        return new InteropTestContext(database, items, query, store, renderer, helper, interop);
     }
 
     public async Task<ItemMetadata> CreateItemAsync(CreateItemRequest request)
@@ -158,14 +162,20 @@ internal sealed class InteropTestContext : IAsyncDisposable
 
 /// <summary>Deterministic in-memory stand-in for the Rust biblatex helper:
 /// serializes entries in classic BibTeX syntax so export tests can assert on
-/// entry types and fields without the native binary.</summary>
+/// entry types and fields without the native binary. Parse results are scripted
+/// per test through <see cref="ParsedEntries"/>; the default is a parse failure,
+/// so unscripted tests keep exercising failure propagation.</summary>
 internal sealed class FakeBiblatexHelperClient : IBiblatexHelperClient
 {
+    public IReadOnlyList<BiblatexEntryDto>? ParsedEntries { get; set; }
+
     public Task<Result<IReadOnlyList<BiblatexEntryDto>>> ParseAsync(
         string biblatexText, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(Result<IReadOnlyList<BiblatexEntryDto>>.Failure(
-            AppErrorCodes.BiblatexParseFailed, "The fake helper does not parse."));
+        return ParsedEntries is null
+            ? Task.FromResult(Result<IReadOnlyList<BiblatexEntryDto>>.Failure(
+                AppErrorCodes.BiblatexParseFailed, "The fake helper does not parse."))
+            : Task.FromResult(Result<IReadOnlyList<BiblatexEntryDto>>.Success(ParsedEntries));
     }
 
     public Task<Result<string>> WriteAsync(

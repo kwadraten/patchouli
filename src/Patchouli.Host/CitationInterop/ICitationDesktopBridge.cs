@@ -1,39 +1,7 @@
-using Patchouli.Core.CitationInterop;
 using Patchouli.Core.Ids;
+using Patchouli.UseCases.Citations;
 
 namespace Patchouli.Host.CitationInterop;
-
-/// <summary>One entry chosen in the desktop picker, before domain validation.
-/// The citation key is intentionally not carried here: the interop service
-/// re-resolves keys from the current library when the pick is confirmed, so a
-/// stale picker can never emit a key that no longer belongs to the item.</summary>
-public sealed record CitationBridgePickEntry(
-    ItemId ItemId,
-    string? Locator = null,
-    string? Label = null,
-    string? Prefix = null,
-    string? Suffix = null,
-    bool SuppressAuthor = false);
-
-public enum CitationPickOutcome
-{
-    /// <summary>The user confirmed a pick (which may still be empty).</summary>
-    Confirmed,
-
-    /// <summary>The user cancelled or closed the picker: a normal empty result.</summary>
-    Cancelled,
-
-    /// <summary>No interactive UI exists in this host (headless).</summary>
-    Unavailable
-}
-
-public sealed record CitationPickBridgeResult(
-    CitationPickOutcome Outcome,
-    IReadOnlyList<CitationBridgePickEntry> Entries)
-{
-    public static readonly CitationPickBridgeResult CancelledResult = new(CitationPickOutcome.Cancelled, []);
-    public static readonly CitationPickBridgeResult UnavailableResult = new(CitationPickOutcome.Unavailable, []);
-}
 
 /// <summary>
 /// The desktop interaction surface the citation interop service needs, defined
@@ -52,7 +20,7 @@ public interface ICitationDesktopBridge
     /// <summary>Shows the citation picker and waits for the user's decision.
     /// Cancellation closes the picker and completes as
     /// <see cref="CitationPickOutcome.Cancelled"/> where possible.</summary>
-    Task<CitationPickBridgeResult> PickCitationsAsync(CancellationToken cancellationToken);
+    Task<CitationPickBridgeResult> PickCitationsAsync(ICitationUseCases citations, CancellationToken cancellationToken);
 
     /// <summary>Returns an immutable snapshot of the library's currently selected
     /// item ids, in selection order, taken on the UI dispatcher.</summary>
@@ -81,7 +49,8 @@ public sealed class UnavailableCitationDesktopBridge : ICitationDesktopBridge
 
     public bool IsInteractiveAvailable => false;
 
-    public Task<CitationPickBridgeResult> PickCitationsAsync(CancellationToken cancellationToken)
+    public Task<CitationPickBridgeResult> PickCitationsAsync(ICitationUseCases citations,
+        CancellationToken cancellationToken)
     {
         return Task.FromResult(CitationPickBridgeResult.UnavailableResult);
     }

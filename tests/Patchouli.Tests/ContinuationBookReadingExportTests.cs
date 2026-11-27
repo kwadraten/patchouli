@@ -15,7 +15,7 @@ using Page = Patchouli.Core.Layout.Page;
 namespace Patchouli.Tests;
 
 [Collection("RetainedTabUI")]
-public sealed class ContinuationBookReadingExportTests(AvaloniaSharedSessionFixture headless)
+public sealed partial class ContinuationBookReadingExportTests(AvaloniaSharedSessionFixture headless)
 {
     [Fact]
     public void Document_projection_preserves_unrelated_roots_on_every_page_while_combining_chain()

@@ -8,6 +8,7 @@ using Patchouli.Host.Downloads;
 using Patchouli.UI;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
+using Patchouli.UseCases;
 
 namespace Patchouli.Tests;
 
@@ -355,8 +356,15 @@ public sealed class DownloadTaskQueueTests(AvaloniaSharedSessionFixture headless
         Type type = typeof(OcrQueueViewModel);
         long epoch = (long)type.GetField("_visibilityEpoch", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(queue)!;
+        OcrQueueViewModel.IQueuePageOwner owner =
+            (OcrQueueViewModel.IQueuePageOwner)type.GetField("_owner", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(queue)!;
+        OcrQueueViewModel.IDeviceQueueContext
+            deviceContext =
+                await owner.ServicesAsync(); // Real existing download/device lane, not a substituted empty fixture.
+        ILibraryUseCases useCases = await main.UseCasesAsync();
         object context = Activator.CreateInstance(type.GetNestedType("QueueSnapshotContext", BindingFlags.NonPublic)!,
-            services, main.LibraryGeneration, epoch,
+            deviceContext, useCases, main.LibraryGeneration, epoch,
             new Dictionary<string, DateTimeOffset>(), new Dictionary<string, DateTimeOffset>(),
             new Dictionary<string, DateTimeOffset>(), null)!;
         object snapshot = await Task.Run(async () =>

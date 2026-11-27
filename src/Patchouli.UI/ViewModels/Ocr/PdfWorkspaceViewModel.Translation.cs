@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
-using Patchouli.Host.Composition;
-using Patchouli.Host.Translation;
+using Patchouli.UseCases.Documents;
+using System;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -61,33 +61,43 @@ public sealed partial class PdfWorkspaceViewModel
         return _main.StartFullTranslationAsync(Item.DocumentInstanceId);
     }
 
+    // Contract-only export seam: no service graph, edit session or render snapshot is supplied.
+    internal Func<Task<IDocumentExportUseCases>>? DocumentExportUseCasesHandler { get; set; }
+
     private async Task ExportDocumentTranslationAsync()
     {
-        if (string.IsNullOrWhiteSpace(Item.DocumentInstanceId))
+        if (!Guid.TryParse(Item.DocumentInstanceId, out Guid parsedId) || parsedId == Guid.Empty)
         {
+            _main.ReportError("No document was selected for export.");
             return;
         }
 
-        string? path = await _main.FilePicker.SaveFileAsync("导出文献内容", "document.md", "Markdown", ["*.md"]);
-        if (path is null)
-        {
-            return;
-        }
-
-        HostServices services = await _main.ServicesAsync();
-        TranslationDocumentExporter exporter = new(services.Pages, services.DocumentTrees,
-            services.DocumentMarkdown, services.PageTranslations);
-        TranslationExportMode mode = SelectedTranslationExportMode switch
-        {
-            "原文" => TranslationExportMode.Source,
-            "译文" => TranslationExportMode.Translation,
-            _ => TranslationExportMode.Bilingual
-        };
-        DocumentInstanceId documentId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
+        DocumentInstanceId documentId = new(parsedId);
         int generation = _main.LibraryGeneration;
-        Result<string> result =
-            await Task.Run(() => exporter.ExportMarkdownAsync(documentId, mode));
-        if (!_main.IsCurrentLibraryContext(services, generation))
+        string? path = await _main.FilePicker.SaveFileAsync("导出文献内容", "document.md", "Markdown", ["*.md"]);
+        if (path is null || generation != _main.LibraryGeneration)
+        {
+            return;
+        }
+
+        IDocumentExportUseCases exports = DocumentExportUseCasesHandler is { } handler
+            ? await handler()
+            : (await _main.UseCasesAsync()).DocumentExport;
+        if (generation != _main.LibraryGeneration)
+        {
+            return;
+        }
+
+        DocumentExportMode mode = SelectedTranslationExportMode switch
+        {
+            "原文" => DocumentExportMode.Source,
+            "译文" => DocumentExportMode.Translation,
+            _ => DocumentExportMode.Bilingual
+        };
+        Result<DocumentExportPayload> result = await exports.ExportMarkdownAsync(documentId, mode);
+        // The destination is device-only. Never write a response from a stale Library/document.
+        if (generation != _main.LibraryGeneration ||
+            !Guid.TryParse(Item.DocumentInstanceId, out Guid currentDocument) || currentDocument != parsedId)
         {
             return;
         }
@@ -98,7 +108,7 @@ public sealed partial class PdfWorkspaceViewModel
             return;
         }
 
-        await File.WriteAllTextAsync(path, result.Value);
+        await File.WriteAllTextAsync(path, result.Value.Markdown);
         _main.Report("文献 Markdown 已导出。");
     }
 }

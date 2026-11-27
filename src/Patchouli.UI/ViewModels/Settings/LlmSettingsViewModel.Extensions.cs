@@ -61,7 +61,7 @@ public sealed partial class LlmSettingsViewModel
     /// </summary>
     private async Task RefreshTranslationEnginesAsync()
     {
-        HostServices services = await _main.ServicesAsync();
+        HostServices services = await RequireLegacyContext().ServicesAsync();
         Dictionary<string, ExtensionPackageSnapshot> packages = services.TranslationExtensions.BundledPackageSnapshots
             .ToDictionary(package => package.Id, StringComparer.Ordinal);
         foreach (string id in services.TranslationExtensions.ListWorkingPackages())
@@ -123,8 +123,8 @@ public sealed partial class LlmSettingsViewModel
 
     private async Task ConfigureTranslationEngineAsync()
     {
-        await _main.Settings.SelectSectionAsync("translation");
-        ExtensionSettingsViewModel extensions = _main.Settings.ExtensionSettings;
+        await RequireLegacyContext().Settings.SelectSectionAsync("translation");
+        ExtensionSettingsViewModel extensions = RequireLegacyContext().Settings.ExtensionSettings;
         extensions.SelectedExtension = extensions.Extensions.FirstOrDefault(item => item.Id == TranslationEngineId);
     }
 }

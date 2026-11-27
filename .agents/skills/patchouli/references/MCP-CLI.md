@@ -38,6 +38,19 @@ patchouli://plugin/{plugin-id}/{declared-path}   声明的插件资源
 
 URI 可以写成完整 `patchouli://…`、相对根的路径或前导 `/`。宿主拒绝本机路径、其他 scheme、`..` 和反斜杠。响应中的链接总是完整的 canonical URI，直接复用即可。
 
+## 条目写入：必须先 fetch 版本
+
+已交付条目写入的本地或认证协商远程会话，其 `put items/{id}.yml` 必须显式携带 `expected_updated_at`。从刚 fetch 的 YAML 读取 `extensions.patchouli.updated_at`，原样传回（UTC `O` 格式、七位小数、`+00:00`）：
+
+```text
+patchouli.put { uri: "items/<id>.yml", content: "...", expected_updated_at: "<fetch emitted timestamp>" }
+patchouli-cli put items/<id>.yml --from item.yml --expected-updated-at '<fetch emitted timestamp>'
+```
+
+缺失或格式错误为 `MISSING_PRECONDITION`（14），旧代理会被拒绝；有效旧值为 `REVISION_CONFLICT`（5），均不写入。冲突时重新 fetch，再重做修改，不可替换为写入时临时读取的令牌。
+`updated_at` 是 `extensions.patchouli` 的只读元数据，不是 CSL 的书目 `version`。同内容仍重写并推进书库版本。远程只有在真实认证 peer 协商 `ItemWrite` 后才展示并执行条目 put；单有一个声称 true 的能力记录不够。未协商或旧 peer 缺失标记时明确 capability_unavailable，零传输尝试、无本地回退。远程 `ItemRead` 和 `DocumentPageRead` 独立协商，后者支持 `texts/{document}/` 导航与当前/历史/box 页面 XML，range 沿用本地同一投影；图像和其他 put 域仍未交付。
+MCP 不套用扩展的 `min_host_version` 门禁，按当前工具 Schema 调用。此新增字段显式取代旧 item-fetch 的严格字节预期，其他 YAML 字段和顺序不变。
+
 ## 响应外壳
 
 所有工具的响应都由 `meta`、`continuation`、可选的 `message` 和 `entries` 组成。默认编码是 TOON；需要交给程序处理时，用 MCP `format=json` 或 CLI `--json` 取得等价 JSON。
@@ -46,13 +59,25 @@ URI 可以写成完整 `patchouli://…`、相对根的路径或前导 `/`。宿
 - `fetch` 和 `cite` 保留逐项结果，但任一 URI/REF 失败就使整次调用为 error；每个 entry 仍有自己的 `error`。请求的 bibliography 生成失败也为 error。
 - `meta.library_revision` 单调递增，可用来判断本地缓存的内容是否过期。
 
+## add 的本地/远程边界（ADR 0058）
+
+本地书库的 PDF 与 CSL add 都经过会话 Import 用例，保留本机路径、域授权以及 MCP 独立的文件处理设置；
+不能用 drag-drop 的设置替代 MCP 设置。远程书库目前只交付 PDF add：路径属于发起端 MCP 宿主设备，
+经既有受限上传流传给书库 peer，调用端文件保持不变。远程 CSL 上传明确 UNAVAILABLE，不会偷偷在本端安装。
+远程 items/ find 与规范 items/{guid}.yml fetch 已分别迁移（下文）。find/fetch/add 各自按开关和已协商能力列出；
+fetch 关闭时 find/add 的四态集合不变，fetch 开启且 ItemRead 已交付时各集合加入 fetch。关闭后的直接调用也拒绝且不调用后端。
+远程 fetch 现独立交付 canonical items 与 texts/{document}/ 导航/已提交页面；put 仅交付带严格令牌的 canonical item YAML。其余 put/send、其他 fetch 范围和需要引用解析的 cite 尚未远程迁移。
+
 ## find 与 fetch
 
 - 空查询表示浏览，非空查询表示搜索。根目录 `patchouli://` 只用于发现，不接受查询。
 - 在 `texts/` 中全文检索时，每个命中的 SearchUnit 返回一条结果，其 `uri` 已是证据 URI。`items/` 按题名、作者、标识符搜索；`--literal` 关闭查询改写。协议不支持正则：先取回文本，再在本地匹配。
 - `--where KEY=VALUE` 可以重复使用，与其他条件按 AND 组合，只接受当前范围支持的键（例如 `item_type`、`citable`、`tag`、`collection_id`、`ocr_index_status`）。要筛出可全文检索的文本，用 `ocr_index_status=indexed`。
 - 默认结果只有 `uri`、`title`、`type`；`--long`（MCP `detail=long`）才附带状态与关系字段。
-- cursor 是无状态的实时续读令牌，翻页之间结果可能变化；需要稳定结果时，在没有并发修改的时段内一次读完。
+- **items/ 游标变更（ADR0058 9b-find）**：会话后端已改为 updated_at 降序、item_id 升序 keyset，最多 50 项；不借用 Catalog 的 created-at 顺序。只复用返回的 opaque `ib2.` v2 continuation，别自行生成/修改。旧 v1/offset items 游标明确返回 INVALID_ARGUMENT（`items/ v1 offset cursors are no longer supported; restart without a cursor.`），需去掉游标重新开始，不会静默重置。其他本地 find 范围的游标不变；无 supplied contract 的旧 embedding API 仍作为隔离兼容层保留。
+- 远程 find 仅支持根发现（只列 items/）以及 items/ 浏览/查询；六个过滤键是 item_type、item_status、primary_document_ocr_index_status、citable、tag、collection_id。题名、citation key、作者、标识符均可作子串查询。其他范围/单例、texts 全文检索、图像/译文/任务/插件资源都明确 UNAVAILABLE/capability_unavailable，绝不返回伪空成功或偷用本端服务；同一调用在本地仍保留原行为。
+- **远程 fetch 只交付 `patchouli://items/{guid}.yml`**：题录 YAML、字段顺序、集合/文档发现链接、权限过滤和生命周期错误保持本地语义。只接受既有 GUID URI，不新增 citation-key URI 写法。`tools/list` 的 fetch 描述与 URI schema 会明确这一限制；peer 未协商 ItemRead 时本端直接 capability_unavailable，不额外发 RPC。旧 `.bib` 别名在本地保留 BibLaTeX 与过时警告，远程明确 capability_unavailable，不伪装成 YAML。texts/pages/maps/evidence、images、translations、styles、runs、plugins、library 单例与全文读取仍走本地旧路径，远程不返回空成功/not-found，也不回退本端。此步骤不交付 put/send 或 UI 迁移。
+- cursor 是无状态的实时续读令牌，翻页之间结果可能变化；需要稳定结果时，在没有并发修改的时段内一次读完。过滤后的总数与分页在同一次读快照中计算，续页仍可能因并发修改而变化。
 - `fetch --range pages:A-B|lines:A-B` 限定范围，`--limit-bytes` 设定大小上限。超限时返回显式的部分结果（`complete:false`，带 `next_range` 或 `continuation`）。页面 XML 只会按完整 box 切分，不会截断半个 box。部分结果不能当作完整内容提交。images/ URI 不可用 `--range`/`--limit-bytes`，单次 fetch 只能含一个 images/ URI；图像以原生 image 内容块返回，永不截断，文本包络只带图片元数据。取文本页时条目带可直接取用的 `image_uri`。
 
 ## 权限

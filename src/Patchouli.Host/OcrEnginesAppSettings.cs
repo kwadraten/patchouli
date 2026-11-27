@@ -29,10 +29,3 @@ public sealed record OcrEnginesAppSettings(
         };
     }
 }
-
-public enum OcrScope
-{
-    Document,
-    Page,
-    Region
-}

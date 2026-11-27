@@ -7,6 +7,8 @@ using Patchouli.Core.Ids;
 using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Search;
+using Patchouli.UseCases.Citations;
+using Patchouli.Host.UseCases;
 
 namespace Patchouli.Host.CitationInterop;
 
@@ -17,10 +19,17 @@ namespace Patchouli.Host.CitationInterop;
 /// <see cref="HostServices"/> it was built from; a library switch builds a new
 /// instance, so a pick can never leak across libraries.
 /// </summary>
-public sealed class CitationInteropService
+public sealed class CitationInteropService : ICitationUseCases
 {
     /// <summary>Hard cap on entries in one pick (picker and selected paths).</summary>
-    public const int MaxPickEntries = 100;
+    public const int MaxPickEntries = CitationLimits.MaxPickEntries;
+
+    private readonly LocalUseCaseExecution _execution = new();
+
+    internal Task StopAdmissionAndDrainAsync()
+    {
+        return _execution.StopAdmissionAndDrainAsync();
+    }
 
     private readonly ILibraryItemQueryService _query;
     private readonly IItemService _items;
@@ -42,6 +51,192 @@ public sealed class CitationInteropService
         _biblatex = biblatex;
     }
 
+    public Task<Result<CslRenderResult>> RenderBibliographyAsync(CslRenderRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => _cslRenderer.RenderAsync(request, cancellationToken), cancellationToken);
+    }
+
+    public Task<Result<IReadOnlyList<CitationItemProjection>>> SearchAsync(string? query,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => SearchCoreAsync(query, cancellationToken), cancellationToken);
+    }
+
+    public Task<Result<IReadOnlyList<CitationPickerItem>>> QueryPickerAsync(string? query, int limit,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => QueryPickerCoreAsync(query, limit, cancellationToken), cancellationToken);
+    }
+
+    public Task<Result<CitationItemProjection>> ProjectAsync(ItemId itemId,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => ProjectCoreAsync(itemId, cancellationToken), cancellationToken);
+    }
+
+    public Task<Result<CitationPick>> ValidatePickAsync(IReadOnlyList<CitationBridgePickEntry> entries,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => ValidatePickCoreAsync(entries, cancellationToken), cancellationToken);
+    }
+
+    public Task<Result<CitationFormattedOutput>> FormatPickAsync(CitationPick pick, string? format,
+        CitationFormatOptions options, string? styleId = null, string? locale = null, bool preferHtml = false,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(async () =>
+        {
+            // This public entry may receive a client-constructed pick. Never trust its keys.
+            Result<CitationPick> validated = await ValidatePickCoreAsync(pick.Entries.Select(static entry =>
+                new CitationBridgePickEntry(entry.ItemId, entry.Locator, entry.Label, entry.Prefix,
+                    entry.Suffix, entry.SuppressAuthor)).ToArray(), cancellationToken);
+            return validated.IsFailure
+                ? Result<CitationFormattedOutput>.Failure(validated.ErrorCode!, validated.ErrorMessage!)
+                : await FormatPickCoreAsync(validated.Value, format, options, styleId, locale, preferHtml,
+                    cancellationToken);
+        }, cancellationToken);
+    }
+
+    public Task<Result<string>> ExportAsync(IReadOnlyList<string> citationKeys, string? translator,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => ExportCoreAsync(citationKeys, translator, cancellationToken),
+            cancellationToken);
+    }
+
+    public Task<Result<CitationOutput>> ProduceCitationAsync(CitationOutputRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(async () =>
+        {
+            Result<CitationPick> pick = await ValidatePickCoreAsync(request.Entries, cancellationToken);
+            if (pick.IsFailure)
+            {
+                return Result<CitationOutput>.Failure(pick.ErrorCode!, pick.ErrorMessage!);
+            }
+
+            Result<CitationFormattedOutput> formatted = await FormatPickCoreAsync(pick.Value, request.Format,
+                request.Options, request.StyleId, request.Locale, request.PreferHtml, cancellationToken);
+            return formatted.IsFailure
+                ? Result<CitationOutput>.Failure(formatted.ErrorCode!, formatted.ErrorMessage!)
+                : Result<CitationOutput>.Success(new CitationOutput(pick.Value, formatted.Value));
+        }, cancellationToken);
+    }
+
+    public Task<Result<IReadOnlyList<BibliographyImportCandidate>>> PreviewImportAsync(string text,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => PreviewImportCoreAsync(text, cancellationToken), cancellationToken);
+    }
+
+    public Task<Result<BiblatexImportApplyResult>> ImportEntryAsync(BiblatexEntryDto entry,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(async () =>
+        {
+            if (!string.IsNullOrWhiteSpace(entry.File))
+            {
+                return Result<BiblatexImportApplyResult>.Failure("bibliography_attachment_unavailable",
+                    "This interaction imports metadata only; linked files require an explicit import or upload.");
+            }
+
+            Result<BiblatexSingleImportPreview> preview = await _biblatex.PreviewSingleAsync(entry, null,
+                cancellationToken);
+            return preview.IsFailure
+                ? Result<BiblatexImportApplyResult>.Failure(preview.ErrorCode!, preview.ErrorMessage!)
+                : await _biblatex.ApplySingleAsync(preview.Value.Source, null, null, null, cancellationToken);
+        }, cancellationToken);
+    }
+
+    private async Task<Result<IReadOnlyList<BibliographyImportCandidate>>> PreviewImportCoreAsync(string text,
+        CancellationToken cancellationToken)
+    {
+        if (text.Length > CitationLimits.MaxImportTextLength)
+        {
+            return Result<IReadOnlyList<BibliographyImportCandidate>>.Failure(AppErrorCodes.ValidationFailed,
+                $"Bibliography text may contain at most {CitationLimits.MaxImportTextLength} characters.");
+        }
+
+        Result<IReadOnlyList<BiblatexEntryDto>> parsed = await _biblatex.ParseTextAsync(text, cancellationToken);
+        if (parsed.IsFailure)
+        {
+            return Result<IReadOnlyList<BibliographyImportCandidate>>.Failure(parsed.ErrorCode!, parsed.ErrorMessage!);
+        }
+
+        if (parsed.Value.Count > MaxPickEntries)
+        {
+            return Result<IReadOnlyList<BibliographyImportCandidate>>.Failure(AppErrorCodes.ValidationFailed,
+                $"At most {MaxPickEntries} bibliography entries may be previewed.");
+        }
+
+        List<BibliographyImportCandidate> previews = [];
+        foreach (BiblatexEntryDto entry in parsed.Value)
+        {
+            // A metadata preview must never carry a client/peer path as an implicit import instruction.
+            if (!string.IsNullOrWhiteSpace(entry.File))
+            {
+                return Result<IReadOnlyList<BibliographyImportCandidate>>.Failure("bibliography_attachment_unavailable",
+                    "This interaction imports metadata only; remove linked files before previewing.");
+            }
+
+            Result<BiblatexSingleImportPreview> preview = await _biblatex.PreviewSingleAsync(entry, null,
+                cancellationToken);
+            if (preview.IsFailure)
+            {
+                return Result<IReadOnlyList<BibliographyImportCandidate>>.Failure(preview.ErrorCode!,
+                    preview.ErrorMessage!);
+            }
+
+            previews.Add(new BibliographyImportCandidate(entry, ProjectPreview(preview.Value)));
+        }
+
+        return Result<IReadOnlyList<BibliographyImportCandidate>>.Success(previews);
+    }
+
+    /// <summary>
+    /// Projects the owner's mapped-item preview onto the path-free contract row. The
+    /// mapped item's <c>FilePath</c> and internal input records stay host-side even when
+    /// they are empty: the contract shape itself must never be able to carry them.
+    /// </summary>
+    private static BibliographyImportPreview ProjectPreview(BiblatexSingleImportPreview preview)
+    {
+        BiblatexMappedItem source = preview.Source;
+        return new BibliographyImportPreview(
+            source.SourceEntryKey,
+            source.SourceEntryType,
+            source.ItemType,
+            source.Title,
+            source.Creators.Select(static creator => ItemCreatorNameFormatter.Format(
+                creator.Family, creator.Given, creator.Literal, creator.Suffix, creator.Particles)).ToArray(),
+            source.PublicationTitle,
+            source.Publisher,
+            source.Warnings);
+    }
+
+    private async Task<Result<IReadOnlyList<CitationPickerItem>>> QueryPickerCoreAsync(string? query, int limit,
+        CancellationToken cancellationToken)
+    {
+        if (query?.Length > CaywCompatibility.MaxSearchQueryLength || limit is < 1 or > CitationLimits.MaxPickerResults)
+        {
+            return Result<IReadOnlyList<CitationPickerItem>>.Failure(AppErrorCodes.ValidationFailed,
+                "The citation query or result limit exceeds the supported bounds.");
+        }
+
+        Result<IReadOnlyList<LibraryItemRow>> rows = await _query.SearchRowsAsync(
+            new BibliographicItemSearch(string.IsNullOrWhiteSpace(query) ? null : query.Trim(), [], limit, true),
+            cancellationToken);
+        if (rows.IsFailure)
+        {
+            return Result<IReadOnlyList<CitationPickerItem>>.Failure(rows.ErrorCode!, rows.ErrorMessage!);
+        }
+
+        // The picker contract is path-free: internal row locations never cross it.
+        return Result<IReadOnlyList<CitationPickerItem>>.Success(
+            rows.Value.Select(static row => new CitationPickerItem(
+                row.ItemId, row.Title, row.ItemType, row.Authors, row.Year, row.PublicationTitle)).ToArray());
+    }
+
     /// <summary>
     /// TexPile-oriented search (issue #14 §7): database-level filtering and
     /// limit, deterministic order (the query service's created_at/item_id
@@ -58,25 +253,20 @@ public sealed class CitationInteropService
     /// indicate a systemic problem, so the search fails as a whole instead
     /// of returning a deceptively partial success.
     /// </summary>
-    public async Task<Result<IReadOnlyList<CitationItemProjection>>> SearchAsync(
+    private async Task<Result<IReadOnlyList<CitationItemProjection>>> SearchCoreAsync(
         string? query, CancellationToken cancellationToken = default)
     {
-        Result<IReadOnlyList<LibraryItemRow>> rows = await _query.SearchRowsAsync(
-            new BibliographicItemSearch(
-                string.IsNullOrWhiteSpace(query) ? null : query.Trim(),
-                [],
-                CaywCompatibility.MaxSearchResults,
-                true),
-            cancellationToken);
+        Result<IReadOnlyList<CitationPickerItem>> rows = await QueryPickerCoreAsync(
+            query, CaywCompatibility.MaxSearchResults, cancellationToken);
         if (rows.IsFailure)
         {
             return Result<IReadOnlyList<CitationItemProjection>>.Failure(rows.ErrorCode!, rows.ErrorMessage!);
         }
 
         List<CitationItemProjection> projections = new();
-        foreach (LibraryItemRow row in rows.Value)
+        foreach (CitationPickerItem row in rows.Value)
         {
-            Result<CitationItemProjection> projection = await ProjectAsync(row.ItemId, cancellationToken);
+            Result<CitationItemProjection> projection = await ProjectCoreAsync(row.ItemId, cancellationToken);
             if (projection.IsFailure)
             {
                 bool isDataFailure = projection.ErrorCode is
@@ -97,7 +287,7 @@ public sealed class CitationInteropService
     }
 
     /// <summary>Loads one item and projects it to CSL variables.</summary>
-    public async Task<Result<CitationItemProjection>> ProjectAsync(ItemId itemId,
+    private async Task<Result<CitationItemProjection>> ProjectCoreAsync(ItemId itemId,
         CancellationToken cancellationToken = default)
     {
         Result<ItemMetadata> item = await _items.GetItemAsync(itemId, cancellationToken);
@@ -122,7 +312,7 @@ public sealed class CitationInteropService
     /// trashed/merged) and be citable, and the citation keys are re-read from
     /// the library. Input order is preserved exactly.
     /// </summary>
-    public async Task<Result<CitationPick>> ValidatePickAsync(
+    private async Task<Result<CitationPick>> ValidatePickCoreAsync(
         IReadOnlyList<CitationBridgePickEntry> entries, CancellationToken cancellationToken = default)
     {
         if (entries.Count > MaxPickEntries)
@@ -179,7 +369,7 @@ public sealed class CitationInteropService
     }
 
     /// <summary>Formats a validated pick in one CAYW format.</summary>
-    public async Task<Result<CitationFormattedOutput>> FormatPickAsync(
+    private async Task<Result<CitationFormattedOutput>> FormatPickCoreAsync(
         CitationPick pick,
         string? format,
         CitationFormatOptions options,
@@ -212,7 +402,7 @@ public sealed class CitationInteropService
             List<CitationItemProjection> built = new(pick.Entries.Count);
             foreach (CitationPickEntry entry in pick.Entries)
             {
-                Result<CitationItemProjection> projection = await ProjectAsync(entry.ItemId, cancellationToken);
+                Result<CitationItemProjection> projection = await ProjectCoreAsync(entry.ItemId, cancellationToken);
                 if (projection.IsFailure)
                 {
                     return Result<CitationFormattedOutput>.Failure(projection.ErrorCode!, projection.ErrorMessage!);
@@ -285,7 +475,7 @@ public sealed class CitationInteropService
     /// were complete. Duplicate keys are de-duplicated keeping first
     /// occurrence; output order follows the (de-duplicated) request order.
     /// </summary>
-    public async Task<Result<string>> ExportAsync(
+    private async Task<Result<string>> ExportCoreAsync(
         IReadOnlyList<string> citationKeys, string? translator,
         CancellationToken cancellationToken = default)
     {
@@ -392,6 +582,3 @@ public sealed class CitationInteropService
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 }
-
-/// <summary>A formatted CAYW response body plus its content type.</summary>
-public sealed record CitationFormattedOutput(string Body, string ContentType);

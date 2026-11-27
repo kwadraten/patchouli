@@ -1,4 +1,6 @@
+using Patchouli.Core.Results;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.Services;
 
@@ -6,8 +8,31 @@ internal static class DesktopUriActivation
 {
     internal static bool IsValid(string? uri)
     {
-        return uri is not null && uri.StartsWith("patchouli://", StringComparison.OrdinalIgnoreCase) &&
-               !uri.Any(char.IsControl) && McpResourceUris.Parse(uri).IsSuccess;
+        return HasProtocolSyntax(uri) && McpResourceUris.Parse(uri!).IsSuccess;
+    }
+
+    private static bool HasProtocolSyntax(string? uri)
+    {
+        return uri is not null &&
+               uri.StartsWith("patchouli://", StringComparison.OrdinalIgnoreCase) && !uri.Any(char.IsControl);
+    }
+
+    internal static bool TryParse(string? uri, IDeviceVirtualAddressParser parser, out DeviceVirtualAddress? address)
+    {
+        address = null;
+        if (!HasProtocolSyntax(uri))
+        {
+            return false;
+        }
+
+        Result<DeviceVirtualAddress> parsed = parser.Parse(uri!);
+        if (parsed.IsFailure)
+        {
+            return false;
+        }
+
+        address = parsed.Value;
+        return true;
     }
 
     internal static string? FromArguments(string[] args)

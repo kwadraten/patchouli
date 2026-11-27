@@ -1,6 +1,7 @@
 using Patchouli.Core.CitationInterop;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
+using Patchouli.UseCases.Citations;
 
 namespace Patchouli.Host.CitationInterop;
 
@@ -30,14 +31,14 @@ public sealed class CaywRequestHandler
         "texstudio", "style", "locale", "html"
     };
 
-    private readonly CitationInteropService _service;
+    private readonly ICitationUseCases _service;
     private readonly ICitationDesktopBridge _bridge;
     private readonly SemaphoreSlim _interactiveGate = new(1, 1);
     private readonly TimeSpan _interactiveDeadline;
     private readonly Action<Exception, string>? _reportUnexpected;
 
     public CaywRequestHandler(
-        CitationInteropService service,
+        ICitationUseCases service,
         ICitationDesktopBridge bridge,
         TimeSpan? interactiveDeadline = null,
         Action<Exception, string>? reportUnexpected = null)
@@ -126,22 +127,16 @@ public sealed class CaywRequestHandler
 
         CitationBridgePickEntry[] entries = selectedIds
             .Select(static id => new CitationBridgePickEntry(id)).ToArray();
-        Result<CitationPick> pick = await _service.ValidatePickAsync(entries, requestAborted);
-        if (pick.IsFailure)
+        Result<CitationOutput> output = await _service.ProduceCitationAsync(
+            new CitationOutputRequest(entries, Get(query, "format"), options, Get(query, "style"),
+                Get(query, "locale"), preferHtml), requestAborted);
+        if (output.IsFailure)
         {
-            return CitationHttpResponse.Text(500, $"{pick.ErrorCode}: {pick.ErrorMessage}");
+            return CitationHttpResponse.Text(500, $"{output.ErrorCode}: {output.ErrorMessage}");
         }
 
-        Result<CitationFormattedOutput> formatted = await _service.FormatPickAsync(
-            pick.Value, Get(query, "format"), options, Get(query, "style"), Get(query, "locale"),
-            preferHtml, requestAborted);
-        if (formatted.IsFailure)
-        {
-            return CitationHttpResponse.Text(500, $"{formatted.ErrorCode}: {formatted.ErrorMessage}");
-        }
-
-        await ApplySideEffectsAsync(query, pick.Value, formatted.Value.Body, requestAborted);
-        return new CitationHttpResponse(200, formatted.Value.ContentType, formatted.Value.Body);
+        await ApplySideEffectsAsync(query, output.Value.Pick, output.Value.Formatted.Body, requestAborted);
+        return new CitationHttpResponse(200, output.Value.Formatted.ContentType, output.Value.Formatted.Body);
     }
 
     private async Task<CitationHttpResponse> HandleInteractiveAsync(
@@ -182,7 +177,7 @@ public sealed class CaywRequestHandler
             try
             {
                 await _bridge.ActivateMainWindowAsync(linked.Token);
-                bridgeResult = await _bridge.PickCitationsAsync(linked.Token);
+                bridgeResult = await _bridge.PickCitationsAsync(_service, linked.Token);
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested)
             {
@@ -217,18 +212,12 @@ public sealed class CaywRequestHandler
                     return CitationHttpResponse.Text(200, "");
                 }
 
-                Result<CitationPick> pick = await _service.ValidatePickAsync(bridgeResult.Entries, linked.Token);
-                if (pick.IsFailure)
+                Result<CitationOutput> output = await _service.ProduceCitationAsync(
+                    new CitationOutputRequest(bridgeResult.Entries, Get(query, "format"), options,
+                        Get(query, "style"), Get(query, "locale"), preferHtml), linked.Token);
+                if (output.IsFailure)
                 {
-                    return CitationHttpResponse.Text(500, $"{pick.ErrorCode}: {pick.ErrorMessage}");
-                }
-
-                Result<CitationFormattedOutput> formatted = await _service.FormatPickAsync(
-                    pick.Value, Get(query, "format"), options, Get(query, "style"), Get(query, "locale"),
-                    preferHtml, linked.Token);
-                if (formatted.IsFailure)
-                {
-                    return CitationHttpResponse.Text(500, $"{formatted.ErrorCode}: {formatted.ErrorMessage}");
+                    return CitationHttpResponse.Text(500, $"{output.ErrorCode}: {output.ErrorMessage}");
                 }
 
                 if (linked.IsCancellationRequested)
@@ -236,8 +225,8 @@ public sealed class CaywRequestHandler
                     return CitationHttpResponse.Text(200, "");
                 }
 
-                await ApplySideEffectsAsync(query, pick.Value, formatted.Value.Body, linked.Token);
-                return new CitationHttpResponse(200, formatted.Value.ContentType, formatted.Value.Body);
+                await ApplySideEffectsAsync(query, output.Value.Pick, output.Value.Formatted.Body, linked.Token);
+                return new CitationHttpResponse(200, output.Value.Formatted.ContentType, output.Value.Formatted.Body);
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested)
             {

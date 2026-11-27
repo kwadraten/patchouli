@@ -1,3 +1,4 @@
+using Patchouli.UI.Device;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -33,7 +34,8 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         OcrManagedFileDialogs.DesktopManagedFileInteraction.DeclinedCode,
         OcrManagedFileDialogs.DesktopManagedFileInteraction.CancelledCode);
 
-    private readonly MainWindowViewModel _main;
+    private readonly MainWindowViewModel? _main;
+    private readonly IDeviceAppSettingsOwner _owner;
 
     // One admitted download per canonical directory: the slot registers before any prepare or
     // prompt await, so a second click for the same row can never reach a second confirmation.
@@ -48,14 +50,31 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     private bool _isSyncingRenderCache;
 
     public LocalFileManagementSettingsViewModel(MainWindowViewModel main)
+        : this(main, (main ?? throw new ArgumentNullException(nameof(main))).DeviceSettingsOwner)
     {
+    }
+
+    public LocalFileManagementSettingsViewModel(IDeviceAppSettingsOwner owner) : this(null, owner)
+    {
+    }
+
+    private LocalFileManagementSettingsViewModel(MainWindowViewModel? main, IDeviceAppSettingsOwner owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
         _main = main;
+        _owner = owner;
         Locations = new ObservableCollection<ManagedLocationViewModel>();
         RefreshCommand = new AsyncCommand(() => LoadAsync());
         DownloadModelsCommand = new AsyncCommand(DownloadModelsAsync);
         ClearPageRenderCacheCommand = new AsyncCommand(ClearPageRenderCacheAsync);
         OpenPageRenderCacheCommand = new AsyncCommand(OpenPageRenderCacheAsync);
-        SyncRenderCacheSettings(_main.AppOptions.RenderCache);
+        SyncRenderCacheSettings(_owner.PresentedSettings.RenderCache);
+    }
+
+    private MainWindowViewModel RequireLegacyContext()
+    {
+        return _main ?? throw new NotSupportedException(
+            "Inventory, directory identity, downloads, cache deletion and shell operations require the existing device filesystem context.");
     }
 
     [ExcludeFromDerivedGeneration] public ObservableCollection<ManagedLocationViewModel> Locations { get; }
@@ -64,10 +83,6 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     public AsyncCommand DownloadModelsCommand { get; }
     public AsyncCommand ClearPageRenderCacheCommand { get; }
     public AsyncCommand OpenPageRenderCacheCommand { get; }
-
-    // Mirrors the Host clamp; SettingsPage.axaml uses the same 32–16384 MiB spinner bounds.
-    private const double MinRenderCacheLimitMiB = PageRenderService.MinDiskCacheByteLimit / (double)BytesPerMiB;
-    private const double MaxRenderCacheLimitMiB = PageRenderService.MaxDiskCacheByteLimit / (double)BytesPerMiB;
 
     /// <summary>Whether the host exposes a page-render cache; the card is hidden otherwise.</summary>
     [ObservableProperty]
@@ -108,26 +123,17 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     /// </summary>
     private void QueueRenderCacheSave()
     {
-        if (_isSyncingRenderCache || double.IsNaN(RenderCacheLimitMiB) || double.IsNaN(RenderCachePngQuality))
+        if (_isSyncingRenderCache)
         {
             return;
         }
 
-        RenderCacheAppSettings requested = new RenderCacheAppSettings(
-            (long)Math.Round(Math.Clamp(RenderCacheLimitMiB, MinRenderCacheLimitMiB, MaxRenderCacheLimitMiB)) *
-            BytesPerMiB,
-            (int)Math.Round(Math.Clamp(RenderCachePngQuality, 1, 100))).Normalize();
-        if (requested == _main.AppOptions.RenderCache.Normalize())
-        {
-            return;
-        }
-
-        _main.UpdateAppOptionsDeferred(current => current with { RenderCache = requested }, "RenderCache");
+        _owner.QueueRenderCachePreferences(RenderCacheLimitMiB, RenderCachePngQuality);
     }
 
-    private void SyncRenderCacheSettings(RenderCacheAppSettings settings)
+    private void SyncRenderCacheSettings(DeviceRenderCachePreferences settings)
     {
-        RenderCacheAppSettings normalized = settings.Normalize();
+        DeviceRenderCachePreferences normalized = _owner.NormalizeRenderCachePreferences(settings);
         _isSyncingRenderCache = true;
         try
         {
@@ -152,7 +158,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             () => services.ManagedFileInventory.DescribePageRenderCacheAsync(cancellationToken),
             cancellationToken);
         if (generation != Interlocked.Read(ref _renderCacheGeneration) ||
-            !_main.IsCurrentLibraryContext(services, libraryGeneration) ||
+            !RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration) ||
             cancellationToken.IsCancellationRequested)
         {
             return;
@@ -175,15 +181,15 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
 
     internal async Task ClearPageRenderCacheAsync()
     {
-        HostServices services = await _main.ServicesAsync();
-        int libraryGeneration = _main.LibraryGeneration;
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        HostServices services = await RequireLegacyContext().ServicesAsync();
+        int libraryGeneration = RequireLegacyContext().LibraryGeneration;
+        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("书库已切换，请刷新后重试清理。");
             return;
         }
 
-        ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+        ConfirmDialogResult? choice = await RequireLegacyContext().Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
                 "清理页面渲染缓存",
                 $"将删除全部页面渲染缓存（约 {PageRenderCacheSizeDisplay}），页面会在查看时重新渲染。",
@@ -194,7 +200,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("书库已切换，未执行清理。");
             return;
@@ -205,20 +211,20 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             // The Host API serializes the delete with the LRU sweeper; never a UI-side recursive delete.
             Result cleared = await Task.Run(() =>
                 services.ManagedFileInventory.ClearPageRenderCacheAsync(services.LifetimeToken));
-            if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
             }
 
             await RefreshPageRenderCacheAsync(services, libraryGeneration);
-            if (_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 SetStatus(cleared.IsSuccess ? "已清理页面渲染缓存。" : $"清理失败：{cleared.ErrorMessage}");
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 SetStatus($"清理失败：{exception.Message}");
             }
@@ -244,10 +250,16 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     public override async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         long generation = Interlocked.Increment(ref _loadGeneration);
+        if (_main is null)
+        {
+            SyncRenderCacheSettings(_owner.PresentedSettings.RenderCache);
+            return;
+        }
+
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            int libraryGeneration = _main.LibraryGeneration;
+            HostServices services = await RequireLegacyContext().ServicesAsync();
+            int libraryGeneration = RequireLegacyContext().LibraryGeneration;
             OcrStorageLocations storage = services.OcrStorage;
 
             // Declaration reads and disk stats are real I/O — they stay off the dispatcher even
@@ -256,7 +268,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
                 () => services.ManagedFileInventory.DescribeAsync(cancellationToken),
                 cancellationToken);
             if (generation != Volatile.Read(ref _loadGeneration) ||
-                !_main.IsCurrentLibraryContext(services, libraryGeneration) ||
+                !RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration) ||
                 cancellationToken.IsCancellationRequested)
             {
                 // A newer load or a library switch owns the collection — never apply stale data.
@@ -303,11 +315,11 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
                 await location.RefreshAsync(cancellationToken);
             }
 
-            SyncRenderCacheSettings(_main.AppOptions.RenderCache);
+            SyncRenderCacheSettings(_owner.PresentedSettings.RenderCache);
             await RefreshPageRenderCacheAsync(services, libraryGeneration, cancellationToken);
 
             if (generation == Volatile.Read(ref _loadGeneration) &&
-                _main.IsCurrentLibraryContext(services, libraryGeneration))
+                RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 SetStatus("本地文件管理已刷新。");
             }
@@ -361,9 +373,9 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        int libraryGeneration = _main.LibraryGeneration;
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        HostServices services = await RequireLegacyContext().ServicesAsync();
+        int libraryGeneration = RequireLegacyContext().LibraryGeneration;
+        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("书库已切换，请刷新后重试下载。");
             return;
@@ -391,7 +403,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             Result<ManagedInventoryDownload> prepared = await Task.Run(() =>
                 services.ManagedFileInventory.PrepareDownloadAsync(location.Path,
                     CancellationToken.None));
-            if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
             }
@@ -414,13 +426,13 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             SetStatus($"正在下载 {location.Name}…");
             // The shared confirmation owns the prompt, the queue registration and the modal
             // runner — the single progress and per-file status surface.
-            Result result = await ManagedFileDialogs.ConfirmAndDownloadAsync(_main, services,
+            Result result = await ManagedFileDialogs.ConfirmAndDownloadAsync(RequireLegacyContext(), services,
                 libraryGeneration, download.Plan, download.Download, DownloadText,
                 CancellationToken.None);
 
             // The library may have switched while the dialog ran; never stamp stale status or
             // refresh rows belonging to another context.
-            if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
             }
@@ -428,7 +440,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             if (result.IsSuccess)
             {
                 await location.RefreshAsync();
-                if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+                if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
                 {
                     return;
                 }
@@ -440,7 +452,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
             {
                 SetStatus($"下载失败：{exception.Message}");
             }
@@ -477,9 +489,9 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        int libraryGeneration = _main.LibraryGeneration;
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        HostServices services = await RequireLegacyContext().ServicesAsync();
+        int libraryGeneration = RequireLegacyContext().LibraryGeneration;
+        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("书库已切换，请刷新后重试清理。");
             return;
@@ -493,7 +505,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
 
         // Legacy managed caches (temp/work rows) keep the whole-directory clear UX — they are
         // application-owned directories, never arbitrary user folders.
-        ConfirmDialogResult? legacyChoice = await _main.Dialogs
+        ConfirmDialogResult? legacyChoice = await RequireLegacyContext().Dialogs
             .ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
                     $"清理 {location.Name}",
@@ -506,7 +518,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("书库已切换，未执行清理。");
             return;
@@ -558,7 +570,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         }
 
         message.Append("\n\n此操作不可恢复，缺失的文件可重新下载；目录中的其他内容保持不变。");
-        ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+        ConfirmDialogResult? choice = await RequireLegacyContext().Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel($"清理 {location.Name}", message.ToString(), "清理",
                 confirmDanger: true));
         if (choice != ConfirmDialogResult.Confirm)
@@ -566,7 +578,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("书库已切换，未执行清理。");
             return;
@@ -578,7 +590,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             (await Task.Run(() => services.ManagedFileInventory.DescribeAsync(CancellationToken.None)))
             .FirstOrDefault(candidate => string.Equals(candidate.Directory, location.Path,
                 ManagedFileService.PathComparison()));
-        if (fresh is null || !_main.IsCurrentLibraryContext(services, libraryGeneration))
+        if (fresh is null || !RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
         {
             SetStatus("目录的声明信息已变化，未执行清理。");
             return;
@@ -770,7 +782,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     private void SetStatus(string message)
     {
         Status = message;
-        _main.Report(message);
+        RequireLegacyContext().Report(message);
     }
 }
 

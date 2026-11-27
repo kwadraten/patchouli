@@ -12,6 +12,9 @@
     <ProjectReference Include="..\Patchouli.Extensions\Patchouli.Extensions.fsproj" />
     <ProjectReference Include="..\Patchouli.Extensions.Contracts\Patchouli.Extensions.Contracts.csproj" />
     <ProjectReference Include="..\Patchouli.Core\Patchouli.Core.csproj" />
+    <ProjectReference Include="..\Patchouli.UI.Shared\Patchouli.UI.Shared.csproj" />
+    <ProjectReference Include="..\Patchouli.UseCases\Patchouli.UseCases.csproj" />
+    <ProjectReference Include="..\Patchouli.Remote\Patchouli.Remote.csproj" />
     <ProjectReference Include="..\Patchouli.Infrastructure\Patchouli.Infrastructure.csproj" />
     <ProjectReference Include="..\Patchouli.Llm\Patchouli.Llm.csproj" />
     <ProjectReference Include="..\Patchouli.Mcp\Patchouli.Mcp.csproj" />

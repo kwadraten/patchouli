@@ -45,8 +45,16 @@ public sealed record UpdateCheckOutcome(
 /// timestamp, while manual checks always run. A recorded check (success or
 /// failure) counts toward the throttle so network errors never cause retry storms.
 /// </summary>
-public sealed class UpdateCoordinator
+public sealed class UpdateCoordinator : IDeviceUpdateChecks
 {
+    async Task<DeviceUpdateCheckOutcome> IDeviceUpdateChecks.CheckForUpdatesAsync(bool manual,
+        CancellationToken cancellationToken)
+    {
+        UpdateCheckOutcome outcome = await CheckForUpdatesAsync(manual, cancellationToken).ConfigureAwait(false);
+        return new DeviceUpdateCheckOutcome((DeviceUpdateCheckStatus)(int)outcome.Status, outcome.Release,
+            outcome.Asset, outcome.Message);
+    }
+
     /// <summary>
     /// Minimum interval between automatic update checks. Rationale (ADR 0048):
     /// daily is frequent enough for a desktop app's security/stability fixes

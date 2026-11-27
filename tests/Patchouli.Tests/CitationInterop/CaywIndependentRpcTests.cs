@@ -6,6 +6,7 @@ using Patchouli.Core.CitationInterop;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 using Patchouli.Infrastructure.Bibliography.Biblatex;
 
 namespace Patchouli.Tests.CitationInterop;

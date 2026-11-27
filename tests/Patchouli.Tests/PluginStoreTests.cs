@@ -10,6 +10,7 @@ using Patchouli.Extensions.Contracts;
 using Patchouli.Host.Downloads;
 using Patchouli.Host.Plugins;
 using Patchouli.Testing;
+using Patchouli.UI.Device;
 
 namespace Patchouli.Tests;
 
@@ -19,6 +20,38 @@ public sealed class PluginStoreTests
     private const string IndexUrl = "https://example.test/index.json";
     private const string SignatureUrl = "https://example.test/index.json.minisig";
     private const string ArtifactUrl = "https://example.test/plugin.zip";
+
+    [Fact]
+    public async Task Device_store_projection_preserves_the_real_signed_install_activate_and_uninstall_flows()
+    {
+        using SigningKey key = new();
+        byte[] package = Package("0.1.0");
+        FakeHttpHandler catalog = new();
+        SetRelease(catalog, key, "0.1.0", package);
+        FakeHttpHandler download = new();
+        download.Routes[ArtifactUrl] = package;
+        using HttpClient catalogClient = new(catalog);
+        using HttpClient downloadClient = new(download);
+        string root = NewRoot();
+        using PluginStore actual = CreateStore(root, key, catalogClient, downloadClient, new FakeLauncher());
+        IPluginStore store = actual;
+        Result<DevicePluginStoreSnapshot> cards = await store.RefreshDeviceAsync(true);
+        cards.IsSuccess.Should().BeTrue(cards.ErrorMessage);
+        cards.Value.Items.Single().Catalog.Id.Should().Be(PluginId);
+        JsonSerializer.Serialize(cards.Value).Should().NotContain(root).And.NotContain(ArtifactUrl);
+        (await store.InstallDeviceAsync(PluginId)).IsSuccess.Should().BeTrue();
+        (await store.ActivateDeviceAsync(PluginId, "0.1.0")).IsSuccess.Should().BeTrue();
+        (await store.SetEnabledAsync(PluginId, false)).IsSuccess.Should().BeTrue();
+        Result<DevicePluginStoreSnapshot> installed = await store.RefreshDeviceAsync(false);
+        installed.Value.Items.Single().InstalledVersion.Should().Be("0.1.0");
+        installed.Value.Items.Single().IsEnabled.Should().BeFalse();
+        (await store.UninstallAsync(PluginId)).IsSuccess.Should().BeTrue();
+        (await store.RefreshDeviceAsync(false)).Value.Items.Single().InstalledVersion.Should().BeNull();
+        Result failure = await store.InstallDeviceAsync("missing.plugin");
+        Result<PluginDefinition> legacy = await store.InstallAsync("missing.plugin");
+        failure.ErrorCode.Should().Be(legacy.ErrorCode);
+        failure.ErrorMessage.Should().Be(legacy.ErrorMessage);
+    }
 
     [Fact]
     public async Task Registered_install_streams_signed_bytes_and_awaits_the_real_installation()

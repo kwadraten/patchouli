@@ -380,18 +380,15 @@ public sealed class PluginManagedFileDialogTests(AvaloniaSharedSessionFixture he
     [Fact]
     public void ToView_projects_sanitized_status_and_never_exposes_urls_or_local_paths()
     {
-        PluginManagedFilesStatus status = new("demo", "Demo plugin",
+        UI.Device.DevicePluginFilesStatus status = new("demo",
         [
-            new PluginManagedFileStatus("models/ocr.onnx", false, false, null, "aabb", 4096,
-                true, false, "https://example.invalid/m?secret=1", "1.2.0"),
-            new PluginManagedFileStatus("models/table.onnx", false, true, 2048, "ccdd", 2048,
-                false, true, "https://example.invalid/t?secret=2", "1.0.0"),
-            new PluginManagedFileStatus("models/lang.bin", true, true, 128, null, 128,
-                false, false, null, null)
-        ]);
+            new UI.Device.DevicePluginFileStatus("models/ocr.onnx", false, false, 4096, "aabb", "1.2.0"),
+            new UI.Device.DevicePluginFileStatus("models/table.onnx", false, true, 2048, "ccdd", "1.0.0"),
+            new UI.Device.DevicePluginFileStatus("models/lang.bin", true, false, 128, null, null)
+        ], false);
 
         PluginManagedFilesView view =
-            PluginManagedFileDialogs.ToView(Result<PluginManagedFilesStatus>.Success(status)).Value;
+            PluginManagedFileDialogs.ToView(Result<UI.Device.DevicePluginFilesStatus>.Success(status)).Value;
 
         view.PluginId.Should().Be("demo");
         view.State.Should().Be("missing");
@@ -405,13 +402,12 @@ public sealed class PluginManagedFileDialogTests(AvaloniaSharedSessionFixture he
     [Fact]
     public void ToView_marks_everything_ready_as_satisfied()
     {
-        PluginManagedFilesStatus status = new("demo", "Demo plugin",
+        UI.Device.DevicePluginFilesStatus status = new("demo",
         [
-            new PluginManagedFileStatus("models/ocr.onnx", true, true, 4096, null, 4096,
-                false, false, null, "1.2.0")
-        ]);
+            new UI.Device.DevicePluginFileStatus("models/ocr.onnx", true, false, 4096, null, "1.2.0")
+        ], true);
 
-        PluginManagedFileDialogs.ToView(Result<PluginManagedFilesStatus>.Success(status))
+        PluginManagedFileDialogs.ToView(Result<UI.Device.DevicePluginFilesStatus>.Success(status))
             .Value.State.Should().Be("satisfied");
     }
 
@@ -419,7 +415,7 @@ public sealed class PluginManagedFileDialogTests(AvaloniaSharedSessionFixture he
     public void ToView_passes_host_failures_through()
     {
         Result<PluginManagedFilesView> view = PluginManagedFileDialogs.ToView(
-            Result<PluginManagedFilesStatus>.Failure(AppErrorCodes.NotFound, "not registered"));
+            Result<UI.Device.DevicePluginFilesStatus>.Failure(AppErrorCodes.NotFound, "not registered"));
 
         view.IsFailure.Should().BeTrue();
         view.ErrorCode.Should().Be(AppErrorCodes.NotFound);

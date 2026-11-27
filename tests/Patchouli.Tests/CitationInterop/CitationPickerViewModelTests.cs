@@ -4,6 +4,7 @@ using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Search;
 using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 using Patchouli.UI.ViewModels.Citations;
 
 namespace Patchouli.Tests.CitationInterop;
@@ -41,6 +42,7 @@ public sealed class CitationPickerViewModelTests
         {
             LastSearchText = search.Query;
             IReadOnlyList<LibraryItemRow> rows = All
+                .Where(row => !search.ExcludeGeneralItems || row.ItemType != "general")
                 .Where(row => row.Title.Contains(search.Query ?? "", StringComparison.OrdinalIgnoreCase))
                 .Take(search.Limit)
                 .ToArray();
@@ -102,11 +104,17 @@ public sealed class CitationPickerViewModelTests
             "", "2026-01-01", 0, 0, false, PrimaryDocumentOcrIndexState.FromValue(null), "ok");
     }
 
+    private static CitationPickerItem Item(string title, string type = "book")
+    {
+        return new CitationPickerItem(ItemId.New(), title, type, "Austen, Jane", "1813", null);
+    }
+
     private static CitationPickerViewModel CreateVm(FakeQueryService query)
     {
         // A huge debounce keeps the timer path out of the tests; searches are
         // driven explicitly through SearchNowAsync.
-        return new CitationPickerViewModel(query, TimeSpan.FromHours(1));
+        return new CitationPickerViewModel(new CitationInteropService(query, null!, null!, null!, null!),
+            TimeSpan.FromHours(1));
     }
 
     [Fact]
@@ -231,13 +239,13 @@ public sealed class CitationPickerViewModelTests
         for (int i = 0; i < CitationInteropService.MaxPickEntries; i++)
         {
             vm.AddResultCommand.Execute(
-                new CitationPickerResultViewModel(Row($"Book {i}"), vm.AddResultCommand));
+                new CitationPickerResultViewModel(Item($"Book {i}"), vm.AddResultCommand));
         }
 
         vm.Picked.Should().HaveCount(CitationInteropService.MaxPickEntries);
 
         CitationPickerResultViewModel overflow =
-            new(Row("One Too Many"), vm.AddResultCommand);
+            new(Item("One Too Many"), vm.AddResultCommand);
         vm.AddResultCommand.Execute(overflow);
 
         vm.Picked.Should().HaveCount(CitationInteropService.MaxPickEntries,

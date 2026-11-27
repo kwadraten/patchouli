@@ -1657,7 +1657,10 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
             scans.Should().OnlyContain(scan => scan.IsSuccess);
             scans.Sum(scan => scan.Value.ImportedPdfCount).Should().Be(1);
             scans.Sum(scan => scan.Value.SkippedKnownPdfCount).Should().BeGreaterThanOrEqualTo(1);
-            vm.Shell.Items.Should().ContainSingle(item => item.FileName == "new-source.pdf");
+            // Issue #84: the catalog page is path-free, so the imported row is identified by its
+            // primary document; the local file name is resolved separately by the device-local
+            // lookup when a File column, selection or an explicit action needs it.
+            vm.Shell.Items.Should().ContainSingle(item => !string.IsNullOrEmpty(item.DocumentInstanceId));
         }
         finally
         {
@@ -2340,9 +2343,11 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
                         DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, OcrQueueTaskState.Failed, 1, 1, null,
                         "upload_url_failed", "MinerU rejected model_version", null);
 
-                    typeof(OcrQueueViewModel).GetMethod("OnQueueChanged",
-                            BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .Invoke(vm.OcrQueue, [null, new OcrQueueChangedEventArgs(task, OcrQueueChangeKind.Updated)]);
+                    vm.OcrQueue.ObserveQueue((await vm.UseCasesAsync()).OcrQueue);
+                    IOcrQueueScheduler nativeQueue = (await services.GetOcrQueueAsync()).Value;
+                    // Emit from the native producer: the real host adapter must translate once before the typed UI handler.
+                    typeof(OcrQueueScheduler).GetMethod("OnChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(nativeQueue, [task, OcrQueueChangeKind.Updated]);
 
                     vm.StatusIsError.Should().BeTrue();
                     vm.Status.Should().Contain("MinerU rejected model_version");
@@ -2423,8 +2428,11 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
                     OcrQueuePriority.UserStartedDocument, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
                     OcrQueueTaskState.Succeeded, 1, 1, null, null, null, null, OcrRunId.New());
 
-                typeof(OcrQueueViewModel).GetMethod("OnQueueChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(vm.OcrQueue, [null, new OcrQueueChangedEventArgs(task, OcrQueueChangeKind.Updated)]);
+                vm.OcrQueue.ObserveQueue((await vm.UseCasesAsync()).OcrQueue);
+                IOcrQueueScheduler nativeQueue = (await services.GetOcrQueueAsync()).Value;
+                // Reflection belongs at the native producer boundary, NEVER at the typed consumer.
+                typeof(OcrQueueScheduler).GetMethod("OnChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(nativeQueue, [task, OcrQueueChangeKind.Updated]);
 
                 item.Title.Should().Be("OCR Updated Affected Item",
                     "terminal OCR must apply the affected library row from the database");

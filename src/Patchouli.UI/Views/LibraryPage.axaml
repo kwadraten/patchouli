@@ -5,7 +5,8 @@
              xmlns:vm="using:Patchouli.UI.ViewModels"
              xmlns:views="using:Patchouli.UI.Views"
              xmlns:converters="using:Avalonia.Data.Converters"
-             x:DataType="vm:LibraryShellViewModel">
+             x:DataType="vm:LibraryShellViewModel"
+             IsEnabled="{Binding CanUseLocalLibrary}">
   <UserControl.Styles>
     <Style Selector="Path.LibraryLoadingSpinner.spinning">
       <Style.Animations>

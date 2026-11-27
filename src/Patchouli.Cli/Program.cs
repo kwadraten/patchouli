@@ -304,7 +304,10 @@ static void PrintUsage()
     Console.Error.WriteLine("    Page indexes are one-based; boxes:S-E selects complete XML box elements.");
     Console.Error.WriteLine(
         "    Images: patchouli://images/<document-id>/page-<index>.png[?rev=<tree-revision-id>][&box=<box-id>][&overlay=boxes][&max_edge=<n>]; --output is required and the PNG is saved there.");
-    Console.Error.WriteLine("  put <uri> --from <path>|--stdin|--boxes-from <path>|--boxes-stdin");
+    Console.Error.WriteLine(
+        "  put <uri> --from <path>|--stdin|--boxes-from <path>|--boxes-stdin [--expected-updated-at <timestamp>]");
+    Console.Error.WriteLine(
+        "    Item YAML requires --expected-updated-at from fetched extensions.patchouli.updated_at; missing/malformed => MISSING_PRECONDITION.");
     Console.Error.WriteLine(
         "    Batch JSON: {\"source_revision\":\"...\",\"translation_version\":1,\"boxes\":[{\"box_id\":\"...\",\"content\":\"...\"}]}");
     Console.Error.WriteLine(

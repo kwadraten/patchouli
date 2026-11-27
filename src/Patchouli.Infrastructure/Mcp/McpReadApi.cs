@@ -22,7 +22,7 @@ using Patchouli.Core.Time;
 
 namespace Patchouli.Infrastructure.Mcp;
 
-public sealed class McpReadApi : IMcpReadApi
+public sealed partial class McpReadApi : IMcpReadApi
 {
     private readonly SqliteConnectionFactory _connectionFactory;
     private readonly ISearchService _searchService;
@@ -89,8 +89,20 @@ public sealed class McpReadApi : IMcpReadApi
         }
     }
 
-    public async Task<Result<McpPageXmlResponse>> GetPageXmlAsync(McpPageXmlRequest request,
+    public Task<Result<McpPageXmlResponse>> GetPageXmlAsync(McpPageXmlRequest request,
         CancellationToken cancellationToken = default)
+    {
+        return GetPageXmlCoreAsync(request, cancellationToken);
+    }
+
+    public Task<Result<McpPageXmlResponse>> GetTranslationXmlReadOnlyAsync(McpPageXmlRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return GetPageXmlCoreAsync(request, cancellationToken);
+    }
+
+    private async Task<Result<McpPageXmlResponse>> GetPageXmlCoreAsync(McpPageXmlRequest request,
+        CancellationToken cancellationToken)
     {
         if (request.Translation)
         {
@@ -100,7 +112,7 @@ public sealed class McpReadApi : IMcpReadApi
                     "Translations unavailable.");
             }
 
-            Result<PageXmlTranslation> translated = await _pageTranslations.GetPageXmlAsync(request.DocumentId,
+            Result<PageXmlTranslation> translated = await _pageTranslations.GetPageXmlReadOnlyAsync(request.DocumentId,
                 request.PageId, request.PageIndex, cancellationToken);
             if (translated.IsFailure)
             {
@@ -150,18 +162,26 @@ public sealed class McpReadApi : IMcpReadApi
             return Result<McpPageXmlResponse>.Failure(boxes.ErrorCode!, boxes.ErrorMessage!);
         }
 
-        if (request.BoxId is not null && boxes.Value.All(box => box.BoxId != request.BoxId))
+        return await ProjectCommittedPageXmlAsync(request, revision.Value.TreeRevisionId, boxes.Value,
+            cancellationToken);
+    }
+
+    /// <summary>The ONE existing page XML/continuation projection, shared by legacy fetch and delivered committed PageContent reads.</summary>
+    public async Task<Result<McpPageXmlResponse>> ProjectCommittedPageXmlAsync(McpPageXmlRequest request,
+        DocumentTreeRevisionId revisionId, IReadOnlyList<DocumentBox> boxes,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.BoxId is not null && boxes.All(box => box.BoxId != request.BoxId))
         {
             return Result<McpPageXmlResponse>.Failure(AppErrorCodes.NotFound,
                 "Box does not belong to this page revision.");
         }
 
-        IReadOnlyDictionary<DocumentBoxId, int> continuationSourcePages =
-            await ResolveContinuationSourcePagesAsync(
-                request.DocumentId, revision.Value.TreeRevisionId, boxes.Value, cancellationToken);
+        IReadOnlyDictionary<DocumentBoxId, int> continuationSourcePages = await ResolveContinuationSourcePagesAsync(
+            request.DocumentId, revisionId, boxes, cancellationToken);
         return Result<McpPageXmlResponse>.Success(new McpPageXmlResponse(PageXmlCodec.EncodePage(request.DocumentId,
-            request.PageIndex, revision.Value.TreeRevisionId, boxes.Value,
-            continuationSourcePages: continuationSourcePages), revision.Value.TreeRevisionId.ToString()));
+                request.PageIndex, revisionId, boxes, continuationSourcePages: continuationSourcePages),
+            revisionId.ToString()));
     }
 
     private async Task<Result<string>> AddTranslationContinuationPagesAsync(
@@ -395,49 +415,7 @@ public sealed class McpReadApi : IMcpReadApi
         {
             await using SqliteConnection connection = _connectionFactory.CreateReadConnection();
             await connection.OpenAsync(cancellationToken);
-            ItemRow? item = await connection.QuerySingleOrDefaultAsync<ItemRow>(
-                """
-                select item_id as ItemId, item_type as ItemType, citation_key as CitationKey, title as Title, subtitle as Subtitle,
-                       title_short as TitleShort, creators_json as CreatorsJson, date as Date, publication_title as PublicationTitle,
-                       container_title_short as ContainerTitleShort, collection_title as CollectionTitle, publisher as Publisher,
-                       place as Place, edition as Edition, genre as Genre, number as Number, chapter_number as ChapterNumber,
-                       volume as Volume, version as Version, issue as Issue, pages as Pages, language as Language, status as Status,
-                        note as Note, abstract as Abstract, tags_json as TagsJson,
-                        collections_json as CollectionsJson, custom_fields_json as CustomFieldsJson,
-                        updated_at as UpdatedAt
-                from items where item_id = @ItemId and deleted_at is null and merged_into_item_id is null;
-                """,
-                new { ItemId = itemId.ToString() });
-            if (item is null)
-            {
-                return Result<McpItemMetadataResponse>.Failure(AppErrorCodes.NotFound, "Item was not found.");
-            }
-
-            McpItemIdentifier[] identifiers = (await connection.QueryAsync<IdentifierRow>(
-                    "select lower(trim(scheme)) as Scheme, value as Value, note as Note from item_identifiers where item_id = @ItemId order by created_at, rowid;",
-                    new { ItemId = itemId.ToString() })).Select(i => new McpItemIdentifier(i.Scheme, i.Value, i.Note))
-                .ToArray();
-            McpItemCreator[] creators = (await connection.QueryAsync<CreatorRow>(
-                """
-                select role as Role, family as Family, given as Given, literal as Literal, suffix as Suffix,
-                       particles as Particles, sequence_index as SequenceIndex
-                from item_creators
-                where item_id = @ItemId
-                order by role, sequence_index, creator_id;
-                """,
-                new { ItemId = itemId.ToString() })).Select(c => c.ToCreator()).ToArray();
-            McpItemDate[] dates = (await connection.QueryAsync<DateRow>(
-                """
-                select role as Role, date_parts_json as DatePartsJson, circa as Circa, season as Season, literal as Literal
-                from item_dates
-                where item_id = @ItemId
-                order by case role when 'issued' then 0 when 'accessed' then 1 else 2 end, role;
-                """,
-                new { ItemId = itemId.ToString() })).Select(d => d.ToDate()).ToArray();
-            return Result<McpItemMetadataResponse>.Success(item.ToResponse(
-                creators.Length == 0 ? LegacyCreators(item) : creators,
-                dates.Length == 0 ? LegacyDates(item) : dates,
-                identifiers));
+            return await ReadActiveMetadataAsync(connection, itemId, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -815,16 +793,7 @@ public sealed class McpReadApi : IMcpReadApi
 
             ItemFilter filter = BuildItemBrowseFilter(where);
             string pattern = query.ToLowerInvariant();
-            const string searchPredicate =
-                """
-                (instr(lower(title), @Pattern) > 0
-                 or instr(lower(citation_key), @Pattern) > 0
-                 or instr(lower(creators_json), @Pattern) > 0
-                 or exists (select 1 from item_identifiers ident
-                            where ident.item_id = items.item_id
-                              and (instr(lower(ident.value), @Pattern) > 0
-                                   or instr(lower(ident.scheme), @Pattern) > 0)))
-                """;
+            const string searchPredicate = LibraryIdentity.LibraryBrowseSql.Search;
             Dictionary<string, object> searchParameters = new(filter.Parameters, StringComparer.Ordinal)
             {
                 ["Pattern"] = pattern
@@ -1308,8 +1277,20 @@ public sealed class McpReadApi : IMcpReadApi
         }
     }
 
-    public async Task<Result<McpPageTranslationResponse>> GetPageTranslationAsync(
+    public Task<Result<McpPageTranslationResponse>> GetPageTranslationAsync(McpPageTranslationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return GetPageTranslationCoreAsync(request, cancellationToken);
+    }
+
+    public Task<Result<McpPageTranslationResponse>> GetTranslationMarkdownReadOnlyAsync(
         McpPageTranslationRequest request, CancellationToken cancellationToken = default)
+    {
+        return GetPageTranslationCoreAsync(request, cancellationToken);
+    }
+
+    private async Task<Result<McpPageTranslationResponse>> GetPageTranslationCoreAsync(
+        McpPageTranslationRequest request, CancellationToken cancellationToken)
     {
         try
         {
@@ -1333,8 +1314,9 @@ public sealed class McpReadApi : IMcpReadApi
                     $"Page '{request.PageId}' does not belong to document '{request.DocumentInstanceId}'.");
             }
 
-            TranslatedPageMarkdown? translated = await _pageTranslations.GetPageTranslationAsync(
-                request.DocumentInstanceId, request.PageId, cancellationToken);
+            TranslatedPageMarkdown? translated =
+                await _pageTranslations.GetPageTranslationReadOnlyAsync(request.DocumentInstanceId, request.PageId,
+                    cancellationToken);
             if (translated is null)
             {
                 return Result<McpPageTranslationResponse>.Failure(AppErrorCodes.NotFound,
@@ -1873,6 +1855,8 @@ public sealed class McpReadApi : IMcpReadApi
         public string CollectionsJson { get; set; } = "";
         public string CustomFieldsJson { get; set; } = "";
         public string UpdatedAt { get; set; } = "";
+        public string? DeletedAt { get; set; }
+        public string? MergedIntoItemId { get; set; }
         public string PrimaryDocumentOcrIndexStatus { get; set; } = "no_primary_document";
 
         public McpItemMetadataResponse ToResponse(
@@ -1906,12 +1890,15 @@ public sealed class McpReadApi : IMcpReadApi
             return document.RootElement.EnumerateArray()
                 .Select((element, index) =>
                 {
-                    string? literal = ReadString(element, "literal")
-                                      ?? ReadString(element, "Literal")
-                                      ?? ReadString(element, "name")
-                                      ?? ReadString(element, "Name");
                     string? family = ReadString(element, "family") ?? ReadString(element, "Family");
                     string? given = ReadString(element, "given") ?? ReadString(element, "Given");
+                    string? literal = ReadString(element, "literal") ?? ReadString(element, "Literal");
+                    // Legacy name is a display cache when structured parts exist, not a literal identity.
+                    if (literal is null && family is null && given is null)
+                    {
+                        literal = ReadString(element, "name") ?? ReadString(element, "Name");
+                    }
+
                     string role = ReadString(element, "role") ?? ReadString(element, "Role") ?? "author";
                     string? suffix = ReadString(element, "suffix") ?? ReadString(element, "Suffix");
                     string? particles = ReadString(element, "particles") ?? ReadString(element, "Particles");
@@ -1945,14 +1932,7 @@ public sealed class McpReadApi : IMcpReadApi
 
     private static string DisplayName(string? family, string? given, string? literal, string? suffix, string? particles)
     {
-        if (!string.IsNullOrWhiteSpace(literal))
-        {
-            return literal.Trim();
-        }
-
-        return string.Join(" ", new[] { given, particles, family, suffix }
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value!.Trim()));
+        return ItemCreatorNameFormatter.Format(family, given, literal, suffix, particles);
     }
 
     private static string? NullIfWhiteSpace(string? value)
@@ -2005,42 +1985,10 @@ public sealed class McpReadApi : IMcpReadApi
 
     private static ItemFilter BuildItemBrowseFilter(IReadOnlyList<McpWhereClause>? where)
     {
-        List<string> clauses = new();
-        Dictionary<string, object> parameters = new(StringComparer.Ordinal);
-        foreach (McpWhereClause clause in where ?? Array.Empty<McpWhereClause>())
-        {
-            switch (clause.Key)
-            {
-                case "item_type":
-                    clauses.Add("item_type = @ItemType");
-                    parameters["ItemType"] = clause.Value;
-                    break;
-                case "item_status":
-                    clauses.Add("coalesce(status, 'unset') = @ItemStatus");
-                    parameters["ItemStatus"] = clause.Value;
-                    break;
-                case "citable":
-                    clauses.Add(CitableClause(clause.Value));
-                    break;
-                case "primary_document_ocr_index_status":
-                    clauses.Add(PrimaryDocumentOcrIndexStatusExpression("items.item_id") +
-                                " = @PrimaryDocumentOcrIndexStatus");
-                    parameters["PrimaryDocumentOcrIndexStatus"] = clause.Value;
-                    break;
-                case "tag":
-                    clauses.Add("items.item_id in (select item_id from item_tag_memberships " +
-                                "where tag = @Tag and is_active = 1)");
-                    parameters["Tag"] = clause.Value.Trim();
-                    break;
-                case "collection_id":
-                    clauses.Add(
-                        "exists (select 1 from item_collections ic where ic.item_id = items.item_id and ic.collection_id = @CollectionId)");
-                    parameters["CollectionId"] = clause.Value.Trim();
-                    break;
-            }
-        }
-
-        return new ItemFilter(clauses.Count == 0 ? "" : " and " + string.Join(" and ", clauses), parameters);
+        (string Sql, Dictionary<string, object> Parameters) filter = LibraryIdentity.LibraryBrowseSql.Filters(where
+            ?.Select(clause =>
+                new UseCases.Browse.LibraryBrowseFilter(clause.Key, clause.Value)).ToArray());
+        return new ItemFilter(filter.Sql, filter.Parameters);
     }
 
     private static DocumentFilter BuildDocumentBrowseFilter(IReadOnlyList<McpWhereClause>? where)
@@ -2091,43 +2039,14 @@ public sealed class McpReadApi : IMcpReadApi
         return string.IsNullOrEmpty(filter.Sql) ? "" : " and " + filter.Sql[7..];
     }
 
-    private static string CitableClause(string value)
-    {
-        return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
-            ? "(item_type <> 'general' or length(trim(title)) > 0)"
-            : "(item_type = 'general' and length(trim(title)) = 0)";
-    }
-
     private static string PrimaryDocumentOcrIndexStatusExpression(string itemIdSql)
     {
-        return $"""
-                coalesce((select {DocumentOcrIndexStatusExpression("primary_di.document_instance_id")}
-                          from document_instances primary_di
-                          where primary_di.item_id = {itemIdSql} and primary_di.is_primary = 1
-                          limit 1), 'no_primary_document')
-                """;
+        return LibraryIdentity.LibraryBrowseSql.PrimaryOcr(itemIdSql);
     }
 
     private static string DocumentOcrIndexStatusExpression(string documentIdSql)
     {
-        return $"""
-                case
-                  when (select r.state from ocr_runs r where r.document_instance_id = {documentIdSql}
-                        and r.hidden = 0 order by r.created_at desc, r.ocr_run_id desc limit 1)
-                       in ('failed', 'completed_with_errors') then 'ocr_failed'
-                  when (select r.state from ocr_runs r where r.document_instance_id = {documentIdSql}
-                        and r.hidden = 0 order by r.created_at desc, r.ocr_run_id desc limit 1) = 'running'
-                       then 'ocr_running'
-                  when not exists (select 1 from document_tree_revisions revision
-                                   where revision.document_instance_id = {documentIdSql}
-                                     and revision.status = 'committed' and revision.is_current = 1) then 'no_ocr'
-                  when exists (select 1 from search_index_status search_status
-                               where search_status.scope_type = 'document_instance'
-                                 and search_status.scope_id = {documentIdSql}
-                                 and search_status.status = 'current') then 'indexed'
-                  else 'ocr_not_indexed'
-                end
-                """;
+        return LibraryIdentity.LibraryBrowseSql.DocumentOcr(documentIdSql);
     }
 
     private sealed class ItemFilter

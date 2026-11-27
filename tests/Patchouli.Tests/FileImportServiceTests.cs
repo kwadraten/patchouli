@@ -46,7 +46,8 @@ public sealed class FileImportServiceTests : IDisposable
         FileHandlingBehavior dragBehavior = FileHandlingBehavior.KeepInPlace,
         IReadOnlyList<FileSearchRoot>? roots = null,
         Func<string, PdfImportResult>? pdfImport = null,
-        Func<string, Result<CslLocalInstallResult>>? cslInstall = null)
+        Func<string, Result<CslLocalInstallResult>>? cslInstall = null,
+        IFileFingerprintService? fingerprintOverride = null)
     {
         FakePdfWorkflow pdf = new(pdfImport ?? (_ => PdfImportResultFactory.Imported()));
         FakeCslInstall csl = new(cslInstall ?? (_ =>
@@ -56,7 +57,7 @@ public sealed class FileImportServiceTests : IDisposable
         FakeBehaviorSettings behavior = new(
             new FileHandlingBehaviorSettings(mcpBehavior, dragBehavior));
         FakeFileResolution resolution = new(roots ?? []);
-        FakeFingerprints fingerprints = new();
+        IFileFingerprintService fingerprints = fingerprintOverride ?? new FakeFingerprints();
         FakeRecoveryStore recovery = new();
         FileImportService service = new(pdf, csl, behavior, resolution, fingerprints,
             recovery, new SystemClock());
@@ -503,6 +504,62 @@ public sealed class FileImportServiceTests : IDisposable
 
         result.IsFailure.Should().BeTrue();
         (result.ErrorMessage ?? "").Should().NotContain(_root);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Forced_upload_uses_managed_full_hash_identity_despite_quick_hash_collision(bool identical)
+    {
+        FileSearchRoot root = SearchRoot("managed-collision");
+        string candidate = Path.Combine(root.RootPath, "same.pdf");
+        File.WriteAllText(candidate, identical ? PdfBytes : PdfBytes.Replace("1 0 obj", "2 0 obj"), Encoding.ASCII);
+        string source = WriteFile("incoming/same.pdf", PdfBytes);
+        CollisionFingerprints spy = new();
+        Harness h = CreateHarness(roots: [root], fingerprintOverride: spy);
+        Result<FileImportResult> result =
+            await h.Service.ImportAsync(new FileImportRequest(source, "pdf", FileImportTrigger.PeerUpload));
+        result.IsSuccess.Should().BeTrue(result.ErrorCode);
+        h.Pdf.LastPath.Should().Be(Path.Combine(root.RootPath, identical ? "same.pdf" : "same-2.pdf"));
+        result.Value.Moved.Should().Be(!identical);
+        spy.MetadataCalls.Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    [Fact]
+    public async Task Ordinary_import_preserves_original_source_and_never_pays_for_full_planning_fingerprints()
+    {
+        FileSearchRoot root = SearchRoot("ordinary-collision");
+        File.WriteAllText(Path.Combine(root.RootPath, "same.pdf"), PdfBytes, Encoding.ASCII);
+        string source = WriteFile("incoming/same.pdf", PdfBytes);
+        CollisionFingerprints spy = new();
+        Harness h = CreateHarness(FileHandlingBehavior.MoveToFirstSearchRoot, roots: [root], fingerprintOverride: spy);
+        Result<FileImportResult> result =
+            await h.Service.ImportAsync(new FileImportRequest(source, "pdf", FileImportTrigger.McpAdd));
+        result.IsSuccess.Should().BeTrue();
+        spy.MetadataCalls.Should().Be(0, "ordinary move planning must not compute full fingerprints");
+        string actual = Path.GetFullPath(h.Pdf.LastPath!);
+        string expected = Path.GetFullPath(source);
+        string.Equals(actual, expected,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal).Should()
+            .BeTrue();
+        File.Exists(source).Should().BeTrue();
+    }
+
+    private sealed class CollisionFingerprints : IFileFingerprintService
+    {
+        internal int MetadataCalls { get; private set; }
+
+        public Task<Result<string>> ComputeQuickHashAsync(string path, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(Result<string>.Success("intentional-quick-hash-collision"));
+        }
+
+        public Task<Result<FileFingerprint>> GetFileMetadataAsync(string path,
+            CancellationToken cancellationToken = default)
+        {
+            MetadataCalls++;
+            return new Infrastructure.Files.FileFingerprintService().GetFileMetadataAsync(path, cancellationToken);
+        }
     }
 
     // ---- fakes ----

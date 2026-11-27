@@ -39,6 +39,11 @@ public static class McpItemYamlCodec
 
     public static string Encode(McpItemMetadataResponse item, bool includeTags)
     {
+        return McpYamlCodec.Encode(Project(item, includeTags));
+    }
+
+    internal static JsonObject Project(McpItemMetadataResponse item, bool includeTags)
+    {
         ArgumentNullException.ThrowIfNull(item);
         JsonObject csl = new();
         if (!string.Equals(item.ItemType, "general", StringComparison.OrdinalIgnoreCase))
@@ -94,6 +99,8 @@ public static class McpItemYamlCodec
         {
             ["item_id"] = item.ItemId.ToString(),
             ["citation_key"] = item.CitationKey,
+            ["updated_at"] = item.UpdatedAt.ToUniversalTime()
+                .ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             ["identifiers"] = JsonSerializer.SerializeToNode(item.Identifiers, JsonOptions),
             ["custom_fields"] = ParseJson(item.CustomFieldsJson, new JsonObject())
         };
@@ -113,7 +120,7 @@ public static class McpItemYamlCodec
             ["csl"] = csl,
             ["extensions"] = new JsonObject { ["patchouli"] = patchouli }
         };
-        return McpYamlCodec.Encode(root);
+        return root;
     }
 
     public static Result<(UpdateItemRequest Request, IReadOnlyList<ItemIdentifierInput> Identifiers)> Decode(

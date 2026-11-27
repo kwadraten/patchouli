@@ -3,5 +3,6 @@
     <PackageReference Include="Corvus.Toon.SystemTextJson" />
     <PackageReference Include="YamlDotNet" />
     <ProjectReference Include="..\Patchouli.Core\Patchouli.Core.csproj" />
+    <ProjectReference Include="..\Patchouli.UseCases\Patchouli.UseCases.csproj" />
   </ItemGroup>
 </Project>

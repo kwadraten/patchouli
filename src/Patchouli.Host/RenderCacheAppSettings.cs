@@ -16,6 +16,16 @@ public sealed record RenderCacheAppSettings(long DiskLimitBytes, int PngQuality)
             PageRenderService.DefaultPngQuality);
     }
 
+    /// <summary>Same spinner rounding/clamping formerly performed by the local-file settings page.</summary>
+    public static RenderCacheAppSettings FromPreferenceValues(double limitMiB, double pngQuality)
+    {
+        const long bytesPerMiB = 1024L * 1024;
+        return new RenderCacheAppSettings(
+            (long)Math.Round(Math.Clamp(limitMiB, PageRenderService.MinDiskCacheByteLimit / (double)bytesPerMiB,
+                PageRenderService.MaxDiskCacheByteLimit / (double)bytesPerMiB)) * bytesPerMiB,
+            (int)Math.Round(Math.Clamp(pngQuality, 1, 100))).Normalize();
+    }
+
     public RenderCacheAppSettings Normalize()
     {
         return this with

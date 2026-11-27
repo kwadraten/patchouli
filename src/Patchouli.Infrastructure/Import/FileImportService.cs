@@ -1,6 +1,7 @@
 using Patchouli.Core.Csl;
 using Patchouli.Core.Diagnostics;
 using Patchouli.Core.Files;
+using Patchouli.Core.Ids;
 using Patchouli.Core.Import;
 using Patchouli.Core.Results;
 using Patchouli.Core.Settings;
@@ -97,8 +98,7 @@ public sealed class FileImportService : IFileImportService
         if (kind == LocalImportKind.Pdf)
         {
             // Issue #30: claim the source path before anything moves and hold the claim
-            // until the import — database commit, failure cleanup and rollback included —
-            // has fully finished. While the claim is held, the file watcher and rescans
+            // until the import —database commit, failure cleanup and rollback included —            // has fully finished. While the claim is held, the file watcher and rescans
             // skip this path, so they can neither import it concurrently nor commit it at
             // the move target while this import may still roll the file back.
             await using IFileOperationLease lease =
@@ -128,7 +128,7 @@ public sealed class FileImportService : IFileImportService
         bool wasMoved = false;
         if (behavior == FileHandlingBehavior.MoveToFirstSearchRoot)
         {
-            Result<MoveOutcome> move = await MoveToFirstSearchRootAsync(file, request.Trigger, lease,
+            Result<MoveOutcome> move = await MoveToFirstSearchRootAsync(file, request, lease,
                 cancellationToken);
             if (move.IsFailure)
             {
@@ -142,7 +142,7 @@ public sealed class FileImportService : IFileImportService
         Result<FileImportResult> ingested;
         try
         {
-            ingested = await ImportPdfCoreAsync(request.Trigger, importPath, wasMoved, cancellationToken);
+            ingested = await ImportPdfCoreAsync(request, importPath, wasMoved, cancellationToken);
         }
         catch (OperationCanceledException) when (wasMoved)
         {
@@ -177,7 +177,7 @@ public sealed class FileImportService : IFileImportService
         // Issue #30 defensive check: the workflow commit may already have landed (with
         // cancellation observed only afterwards) or another importer may have committed
         // this path. If the database already references the moved location, moving the
-        // file back would strand the record on a missing file — keep the file where the
+        // file back would strand the record on a missing file —keep the file where the
         // database expects it. The path claim (issue #30 §8) is the primary mechanism;
         // this check only guards importers that bypass the claim.
         if (await IsCommittedAtMovedLocationAsync(movedPath, cleanupToken))
@@ -342,6 +342,14 @@ public sealed class FileImportService : IFileImportService
             return Result<FileHandlingBehavior>.Success(FileHandlingBehavior.KeepInPlace);
         }
 
+        if (trigger is FileImportTrigger.WebCaptureAttachment or FileImportTrigger.PeerUpload)
+        {
+            // An uploaded attachment has no user-owned original location: the verified bytes
+            // must be placed in the managed library folder before import. No user setting
+            // governs this trigger; keeping the staging temp in place is never an option.
+            return Result<FileHandlingBehavior>.Success(FileHandlingBehavior.MoveToFirstSearchRoot);
+        }
+
         Result<FileHandlingBehaviorSettings> settings =
             await _behaviorSettings.GetSettingsAsync(cancellationToken);
         if (settings.IsFailure)
@@ -359,10 +367,17 @@ public sealed class FileImportService : IFileImportService
 
     private async Task<Result<MoveOutcome>> MoveToFirstSearchRootAsync(
         ValidatedImportFile file,
-        FileImportTrigger trigger,
+        FileImportRequest request,
         IFileOperationLease lease,
         CancellationToken cancellationToken)
     {
+        // The staged uploads of the capture flow carry an opaque temporary name; the validated
+        // target name (issue #59 M3) decides what the file is called in the managed root.
+        // GetFileName is defense in depth: the staging port already rejected separators.
+        string? desiredFileName = string.IsNullOrWhiteSpace(request.TargetFileName)
+            ? null
+            : Path.GetFileName(request.TargetFileName.Trim());
+
         Result<IReadOnlyList<FileSearchRoot>> roots = await _fileResolution.ListSearchRootsAsync(cancellationToken);
         if (roots.IsFailure)
         {
@@ -390,20 +405,53 @@ public sealed class FileImportService : IFileImportService
             return Result<MoveOutcome>.Failure(identity.ErrorCode!, identity.ErrorMessage!);
         }
 
+        bool forcedUpload = request.Trigger is FileImportTrigger.WebCaptureAttachment or FileImportTrigger.PeerUpload;
+        if (forcedUpload)
+        {
+            Result<FileFingerprint> complete =
+                await _fingerprints.GetFileMetadataAsync(file.FullPath, cancellationToken);
+            if (complete.IsFailure || string.IsNullOrEmpty(complete.Value.FullBlake3))
+            {
+                return Result<MoveOutcome>.Failure(FileImportErrorCodes.UnreadableFile,
+                    "The uploaded file requires a complete fingerprint.");
+            }
+
+            identity = Result<MoveCandidateIdentity>.Success(new MoveCandidateIdentity(complete.Value.SizeBytes,
+                complete.Value.FullBlake3));
+        }
+
+        async Task<MoveCandidateIdentity?> ProbeCandidate(string candidate)
+        {
+            if (!forcedUpload)
+            {
+                return await ProbeCandidateIdentityAsync(candidate, cancellationToken);
+            }
+
+            if (!File.Exists(candidate))
+            {
+                return null;
+            }
+
+            Result<FileFingerprint> complete = await _fingerprints.GetFileMetadataAsync(candidate, cancellationToken);
+            return complete.IsSuccess && !string.IsNullOrEmpty(complete.Value.FullBlake3)
+                ? new MoveCandidateIdentity(complete.Value.SizeBytes, complete.Value.FullBlake3)
+                : new MoveCandidateIdentity(-1, "unverified");
+        }
+
         string rootFull = rootPath.Value;
 
         // Issue #30 (probe window): target planning reads candidate fingerprints before
         // the planned target can be claimed below, so without preparation another
         // importer could take the name between the probe and the claim. Claim the
-        // primary candidate — the plain file name in the root, which is what the plan
-        // picks whenever it is free or content-identical — before planning starts, so
+        // primary candidate —the plain file name in the root, which is what the plan
+        // picks whenever it is free or content-identical —before planning starts, so
         // the common no-conflict path is covered end to end. Suffixed fallback
         // candidates (name-2.pdf, ...) can only be known after probing and are still
         // claimed right after planning, before the file is touched; their probe window
         // remains, backstopped by the content-hash dedup deciding reuse, the workflow
         // re-resolving content ownership inside its commit transaction, and the
         // MoveFailed replan retry below when a concurrent import wins the name.
-        string primaryCandidate = Path.Combine(rootFull, Path.GetFileName(file.FullPath));
+        string primaryCandidate = Path.Combine(rootFull, desiredFileName ?? Path.GetFileName(file.FullPath));
         if (!PathsEqual(primaryCandidate, file.FullPath))
         {
             await lease.AddAsync([primaryCandidate], cancellationToken);
@@ -415,8 +463,10 @@ public sealed class FileImportService : IFileImportService
                 file.FullPath,
                 rootFull,
                 identity.Value,
-                candidate => ProbeCandidateIdentityAsync(candidate, cancellationToken),
-                cancellationToken);
+                ProbeCandidate,
+                cancellationToken,
+                desiredFileName,
+                forcedUpload);
             if (!PathsEqual(planned.TargetPath, file.FullPath))
             {
                 // Issue #30: extend the claim to the target path before the file there
@@ -442,9 +492,9 @@ public sealed class FileImportService : IFileImportService
             if (move.ErrorCode == FileImportErrorCodes.MovePartialFailure)
             {
                 // Cross-volume copy succeeded but source deletion failed. The target
-                // exists because WE created it — not a concurrent conflict. Do not
+                // exists because WE created it —not a concurrent conflict. Do not
                 // retry; record the partial failure durably.
-                await RecordRecoveryAsync(trigger, LocalImportKind.Pdf, file.FullPath, planned.TargetPath, null,
+                await RecordRecoveryAsync(request.Trigger, LocalImportKind.Pdf, file.FullPath, planned.TargetPath, null,
                     FileImportRecoveryStatuses.MoveFailed,
                     $"Move to the first file search root partially failed: {move.ErrorMessage}",
                     cancellationToken);
@@ -457,7 +507,7 @@ public sealed class FileImportService : IFileImportService
                 continue;
             }
 
-            await RecordRecoveryAsync(trigger, LocalImportKind.Pdf, file.FullPath, planned.TargetPath, null,
+            await RecordRecoveryAsync(request.Trigger, LocalImportKind.Pdf, file.FullPath, planned.TargetPath, null,
                 FileImportRecoveryStatuses.MoveFailed,
                 $"Move to the first file search root failed: {move.ErrorMessage}",
                 cancellationToken);
@@ -549,7 +599,7 @@ public sealed class FileImportService : IFileImportService
     /// <summary>
     /// Moves the source to the target. Same-volume moves are atomic renames; cross-volume
     /// moves copy into a temporary ".importing" file in the target directory, verify and
-    /// flush it, publish it with a rename, and only then delete the source — the source
+    /// flush it, publish it with a rename, and only then delete the source —the source
     /// is never deleted before the copy is verified and published, so a failure never
     /// loses the file and no observer ever sees a partial file at the target path.
     /// </summary>
@@ -578,7 +628,7 @@ public sealed class FileImportService : IFileImportService
                 return Result.Success();
             }
 
-            // Issue #30: never write the final path directly — a watcher scan must never
+            // Issue #30: never write the final path directly —a watcher scan must never
             // observe a half-written PDF. Copy into a ".importing" temp file inside the
             // target directory (invisible to the "*.pdf" watcher and scans), flush it to
             // disk, verify it, then publish with a same-directory rename so the file
@@ -613,8 +663,7 @@ public sealed class FileImportService : IFileImportService
             catch
             {
                 // Copy, flush or publish failed (or was cancelled): the temp file is
-                // removed and nothing ever appeared at the final path. The exception —
-                // including cancellation — flows to the existing handlers below.
+                // removed and nothing ever appeared at the final path. The exception —                // including cancellation —flows to the existing handlers below.
                 TryDelete(tempPath);
                 throw;
             }
@@ -627,7 +676,7 @@ public sealed class FileImportService : IFileImportService
             {
                 // The copy is complete, verified and published; the source could not be
                 // removed. Never claim success, never lose track of either copy. This is
-                // a partial failure, NOT a concurrent naming conflict — the target was
+                // a partial failure, NOT a concurrent naming conflict —the target was
                 // created by this move, so the caller must not retry as if someone
                 // else won the name.
                 return Result.Failure(FileImportErrorCodes.MovePartialFailure,
@@ -662,24 +711,30 @@ public sealed class FileImportService : IFileImportService
     }
 
     private async Task<Result<FileImportResult>> ImportPdfCoreAsync(
-        FileImportTrigger trigger,
+        FileImportRequest request,
         string path,
         bool wasMoved,
         CancellationToken cancellationToken)
     {
+        if (request.AttachToItemId is { } attachTo)
+        {
+            return await ImportPdfAttachmentCoreAsync(request, attachTo, path, wasMoved, cancellationToken);
+        }
+
         PdfImportResult imported =
-            await _pdfImport.ImportPdfAsync(new PdfImportRequest(path, null, null, null), cancellationToken);
+            await _pdfImport.ImportPdfAsync(new PdfImportRequest(path, null, null, null, request.Operation),
+                cancellationToken);
         if (!imported.Success)
         {
             if (!wasMoved)
             {
-                await RecordRecoveryAsync(trigger, LocalImportKind.Pdf, path, null, path,
+                await RecordRecoveryAsync(request.Trigger, LocalImportKind.Pdf, path, null, path,
                     FileImportRecoveryStatuses.ImportFailedNoMove,
                     $"Import failed ({FileImportErrorCodes.ImportFailed}); the file was not moved and remains at its original position.",
                     cancellationToken);
             }
 
-            return Result<FileImportResult>.Failure(FileImportErrorCodes.ImportFailed,
+            return Result<FileImportResult>.Failure(imported.ErrorCode ?? FileImportErrorCodes.ImportFailed,
                 imported.ErrorMessage ?? "PDF import failed.");
         }
 
@@ -713,7 +768,70 @@ public sealed class FileImportService : IFileImportService
             // Importing a PDF is never misreported as OCR or index complete.
             "ingested",
             issues,
-            null));
+            null, Receipt: imported.Receipt));
+    }
+
+    /// <summary>
+    /// Attachment mode (issue #59 M3): the staged upload is placed by the shared move pipeline
+    /// and then attached to an existing item by the same workflow. The staged temporary is the
+    /// file's "original position" for the shared recovery rules, so a failed attachment moves it
+    /// back and the staging lease deletes it —nothing partial survives.
+    /// </summary>
+    private async Task<Result<FileImportResult>> ImportPdfAttachmentCoreAsync(
+        FileImportRequest request,
+        ItemId attachTo,
+        string path,
+        bool wasMoved,
+        CancellationToken cancellationToken)
+    {
+        PdfAttachmentResult attached = await _pdfImport.AttachPdfAsync(
+            new PdfAttachmentRequest(attachTo, path, null), cancellationToken);
+        if (!attached.Success)
+        {
+            if (!wasMoved)
+            {
+                await RecordRecoveryAsync(request.Trigger, LocalImportKind.Pdf, path, null, path,
+                    FileImportRecoveryStatuses.ImportFailedNoMove,
+                    "Attachment import failed; the file was not moved and remains at its original position.",
+                    cancellationToken);
+            }
+
+            bool conflict = attached.Status == PdfAttachmentImportStatuses.Conflict;
+            return Result<FileImportResult>.Failure(
+                conflict ? FileImportErrorCodes.FileAlreadyOwned : FileImportErrorCodes.ImportFailed,
+                attached.ErrorMessage ?? "PDF attachment failed.");
+        }
+
+        List<FileImportIssue> issues = [];
+        if (wasMoved)
+        {
+            issues.Add(new FileImportIssue("moved_to_search_root",
+                "The uploaded file was placed in the first file search root before import."));
+        }
+
+        foreach (PdfImportPageFailure failure in attached.PageFailures ?? [])
+        {
+            issues.Add(new FileImportIssue("page_failure",
+                $"Page {failure.PageIndex + 1}: {failure.ErrorMessage}"));
+        }
+
+        bool alreadyPresent = attached.Status == PdfAttachmentImportStatuses.AlreadyAttached;
+        return Result<FileImportResult>.Success(new FileImportResult(
+            true,
+            LocalImportKind.Pdf,
+            alreadyPresent,
+            wasMoved,
+            $"patchouli://items/{attachTo}.yml",
+            attached.DocumentInstanceId is null ? null : $"patchouli://texts/{attached.DocumentInstanceId}/",
+            null,
+            attached.PageCount,
+            alreadyPresent ? PdfAttachmentImportStatuses.AlreadyAttached : PdfAttachmentImportStatuses.Attached,
+            // Saved metadata and file only —an attachment import is never misreported as
+            // OCR'd or indexed.
+            "ingested",
+            issues,
+            null,
+            attached.DocumentInstanceId?.ToString()));
     }
 
     private async Task<Result<FileImportResult>> InstallCslCoreAsync(
@@ -754,11 +872,11 @@ public sealed class FileImportService : IFileImportService
     /// <summary>
     /// Recovery strategy: file moves and DB commits are not one transaction. When the
     /// import fails after a move, restore the original position; when the restore fails,
-    /// keep the file where it is and return a recoverable diagnosis — never "file lost",
+    /// keep the file where it is and return a recoverable diagnosis —never "file lost",
     /// never a silent move. Every attempt is recorded durably.
     /// Recovery deliberately runs on a non-cancellable token (the same convention as
     /// <see cref="RestoreAfterCancelAsync"/>): the caller's request may already be
-    /// cancelled — that is often why the import failed — and recovery aborted halfway
+    /// cancelled —that is often why the import failed —and recovery aborted halfway
     /// would leave the file at the moved location with no durable record of where it is.
     /// </summary>
     private async Task<Result<FileImportResult>> RecoverAfterFailedImportAsync(

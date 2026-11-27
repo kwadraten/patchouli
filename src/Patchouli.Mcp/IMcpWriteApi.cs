@@ -13,7 +13,8 @@ public sealed record McpPutRequest(
     string? SourceRevision = null,
     int? TranslationVersion = null,
     IReadOnlyList<McpBoxReplacement>? Boxes = null,
-    bool PreserveCollections = false);
+    bool PreserveCollections = false,
+    string? ExpectedUpdatedAt = null);
 
 public sealed record McpPutResponse(
     string Uri,
@@ -34,6 +35,13 @@ public sealed record McpPutResponse(
 /// </summary>
 public interface IMcpWriteApi
 {
+    Task<Result<McpPutResponse>> PutItemMetadataAsync(ItemId itemId, string content, DateTimeOffset expectedUpdatedAt,
+        bool preserveTags = false, bool preserveCollections = false, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<McpPutResponse>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Versioned item metadata writes unavailable."));
+    }
+
     Task<Result<McpPutResponse>> PutPageXmlAsync(McpPutRequest request, DocumentInstanceId documentId,
         PageId pageId, int pageIndex, bool translation, CancellationToken cancellationToken = default)
     {

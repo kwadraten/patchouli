@@ -9,7 +9,7 @@ using Patchouli.UI;
 
 namespace Patchouli.Host.Settings;
 
-public sealed class AppSettingsStore : IAppSettingsStore
+public sealed partial class AppSettingsStore : IAppSettingsStore
 {
     private readonly string _settingsPath;
     private readonly TimeSpan _debounceInterval;
@@ -160,7 +160,16 @@ public sealed class AppSettingsStore : IAppSettingsStore
             }
         }
 
-        return await PersistDirtyCoreAsync(cancellationToken).ConfigureAwait(false);
+        return await SaveCategoriesImmediatelyAsync(null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Persist exactly the requested dirty categories; null means all dirty fields. Does not cancel pending debounce.</summary>
+    public Task<SettingsSaveResult> SaveCategoriesImmediatelyAsync(IReadOnlySet<string>? categories,
+        CancellationToken cancellationToken = default)
+    {
+        HashSet<string>? filter =
+            categories is null ? null : new HashSet<string>(categories, StringComparer.OrdinalIgnoreCase);
+        return PersistDirtyCoreAsync(cancellationToken, filter);
     }
 
     public Task<SettingsSaveResult> UpdateSyncBindingAsync(
@@ -333,10 +342,11 @@ public sealed class AppSettingsStore : IAppSettingsStore
             }
         }
 
-        return await PersistDirtyCoreAsync(cancellationToken).ConfigureAwait(false);
+        return await SaveCategoriesImmediatelyAsync(null, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<SettingsSaveResult> PersistDirtyCoreAsync(CancellationToken cancellationToken)
+    private async Task<SettingsSaveResult> PersistDirtyCoreAsync(CancellationToken cancellationToken,
+        IReadOnlySet<string>? categoryFilter = null)
     {
         await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         AppSettingsCommittedEventArgs? notification = null;
@@ -386,6 +396,25 @@ public sealed class AppSettingsStore : IAppSettingsStore
                 }
             }
 
+            // Filter only after selecting the dirty snapshot under the existing write gate. Untouched revisions
+            // and their debounce are deliberately retained; the full-dirty sentinel is not cleared by a subset.
+            if (categoryFilter is not null)
+            {
+                if (sectionsToPersist is null)
+                {
+                    sectionsToPersist = new HashSet<string>(categoryFilter, StringComparer.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    sectionsToPersist.IntersectWith(categoryFilter);
+                }
+
+                if (sectionsToPersist.Count == 0)
+                {
+                    return SettingsSaveResult.Success;
+                }
+            }
+
             result = await snapshot.SaveFieldLevelAsync(
                 _settingsPath,
                 sectionsToPersist,
@@ -415,7 +444,14 @@ public sealed class AppSettingsStore : IAppSettingsStore
                         foreach (string category in sectionsToPersist)
                         {
                             if (snapshotCategoryRevisions.TryGetValue(category, out long savedRevision) &&
-                                _categoryRevisions.GetValueOrDefault(category) == savedRevision)
+                                _categoryRevisions.GetValueOrDefault(category) == savedRevision &&
+                                (categoryFilter is null || _allFieldsRevision == snapshotAllFieldsRevision))
+                            {
+                                _current = CopySettingsCategory(_current, persistedSnapshot, category);
+                            }
+                            else if (categoryFilter is not null && snapshotAllFieldsRevision > _persistedRevision &&
+                                     _allFieldsRevision == snapshotAllFieldsRevision &&
+                                     _categoryRevisions.GetValueOrDefault(category) <= snapshotAllFieldsRevision)
                             {
                                 _current = CopySettingsCategory(_current, persistedSnapshot, category);
                             }
@@ -450,7 +486,8 @@ public sealed class AppSettingsStore : IAppSettingsStore
                     {
                         Dictionary<string, long> categoryRevisions = changedCategories.ToDictionary(
                             category => category,
-                            category => sectionsToPersist is null
+                            category => sectionsToPersist is null ||
+                                        (categoryFilter is not null && snapshotAllFieldsRevision > _persistedRevision)
                                 ? snapshotRevision
                                 : snapshotCategoryRevisions.GetValueOrDefault(category),
                             StringComparer.OrdinalIgnoreCase);

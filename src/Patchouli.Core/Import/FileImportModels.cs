@@ -1,3 +1,4 @@
+using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 
 namespace Patchouli.Core.Import;
@@ -16,7 +17,17 @@ public enum FileImportTrigger
     DragDrop = 1,
 
     /// <summary>Scan/first-run import keeps the existing behavior contract.</summary>
-    Scan = 2
+    Scan = 2,
+
+    /// <summary>
+    /// Issue #59 M3: a Connector attachment upload staged by the Host. The bytes have no
+    /// user-owned location, so this trigger always places the verified file in the first file
+    /// search root before the atomic import — the same single import chain, never a second one.
+    /// </summary>
+    WebCaptureAttachment = 3,
+
+    /// <summary>Verified peer PDF bytes: always use the existing managed-root placement policy.</summary>
+    PeerUpload = 4
 }
 
 /// <summary>Local file kinds the v1 import surface accepts.</summary>
@@ -34,11 +45,20 @@ public enum LocalImportKind
 /// <param name="AuthorizeKindAsync">Optional kind-specific authorization gate. When set it runs
 /// after kind resolution (which needs only read-only validation) and before any file move or
 /// ingestion, so callers cannot reach mutations without the kind's permission.</param>
+/// <param name="AttachToItemId">Attachment mode (issue #59 M3): instead of creating a standalone
+/// item, the PDF becomes a document instance of this existing item. Null keeps the default
+/// new-item behavior.</param>
+/// <param name="TargetFileName">Issue #59 M3: the safe file name uploaded bytes should carry in
+/// the managed root (the staging port validated it for path safety). Null derives the name from
+/// <paramref name="LocalPath"/> as before.</param>
 public sealed record FileImportRequest(
     string LocalPath,
     string? Kind,
     FileImportTrigger Trigger,
-    Func<LocalImportKind, Task<Result>>? AuthorizeKindAsync = null);
+    Func<LocalImportKind, Task<Result>>? AuthorizeKindAsync = null,
+    ItemId? AttachToItemId = null,
+    string? TargetFileName = null,
+    PeerImportOperation? Operation = null);
 
 /// <summary>One non-fatal import note surfaced through unified result reporting.</summary>
 public sealed record FileImportIssue(string Code, string Message);
@@ -58,6 +78,8 @@ public sealed record FileImportIssue(string Code, string Message);
 /// reports "ingested" only: import never claims OCR or indexing is done.</param>
 /// <param name="Issues">Non-fatal notes (duplicates, moves, recoveries).</param>
 /// <param name="ErrorMessage">Failure detail; null on success. Never carries host paths.</param>
+/// <param name="DocumentInstanceId">Attachment mode (issue #59 M3): the document instance the
+/// file was attached to; null for standalone imports and reuse outcomes without one.</param>
 public sealed record FileImportResult(
     bool Success,
     LocalImportKind Kind,
@@ -70,7 +92,9 @@ public sealed record FileImportResult(
     string? ImportStatus,
     string BodyStatus,
     IReadOnlyList<FileImportIssue> Issues,
-    string? ErrorMessage)
+    string? ErrorMessage,
+    string? DocumentInstanceId = null,
+    PeerImportReceipt? Receipt = null)
 {
     public static FileImportResult Failure(LocalImportKind kind, string errorCode, string errorMessage)
     {
@@ -98,4 +122,7 @@ public static class FileImportErrorCodes
     public const string RecoveryFailed = "import_recovery_failed";
     public const string StyleConflict = "csl_style_conflict";
     public const string StyleInvalid = "csl_style_invalid";
+
+    /// <summary>Issue #59 M3: the uploaded content already belongs to a different item.</summary>
+    public const string FileAlreadyOwned = "file_already_owned";
 }

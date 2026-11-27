@@ -22,6 +22,7 @@ using Patchouli.Host.Composition;
 using Patchouli.Infrastructure.Rendering;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels.Dialogs;
+using Patchouli.UseCases.Documents;
 
 namespace Patchouli.Tests;
 
@@ -33,6 +34,50 @@ namespace Patchouli.Tests;
 [Collection("Avalonia")]
 public sealed class PdfWorkspaceSourceValidationTests : IDisposable
 {
+    [Fact]
+    public async Task App_shutdown_preserves_uncommitted_working_payload_on_fresh_connection_and_seals_old_capability()
+    {
+        using HeadlessUnitTestSession session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApp));
+        await DispatchAndShutdownAsync(session, async () =>
+        {
+            MainWindowViewModel main = CreateMainWindow(CreateDatabasePath("shutdown-working-payload"));
+            await OpenImportedItemAsync(main, CreatePdfPath());
+            HostServices services = await main.ServicesAsync();
+            await main.ShowReadingAsync(main.Shell.Items.Single());
+            PdfWorkspaceViewModel workspace = (PdfWorkspaceViewModel)main.ActiveTab!.Content;
+            await workspace.EnterEditModeCommand.ExecuteAsync();
+            PageEditSession edit = (await services.DocumentTrees.GetPageEditAsync(workspace.EditSessionId!.Value))
+                .Value;
+            IPageContentUseCases capability = (await main.UseCasesAsync()).PageContent;
+            Result<DocumentBox> drawn = await capability.DrawAndInsertLeafAsync(edit.SessionId,
+                new InsertLeafCommand(null, null, DocumentBoxType.Text, null,
+                    new NormalizedBBox(.1, .1, .4, .1), new TextBoxPayload("durable uncommitted shutdown payload")));
+            drawn.IsSuccess.Should().BeTrue(drawn.ErrorMessage);
+            PageContentSnapshot snapshot = (await capability.ReadAsync(new PageContentRead(edit.DocumentInstanceId,
+                edit.PageId, edit.DraftRevisionId, edit.SessionId))).Value;
+            await main.ShutdownAsync();
+            await using SqliteConnection fresh = services.ConnectionFactory.CreateConnection();
+            await fresh.OpenAsync();
+            string payload = await fresh.QuerySingleAsync<string>(
+                "select payload_json from document_boxes where tree_revision_id = @Revision and box_id = @Box;",
+                new { Revision = edit.DraftRevisionId.ToString(), Box = drawn.Value.BoxId.ToString() });
+            payload.Should().Contain("durable uncommitted shutdown payload");
+            (await fresh.ExecuteScalarAsync<int>(
+                    "select count(*) from document_tree_revisions where tree_revision_id = @Revision and status = 'working' and edit_session_id = @Session;",
+                    new { Revision = edit.DraftRevisionId.ToString(), Session = edit.SessionId.ToString() })).Should()
+                .Be(1);
+            capability.IsCurrent(snapshot).Should().BeFalse();
+            (await capability.UpdateLeafAsync(edit.SessionId,
+                    new UpdateLeafCommand(drawn.Value.BoxId, DocumentBoxType.Text,
+                        new TextBoxPayload("late overwrite"))))
+                .ErrorCode.Should().Be(UseCases.SessionErrorCodes.Unavailable);
+            (await capability.ReadAsync(new PageContentRead(edit.DocumentInstanceId, edit.PageId, edit.DraftRevisionId,
+                edit.SessionId))).ErrorCode.Should().Be(UseCases.SessionErrorCodes.Unavailable);
+            // No new owned Host: its PRE-EXISTING abandoned-draft recovery policy separately discards drafts.
+            return 0;
+        }, CancellationToken.None);
+    }
+
     [Theory]
     [InlineData("save")]
     [InlineData("discard")]
@@ -74,6 +119,7 @@ public sealed class PdfWorkspaceSourceValidationTests : IDisposable
                     await second.EnterEditModeCommand.ExecuteAsync();
                     PageEditSessionId secondEdit = second.EditSessionId!.Value;
                     await main.ShutdownAsync();
+                    // Shutdown seals/drains the capability but preserves adopted durable working drafts, as before CP10.
                     (await services.DocumentTrees.GetPageEditAsync(edit.SessionId)).IsSuccess.Should().BeTrue();
                     (await services.DocumentTrees.GetPageEditAsync(secondEdit)).IsSuccess.Should().BeTrue();
                     return 0;
@@ -241,12 +287,21 @@ public sealed class PdfWorkspaceSourceValidationTests : IDisposable
             HostServices services = await main.ServicesAsync();
             PageRenderService renders = services.PageRenders.Should().BeOfType<PageRenderService>().Which;
             DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(item.DocumentInstanceId!);
+            // Issue #84: the first-screen catalog page is path-free, so the list row carries the
+            // document identity but never a FileAsset id. This is asserted here rather than
+            // silently assumed, and the asset is resolved the way production resolves it when
+            // the row is blank (PdfWorkspaceViewModel.ResolveFileAssetIdAsync): from the
+            // document instance through the page service.
+            item.DocumentInstanceId.Should().NotBeNullOrWhiteSpace();
+            item.FileAssetId.Should().BeNull("the catalog page never carries file identity");
+            Result<FileAssetId> asset = await services.Pages.GetFileAssetIdAsync(documentInstanceId);
+            asset.IsSuccess.Should().BeTrue(asset.ErrorMessage);
             IReadOnlyList<Core.Layout.Page> pages =
                 (await services.Pages.ListPagesAsync(documentInstanceId)).Value;
 
             Result<PdfPagePixelBufferLease> preview = await services.PageRenders.RenderPreviewAsync(
                 new PageRenderRequest(documentInstanceId, pages[0].PageId,
-                    FileAssetId.Parse(item.FileAssetId!), 120, Purpose: PageRenderPurpose.Preview));
+                    asset.Value, 120, Purpose: PageRenderPurpose.Preview));
             preview.IsSuccess.Should().BeTrue(preview.ErrorMessage);
             preview.Value.Dispose();
             renders.OpenDocumentSessions.Should().BeGreaterThan(0,

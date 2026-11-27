@@ -53,6 +53,7 @@ using Patchouli.Infrastructure.Snapshots;
 using Patchouli.Infrastructure.Update;
 using Patchouli.Infrastructure.Workflows;
 using Patchouli.Mcp;
+using Patchouli.UseCases.Citations;
 using Patchouli.Extensions.Contracts;
 using Patchouli.Ocr;
 using Patchouli.Ocr.MinerU;
@@ -75,7 +76,7 @@ using System.Collections.Generic;
 
 namespace Patchouli.Host.Composition;
 
-public sealed class HostServices
+public sealed partial class HostServices : UI.Device.IDevicePluginStore
 {
     private static readonly Action<Exception, string, string?> FallbackUnexpectedExceptionReporter =
         static (exception, boundary, operation) =>
@@ -528,10 +529,24 @@ public sealed class HostServices
         return _httpClients.CreateClient(purpose);
     }
 
-    public McpServerHostDependencies CreateMcpServerHostDependencies()
+    public McpServerHostDependencies CreateMcpServerHostDependencies(ICitationUseCases? citations = null,
+        Patchouli.UseCases.Import.ILibraryImportUseCases? imports = null,
+        Patchouli.UseCases.Catalog.ILibraryCatalogUseCases? catalog = null,
+        Patchouli.UseCases.Browse.ILibraryBrowseUseCases? browse = null,
+        Patchouli.UseCases.ItemRead.ILibraryItemReadUseCases? itemRead = null,
+        Patchouli.UseCases.Documents.IDocumentPageReadUseCases? documentPageRead = null,
+        Patchouli.UseCases.ItemWrite.ILibraryItemWriteUseCases? itemWrite = null,
+        Patchouli.UseCases.Documents.IDocumentMapReadUseCases? documentMapRead = null,
+        Patchouli.UseCases.Documents.ITranslationReadUseCases? translationRead = null,
+        Patchouli.UseCases.Resources.IStyleReadUseCases? styleRead = null,
+        Patchouli.UseCases.Resources.ILibraryAggregateReadUseCases? libraryAggregateRead = null,
+        Patchouli.UseCases.Documents.IPageContentUseCases? pageContent = null,
+        Patchouli.UseCases.Resources.ILegacyBibReadUseCases? legacyBibRead = null)
     {
         return new McpServerHostDependencies(McpSettings, BlockingOperations,
-            new HostServicesMcpServerInstanceFactory(this));
+            new HostServicesMcpServerInstanceFactory(this, citations, imports, catalog, browse, itemRead,
+                documentPageRead, itemWrite, documentMapRead, translationRead, styleRead, libraryAggregateRead,
+                pageContent, legacyBibRead));
     }
 
     public OcrPresetCompositionService CreateOcrPresetCompositionService(MinerUAppSettings? minerUSettings = null)
@@ -572,6 +587,7 @@ public sealed class HostServices
     public ILibraryIdentityService Library => _libraryServices.Identity;
     public ILibraryRevisionService LibraryRevisions => _libraryServices.Revisions;
     public ILibraryItemQueryService LibraryItems => _libraryServices.Queries;
+    public ILocalFileLocationLookup LocalFileLocations => _libraryServices.LocalFileLocations;
     public IItemService Items => _libraryServices.Items;
     public IItemTagService Tags => _libraryServices.Tags;
     public ICollectionService Collections => _libraryServices.Collections;
@@ -679,6 +695,8 @@ public sealed class HostServices
     public ManagedFileInventoryService ManagedFileInventory { get; }
 
     public Plugins.IPluginStore PluginStore { get; }
+    public UI.Device.IDevicePluginStore DevicePluginStore => this;
+    public IDeviceUpdateChecks DeviceUpdateChecks => UpdateCoordinator;
 
     public ICliPathService CliPath { get; }
     public ISnapshotPublisher SnapshotPublisher { get; }

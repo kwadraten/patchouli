@@ -1,3 +1,4 @@
+using Patchouli.UI.Device;
 using System.ComponentModel;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -42,6 +43,7 @@ using Patchouli.UI.CitationInterop;
 using Patchouli.Host.Import;
 using Patchouli.Host.Mcp;
 using Patchouli.Host.Watching;
+using Patchouli.UseCases;
 using System.Reactive;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
@@ -72,10 +74,9 @@ using Services;
 
 public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 {
-    private static readonly TimeSpan RevisionBufferWindow = TimeSpan.FromMilliseconds(20);
     private readonly IScheduler _timingScheduler;
     private readonly IScheduler _uiScheduler;
-    private readonly SerialDisposable _revisionSubscription = new();
+
     private readonly SerialDisposable _mcpSubscriptions = new();
     private readonly SerialDisposable _watcherSubscriptions = new();
     private readonly Subject<bool> _queryRewriteRequests = new();
@@ -85,23 +86,50 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         static (exception, boundary, operation) =>
             UnexpectedExceptions.Sink.Report(exception, boundary, operation);
 
+    private readonly IDeviceVirtualAddressParser _virtualAddresses;
     private HostServices? _services;
     private readonly SemaphoreSlim _libraryLifecycleGate = new(1, 1);
     private readonly object _startupGate = new();
     private Task? _startupTask;
     private readonly object _shutdownGate = new();
     private Task? _shutdownTask;
-    private ILibraryRevisionService? _observedLibraryRevisions;
+    private ILibraryUseCases? _observedChangeUseCases;
     private McpServerHost? _mcpHost;
     private CitationInteropHost? _citationInteropHost;
     private readonly SerialDisposable _citationInteropSubscriptions = new();
     private FileSearchRootWatcherService? _fileSearchRootWatcher;
     private LibraryImportOrchestrator? _importOrchestrator;
     private OwnedLibrarySession? _session;
+    private ILibraryDeviceRuntime? _deviceRuntime;
+    private ILibrarySessionHandle? _remoteSession;
+
+    private RemoteLibraryViewModel? _remoteLibrary;
+
+    // Runtime ownership and lazy view construction use explicit lifecycle notifications.
+    [ExcludeFromDerivedGeneration] public bool IsRemoteSession => _remoteSession is not null;
+
+    [ExcludeFromDerivedGeneration]
+    public RemoteLibraryViewModel RemoteLibrary => _remoteLibrary ??= new RemoteLibraryViewModel(
+        OpenRemoteLibraryAsync, () => (_deviceRuntime as ILibraryRequestSource)?.TryAcquire(),
+        new CatalogSharingViewModel(() => _deviceRuntime as ICatalogPeerControl,
+            () => HasOpenRuntimeDatabase, text => Clipboard.SetTextAsync(text)), RestartSessionChangesAsync,
+        AwaitLibraryChangeBaselineAsync);
+
     private readonly AsyncLocal<RescanCompletionCapture?> _activeRescanCapture = new();
     private readonly bool _autoStartMcpServer;
     private readonly bool _enforceRuntimeHostOwnership;
-    private PatchouliAppSettings _settings;
+    private DeviceMetadataLookupOverlay? _metadataLookupOverlay;
+
+    [ExcludeFromDerivedGeneration]
+    private DeviceSettingsReadScope SettingsReadScope => new(_metadataLookupOverlay?.LibraryId, LibraryGeneration);
+
+    [ExcludeFromDerivedGeneration]
+    private PatchouliAppSettings _settings =>
+        _settingsStore.GetEffectivePresented(SettingsReadScope, _metadataLookupOverlay);
+
+    [ExcludeFromDerivedGeneration]
+    public IDeviceAppSettingsOwner DeviceSettingsOwner => (IDeviceAppSettingsOwner)_settingsStore;
+
     private readonly IAppSettingsStore _settingsStore;
     private readonly IHostActivityTracker _activityTracker;
     private readonly bool _ownsActivityTracker;
@@ -493,6 +521,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public AsyncCommand OpenDatabaseCommand { get; }
 
     public AsyncCommand OpenOtherLibraryCommand { get; }
+    public AsyncCommand OpenRemoteLibraryCommand { get; }
 
     public AsyncCommand ToggleMcpServerCommand { get; }
 
@@ -589,100 +618,45 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public void UpdateAppOptionsDeferred(Func<PatchouliAppSettings, PatchouliAppSettings> updater,
         string? fieldCategory = "Ui")
     {
-        ArgumentNullException.ThrowIfNull(updater);
-        _settingsStore.Update(current => updater(current), fieldCategory);
-        _settings = _settingsStore.Current;
-        RefreshToolbarSearchContextForSettingsChange();
+        _settingsStore.UpdatePresented(updater, fieldCategory, SettingsReadScope, _metadataLookupOverlay);
     }
 
     public void UpdateAppOptionsDeferred(PatchouliAppSettings settings, string? fieldCategory = "Ui")
     {
-        UpdateAppOptionsDeferred(current => MergeSettingsCategory(current, settings, fieldCategory), fieldCategory);
+        _settingsStore.UpdatePresented(settings, fieldCategory, SettingsReadScope, _metadataLookupOverlay);
     }
 
     public SettingsSaveResult UpdateAppOptions(PatchouliAppSettings settings)
     {
-        _settingsStore.Update(current => MergeSettingsCategory(current, settings, null));
-        _settings = _settingsStore.Current;
-        RefreshToolbarSearchContextForSettingsChange();
+        _settingsStore.UpdatePresented(settings, null, SettingsReadScope, _metadataLookupOverlay);
         return SettingsSaveResult.Success;
     }
 
-    public async Task<SettingsSaveResult> UpdateAppOptionsAsync(
-        PatchouliAppSettings settings,
-        string? fieldCategory = null,
+    public Task<SettingsSaveResult> UpdateAppOptionsAsync(PatchouliAppSettings settings, string? fieldCategory = null,
         CancellationToken cancellationToken = default)
     {
-        _settingsStore.Update(current => MergeSettingsCategory(current, settings, fieldCategory), fieldCategory);
-        _settings = _settingsStore.Current;
-        SettingsSaveResult result = await _settingsStore.SaveImmediatelyAsync(cancellationToken);
-        _settings = _settingsStore.Current;
-        RefreshToolbarSearchContextForSettingsChange();
-        return result;
+        return _settingsStore.UpdateAndSavePresentedAsync(settings, fieldCategory, SettingsReadScope,
+            _metadataLookupOverlay, cancellationToken);
     }
 
-    private static PatchouliAppSettings MergeSettingsCategory(PatchouliAppSettings current,
-        PatchouliAppSettings updated, string? fieldCategory)
-    {
-        return fieldCategory?.ToUpperInvariant() switch
-        {
-            "RUNTIME" => current with { Runtime = updated.Runtime },
-            "MINERU" => current with { MinerU = updated.MinerU },
-            "MCP" => current with { Mcp = updated.Mcp },
-            "UI" => current with { Ui = updated.Ui },
-            "CREDENTIALS" => current with { Credentials = updated.Credentials },
-            "SYNC" => current with { Sync = MergeSyncFields(current.Sync, updated.Sync) },
-            "METADATALOOKUP" => current with { MetadataLookup = updated.MetadataLookup },
-            "FILESCANNING" => current with { FileScanning = updated.FileScanning },
-            "OCRENGINES" => current with { OcrEngines = updated.OcrEngines },
-            "IMPORT" => current with { Import = updated.Import },
-            "CITATIONINTEROP" => current with { CitationInterop = updated.CitationInterop },
-            "LLM" => current with { Llm = updated.Llm },
-            "RENDERCACHE" => current with { RenderCache = updated.RenderCache },
-            "NETWORK" => current with { Network = updated.Network },
-            _ => updated with { Sync = MergeSyncFields(current.Sync, updated.Sync) }
-        };
-    }
-
-    private static SyncAppSettings MergeSyncFields(SyncAppSettings current, SyncAppSettings updated)
-    {
-        return updated with
-        {
-            DeviceBindings = current.DeviceBindings,
-            SnapshotState = current.SnapshotState,
-            SyncedSettingKeys = current.SyncedSettingKeys
-        };
-    }
-
-    public async Task<SettingsSaveResult> UpdateSyncBindingAsync(
-        SyncAppSettings settings,
+    public Task<SettingsSaveResult> UpdateSyncBindingAsync(SyncAppSettings settings,
         DeviceRootBindingAppSettings binding,
         CancellationToken cancellationToken = default)
     {
-        SettingsSaveResult result = await _settingsStore.UpdateSyncBindingAsync(
-            settings, binding, cancellationToken);
-        _settings = _settingsStore.Current;
-        RefreshToolbarSearchContextForSettingsChange();
-        return result;
+        return _settingsStore.UpdateSyncBindingAsync(settings, binding, cancellationToken);
     }
 
-    private async Task<SettingsSaveResult> UpdateSyncBindingAndMetadataLookupAsync(
-        SyncAppSettings settings,
-        DeviceRootBindingAppSettings binding,
-        MetadataLookupAppSettings materializedMetadataLookup,
+    private Task<SettingsSaveResult> UpdateSyncBindingAndMetadataLookupAsync(SyncAppSettings settings,
+        DeviceRootBindingAppSettings binding, MetadataLookupAppSettings materializedMetadataLookup,
         CancellationToken cancellationToken = default)
     {
-        SettingsSaveResult result = await _settingsStore.UpdateSyncBindingAndMetadataLookupAsync(
-            settings, binding, materializedMetadataLookup, cancellationToken);
-        _settings = _settingsStore.Current;
-        RefreshToolbarSearchContextForSettingsChange();
-        return result;
+        return _settingsStore.UpdateSyncBindingAndMetadataLookupAsync(settings, binding, materializedMetadataLookup,
+            cancellationToken);
     }
 
     internal void NotifyLlmCredentialsChanged()
     {
-        // A fresh runtime snapshot invalidates cached clients without rewriting non-secret settings.
-        _services?.UpdateLlmSettings(_settings.Llm with { });
+        _settingsStore.NotifyLlmCredentialsChanged();
     }
 
     public async Task<SettingsSaveResult> SaveMetadataLookupSettingsAsync(MetadataLookupAppSettings metadataLookup)
@@ -841,13 +815,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IAppSettingsStore? settingsStore = null,
         IHostActivityTracker? activityTracker = null,
         HostOcrCompositionOptions? ocrComposition = null, IAppPaths? appPaths = null,
-        HostInfrastructureOptions? infrastructure = null)
+        HostInfrastructureOptions? infrastructure = null, IDeviceVirtualAddressParser? virtualAddresses = null)
     {
+        _virtualAddresses = virtualAddresses ?? HostServices.DeviceVirtualAddresses;
         _timingScheduler = timingScheduler ?? TaskPoolScheduler.Default;
         _uiScheduler = uiScheduler ?? (SynchronizationContext.Current is { } synchronizationContext
             ? new SynchronizationContextScheduler(synchronizationContext)
             : ImmediateScheduler.Instance);
-        Register(_revisionSubscription);
+
         Register(_mcpSubscriptions);
         Register(_citationInteropSubscriptions);
         Register(_watcherSubscriptions);
@@ -856,8 +831,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _hostAppPaths = appPaths;
         _hostInfrastructure = infrastructure;
         SettingsLoadFailure? settingsLoadFailure = null;
-        _settings = PatchouliAppSettings.Load(settingsPath, failure => settingsLoadFailure ??= failure);
-        _settingsStore = settingsStore ?? new AppSettingsStore(settingsPath, _settings);
+        _settingsStore = AppSettingsStore.CreatePresentationOwner(settingsPath, settingsStore,
+            failure => settingsLoadFailure ??= failure,
+            settings => _services?.UpdateLlmSettings(settings), RefreshToolbarSearchContextForSettingsChange);
         _activityTracker = activityTracker ?? new HostActivityTracker();
         _ownsActivityTracker = activityTracker is null;
         using IDisposable commandActivityTracker = AsyncCommand.UseActivityTracker(_activityTracker);
@@ -872,24 +848,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             StatusIsError = true;
         }
 
-        if (settingsLoadFailure is null &&
-            (string.IsNullOrWhiteSpace(_settings.Sync.DeviceId) ||
-             string.IsNullOrWhiteSpace(_settings.Sync.SyncRootId)))
+        if (settingsLoadFailure is null)
         {
-            PatchouliAppSettings initializedSettings = _settings with
-            {
-                Sync = _settings.Sync with
-                {
-                    DeviceId = string.IsNullOrWhiteSpace(_settings.Sync.DeviceId)
-                        ? Guid.NewGuid().ToString("D")
-                        : _settings.Sync.DeviceId,
-                    SyncRootId = string.IsNullOrWhiteSpace(_settings.Sync.SyncRootId)
-                        ? Guid.NewGuid().ToString("D")
-                        : _settings.Sync.SyncRootId
-                }
-            };
-            _settings = initializedSettings;
-            _settingsStore.Update(_ => initializedSettings, "Sync");
+            _settingsStore.InitializePresentedDeviceIdentity();
         }
 
         ThemePaletteApplier.Apply(_settings.Ui.PaletteId, _settings.Ui.ThemeMode);
@@ -1125,6 +1086,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OpenOcrQueueCommand = new AsyncCommand(OpenOcrQueueAsync);
         OpenAgentTabCommand = new AsyncCommand(OpenAgentTabAsync);
         OpenOtherLibraryCommand = new AsyncCommand(OpenOtherLibraryAsync);
+        OpenRemoteLibraryCommand = new AsyncCommand(() => ActivateTabAsync(WorkspaceTabKind.RemoteLibrary,
+            "RemoteLibrary", "远程书库", "Network", true, () => RemoteLibrary));
         ToggleMcpServerCommand = new AsyncCommand(async () =>
         {
             if (McpServerRunning)
@@ -1255,7 +1218,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private SnapshotViewModel CreateSnapshotViewModel()
     {
-        SnapshotViewModel snapshot = CreateWithActivityTracker(() => new SnapshotViewModel(this));
+        SnapshotViewModel snapshot =
+            CreateWithActivityTracker(() => new SnapshotViewModel(UseCasesAsync, new SnapshotViewModel.DeviceOwner(
+                () => ServicesAsync(), IsCurrentLibraryContext, IsCurrentSnapshotUseCases,
+                () => LibraryGeneration, () => $"{AppOptions.Sync.DeviceName}（{AppOptions.Sync.DeviceId}）",
+                ActivityTracker, ModalOperations,
+                LogOperationAsync, RefreshSyncedMetadataLookupAsync,
+                (conflict, executor) => ResolveConflictAsync(conflict, executor))));
         IObservable<EventPattern<PropertyChangedEventArgs>> snapshotChanges =
             Observable.FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                 h => snapshot.PropertyChanged += h,
@@ -1294,19 +1263,35 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async Task<HostServices> ServicesAsync(bool startMcpServer = true)
     {
+        if (IsRemoteSession)
+        {
+            throw new OperationCanceledException(
+                "capability_unavailable: this remote session provides Catalog browsing only.");
+        }
+
         if (Volatile.Read(ref _librarySwitchInProgress) != 0)
         {
             throw new OperationCanceledException("书库正在关闭或切换，不能开始新的操作。");
         }
 
-        if (_services is not null)
+        if (_services is { } current)
         {
-            EnsureLibraryChangeNotifications(_services);
-            return _services;
+            if (!ReferenceEquals(current, _services) || Volatile.Read(ref _librarySwitchInProgress) != 0)
+            {
+                throw new OperationCanceledException("资料库已关闭或切换。");
+            }
+
+            return current;
         }
 
         await RunStartupAsync(startMcpServer);
-        return _services ?? throw new OperationCanceledException("资料库已关闭或切换。");
+        HostServices opened = _services ?? throw new OperationCanceledException("资料库已关闭或切换。");
+        if (!ReferenceEquals(opened, _services) || Volatile.Read(ref _librarySwitchInProgress) != 0)
+        {
+            throw new OperationCanceledException("资料库已关闭或切换。");
+        }
+
+        return opened;
     }
 
     public Task RunStartupAsync(bool startMcpServer)
@@ -1527,11 +1512,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _ocrComposition,
             _hostAppPaths,
             _hostInfrastructure,
-            services =>
-                new DesktopCitationBridge(this, ((HostServices)services).LibraryItems),
+            _ => new DesktopCitationBridge(this),
             new DialogImportConflictPrompt(this),
             new DialogBiblatexImportPrompt(this),
-            true);
+            true, DeviceCitationBridge: new DesktopCitationBridge(this));
+        _deviceRuntime ??= LibrarySessionRuntime.CreateDeviceRuntime(request);
+        request = request with { DeviceRuntime = _deviceRuntime };
         // Issue #46: the open acquires the lease and composes services; keep the UI
         // thread unblocked while the loading page is shown.
         return await Task.Run(() => _openLibrarySession(request, CancellationToken.None));
@@ -1593,62 +1579,33 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         HostServices services = session.Services;
         if (ReferenceEquals(_services, services))
         {
-            EnsureLibraryChangeNotifications(services);
+            StartCurrentSessionChanges().Observe("session-changes", "subscribe");
             return;
         }
 
         DetachLibraryChangeNotifications();
         _session = session;
         _services = services;
-        EnsureLibraryChangeNotifications(services);
+        StartCurrentSessionChanges().Observe("session-changes", "subscribe");
         AttachHostServices(session, services);
         // Manual Raise: HasOpenRuntimeDatabase derives from private HostServices field _services (not an ObservableObject).
         Raise(nameof(HasOpenRuntimeDatabase));
+        _remoteLibrary?.Sharing.RefreshStatus();
         DetectDuplicateItemsCommand?.NotifyCanExecuteChanged();
         RebuildSearchIndexCommand?.NotifyCanExecuteChanged();
         RescanFileSearchRootsCommand?.NotifyCanExecuteChanged();
     }
 
     /// <summary>
-    /// Installs the per-Library host components owned by the <see cref="OwnedLibrarySession"/>
-    /// (MCP server host, citation interop host, file-search-root watcher fleet, import
-    /// orchestrator) and attaches in-process cache invalidation. Called every time a new
-    /// session is installed. Disposal of those components belongs to the session.
+    /// Attaches Library services and watcher subscriptions, plus the device-owned listener
+    /// status surfaces exposed by the session. A switch replaces only Library resources.
     /// </summary>
     private void AttachHostServices(OwnedLibrarySession session, HostServices services)
     {
         OcrManagedFileDialogs.EnsureAttached(this, services);
         PluginManagedFileDialogs.EnsureAttached(this, services);
         services.ObserveSettingsStore(_settingsStore);
-        McpServerHost mcpHost = session.McpHost;
-        _mcpHost = mcpHost;
-        CompositeDisposable mcpSubs = new();
-        mcpSubs.Add(Observable.FromEventPattern<McpServerHostStatusChangedEventArgs>(
-                h => mcpHost.StatusChanged += h,
-                h => mcpHost.StatusChanged -= h)
-            .ObserveOn(_uiScheduler)
-            .Subscribe(e => OnMcpHostStatusChanged(e.Sender, e.EventArgs)));
-        mcpSubs.Add(Observable.FromEventPattern<EventHandler, EventArgs>(
-                h => mcpHost.ConnectionCountsChanged += h,
-                h => mcpHost.ConnectionCountsChanged -= h)
-            .ObserveOn(_uiScheduler)
-            .Subscribe(e => OnMcpHostConnectionCountsChanged(e.Sender, e.EventArgs)));
-        _mcpSubscriptions.Disposable = mcpSubs;
-
-        // Citation interop (issue #14): per-library host + desktop bridge. A
-        // start failure lands in the host's Error status (shown on the
-        // 「Cite As You Write」 settings page) and never blocks library open.
-        CitationInteropHost citationInteropHost = session.CitationInteropHost;
-        _citationInteropHost = citationInteropHost;
-        CompositeDisposable interopSubs = new();
-        interopSubs.Add(Observable.FromEventPattern<EventHandler, EventArgs>(
-                h => citationInteropHost.StatusChanged += h,
-                h => citationInteropHost.StatusChanged -= h)
-            .ObserveOn(_uiScheduler)
-            .Subscribe(_ => OnCitationInteropHostStatusChanged(citationInteropHost)));
-        _citationInteropSubscriptions.Disposable = interopSubs;
-        citationInteropHost.StartAsync(_settingsStore.Current.CitationInterop)
-            .Observe("host-services", "start-citation-interop");
+        AttachDeviceListeners(session.McpHost, session.CitationInteropHost);
 
         if (session.FileSearchRootWatcher is not { } fileSearchRootWatcher)
         {
@@ -1684,12 +1641,35 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// references). The components themselves are stopped and disposed by the owning
     /// session's <see cref="IAsyncDisposable.DisposeAsync"/>; see <see cref="DisposeLibrarySessionAsync"/>.
     /// </summary>
+    private void AttachDeviceListeners(McpServerHost mcpHost, CitationInteropHost citationInteropHost)
+    {
+        if (!ReferenceEquals(_mcpHost, mcpHost))
+        {
+            _mcpHost = mcpHost;
+            CompositeDisposable subscriptions = new();
+            subscriptions.Add(Observable.FromEventPattern<McpServerHostStatusChangedEventArgs>(
+                    h => mcpHost.StatusChanged += h, h => mcpHost.StatusChanged -= h)
+                .ObserveOn(_uiScheduler).Subscribe(e => OnMcpHostStatusChanged(e.Sender, e.EventArgs)));
+            subscriptions.Add(Observable.FromEventPattern<EventHandler, EventArgs>(
+                    h => mcpHost.ConnectionCountsChanged += h, h => mcpHost.ConnectionCountsChanged -= h)
+                .ObserveOn(_uiScheduler).Subscribe(e => OnMcpHostConnectionCountsChanged(e.Sender, e.EventArgs)));
+            _mcpSubscriptions.Disposable = subscriptions;
+        }
+
+        if (!ReferenceEquals(_citationInteropHost, citationInteropHost))
+        {
+            _citationInteropHost = citationInteropHost;
+            _citationInteropSubscriptions.Disposable = Observable.FromEventPattern<EventHandler, EventArgs>(
+                    h => citationInteropHost.StatusChanged += h, h => citationInteropHost.StatusChanged -= h)
+                .ObserveOn(_uiScheduler).Subscribe(_ => OnCitationInteropHostStatusChanged(citationInteropHost));
+            citationInteropHost.StartAsync(_settingsStore.Current.CitationInterop)
+                .Observe("host-services", "start-citation-interop");
+        }
+    }
+
     private void DetachHostServices()
     {
-        _mcpSubscriptions.Disposable = null;
-        _mcpHost = null;
-        _citationInteropSubscriptions.Disposable = null;
-        _citationInteropHost = null;
+        // Device listener references and status subscriptions survive the no-Library window.
         _watcherSubscriptions.Disposable = null;
         _fileSearchRootWatcher = null;
         _importOrchestrator = null;
@@ -1700,13 +1680,35 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// services shutdown, component disposal, lease release). Disposal is idempotent in
     /// the session, so partial teardown paths can call this safely.
     /// </summary>
-    private async Task DisposeLibrarySessionAsync()
+    private Task DisposeLibrarySessionAsync()
+    {
+        return DisposeLibrarySessionAsync(false);
+    }
+
+    private async Task DisposeLibrarySessionAsync(bool preserveManualDrafts)
     {
         OwnedLibrarySession? session = _session;
+        ILibrarySessionHandle? remote = _remoteSession;
         _session = null;
+        _remoteSession = null;
+        _remoteLibrary?.Detach();
+        Raise(nameof(IsRemoteSession));
+        Shell.NotifyRemoteContextChanged();
         if (session is not null)
         {
-            await session.DisposeAsync();
+            if (preserveManualDrafts)
+            {
+                await session.ShutdownPreservingManualDraftsAsync();
+            }
+            else
+            {
+                await session.DisposeAsync();
+            }
+        }
+
+        if (remote is not null)
+        {
+            await remote.DisposeAsync();
         }
     }
 
@@ -1717,64 +1719,48 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                throw new InvalidOperationException("The import orchestrator is not available.");
     }
 
-    private void EnsureLibraryChangeNotifications(HostServices services)
+    /// <summary>
+    /// The current session's typed use cases (ADR 0058). The lazy-open semantics match
+    /// <see cref="ServicesAsync"/>: the Library is opened first, then the session's contract is
+    /// returned; migrated surfaces await it directly and never wrap it in another offload.
+    /// </summary>
+    internal async Task<ILibraryUseCases> UseCasesAsync()
     {
-        if (_observedLibraryRevisions is not null &&
-            !ReferenceEquals(_observedLibraryRevisions, services.LibraryRevisions))
+        if (Volatile.Read(ref _librarySwitchInProgress) != 0)
         {
-            _revisionSubscription.Disposable = null;
+            throw new OperationCanceledException();
         }
 
-        _observedLibraryRevisions = services.LibraryRevisions;
-        ILibraryRevisionService observedRevisions = _observedLibraryRevisions;
-        IObservable<LibraryChangeSet> changes = Observable
-            .FromEventPattern<LibraryRevisionCommittedEventArgs>(
-                handler => observedRevisions.ChangeCommitted += handler,
-                handler => observedRevisions.ChangeCommitted -= handler)
-            .Select(eventPattern => eventPattern.EventArgs.ChangeSet);
-
-        _revisionSubscription.Disposable = ReactiveUiFlow.SubscribeBufferedSequential(
-            changes,
-            RevisionBufferWindow,
-            _timingScheduler,
-            _uiScheduler,
-            (batch, cancellationToken) =>
-                ApplyBufferedChangeSetsAsync(observedRevisions, batch, cancellationToken),
-            exception => UnexpectedExceptions.Sink.Report(exception, "main-window-revision"));
-
-        Shell.ObserveLibraryRevisions(_observedLibraryRevisions);
-    }
-
-    private void DetachLibraryChangeNotifications()
-    {
-        Shell.ObserveLibraryRevisions(null);
-        _revisionSubscription.Disposable = null;
-        _observedLibraryRevisions = null;
-    }
-
-    private async Task ApplyBufferedChangeSetsAsync(
-        ILibraryRevisionService revisions,
-        IReadOnlyList<LibraryChangeSet> batch,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(revisions, _observedLibraryRevisions))
+        if (_remoteSession is { } remote)
         {
-            return;
+            return remote.UseCases;
         }
 
-        await RefreshAfterLibraryChangeAsync(revisions, LibraryShellViewModel.MergeChangeSets(batch),
-            cancellationToken);
+        await ServicesAsync();
+        return (_session as ILibraryUseCaseSource)?.UseCases
+               ?? throw new InvalidOperationException("The Library session does not expose use cases.");
+    }
+
+    private Task StartCurrentSessionChanges()
+    {
+        ILibraryUseCases? useCases = _remoteSession?.UseCases ?? (_session as ILibraryUseCaseSource)?.UseCases;
+        return useCases is null ? Task.CompletedTask : EnsureSessionChangeNotifications(useCases);
+    }
+
+    /// <summary>Only Catalog page readers need the register/snapshot baseline; service acquisition does not.</summary>
+    internal Task AwaitLibraryChangeBaselineAsync(CancellationToken cancellationToken = default)
+    {
+        return StartCurrentSessionChanges().WaitAsync(cancellationToken);
     }
 
     private async Task RefreshAfterLibraryChangeAsync(
-        ILibraryRevisionService revisions,
+        ILibraryUseCases useCases,
         LibraryChangeSet changeSet,
         CancellationToken cancellationToken)
     {
         int gen = LibraryGeneration;
         cancellationToken.ThrowIfCancellationRequested();
-        if (_services is null || !ReferenceEquals(revisions, _observedLibraryRevisions) || gen != LibraryGeneration)
+        if (_services is null || !ReferenceEquals(useCases, _observedChangeUseCases) || gen != LibraryGeneration)
         {
             return;
         }
@@ -1879,7 +1865,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        _settings = _settings with { MetadataLookup = synced.Value };
+        _metadataLookupOverlay = new DeviceMetadataLookupOverlay(library.Value.LibraryId, generation, synced.Value);
         services.UpdateMetadataLookupPreferences(synced.Value);
         _settingsViewModel?.MetadataLookupSettings.ReloadFromEffectiveSettingsIfClean(synced.Value);
     }
@@ -2372,7 +2358,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         await RunShutdownStepAsync("stop-mcp", () => StopMcpServerAsync());
-        await RunShutdownStepAsync("dispose-library-session", DisposeLibrarySessionAsync);
+        await RunShutdownStepAsync("dispose-library-session", () => DisposeLibrarySessionAsync(true));
+        if (_deviceRuntime is { } deviceRuntime)
+        {
+            await RunShutdownStepAsync("dispose-device-runtime", () => deviceRuntime.DisposeAsync().AsTask());
+        }
+
         await RunShutdownStepAsync("flush-settings", DisposeSettingsStoreAsync);
         DisposeActivityTracker();
     }
@@ -2453,7 +2444,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async Task StartMcpServerAsync()
     {
-        await ServicesAsync();
+        if (_mcpHost is null)
+        {
+            await ServicesAsync();
+        }
+
         await ModalOperations.RunAsync(
             new ModalOperationOptions(
                 "启动 MCP Server",
@@ -2488,7 +2483,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// </summary>
     public async Task RestartMcpServerAsync(string detail = "应用新设置")
     {
-        await ServicesAsync();
+        if (_mcpHost is null)
+        {
+            await ServicesAsync();
+        }
+
         if (_mcpHost is null)
         {
             throw new InvalidOperationException("MCP Server 主机不可用。");
@@ -2509,8 +2508,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     /// <summary>
-    /// Stops MCP before a library/DB switch.
-    /// Caller starts MCP again after the new library is ready when appropriate.
+    /// Withdraws the current Library and drains it before a switch.
+    /// Device listeners remain bound and return unavailable until the next session is admitted.
     /// </summary>
     public async Task BeginLibrarySwitchAsync(string detail = "正在切换资料库。")
     {
@@ -2552,7 +2551,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await editor.DetachLibraryContextAsync();
         }
 
-        await StopMcpServerAsync(detail);
         await StopFileSearchRootWatchersAsync();
         DetachHostServices();
         _services = null;
@@ -2563,6 +2561,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _settingsViewModel?.NotifyLibraryContextChanged();
         // Manual Raise: HasOpenRuntimeDatabase derives from lifecycle field _services being cleared.
         Raise(nameof(HasOpenRuntimeDatabase));
+        _remoteLibrary?.Sharing.RefreshStatus();
         DetectDuplicateItemsCommand?.NotifyCanExecuteChanged();
         RebuildSearchIndexCommand?.NotifyCanExecuteChanged();
         RescanFileSearchRootsCommand?.NotifyCanExecuteChanged();
@@ -2578,7 +2577,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OwnedLibrarySession? session = _session;
         if (session is null)
         {
-            throw new InvalidOperationException("MCP Server 主机不可用。");
+            McpServerHost host = _mcpHost ?? throw new InvalidOperationException("MCP Server 主机不可用。");
+            await Task.Run(() => host.StartAsync());
+            return;
         }
 
         bool running =
@@ -2809,7 +2810,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public MinerUConfiguration CreateMinerUConfiguration(string token)
     {
-        return _settings.MinerU.ToConfiguration(token);
+        return DeviceSettingsOwner.CreateMinerUConfiguration(token);
     }
 
     public async Task<string> GetPersistedMinerUTokenAsync()
@@ -2837,15 +2838,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return false;
         }
 
-        _settings = PatchouliAppSettings.Load(SettingsFilePath);
-        RefreshToolbarSearchContextForSettingsChange();
+        _settingsStore.ReloadPresentedFromDisk();
         return true;
     }
 
     public async Task<bool> SaveMinerUTokenSettingsAsync(string token)
     {
-        return await SaveMinerUSettingsAsync(token, _settings.MinerU.ModelVersion,
-            _settings.MinerU.PollingTimeoutSeconds);
+        DeviceMinerUModelPreferences preferences = DeviceSettingsOwner.PresentedMinerUModelPreferences;
+        return await SaveMinerUSettingsAsync(token, preferences.ModelVersion, preferences.PollingTimeoutSeconds);
     }
 
     public async Task<bool> SaveMinerUSettingsAsync(string token, string modelVersion, int pollingTimeoutSeconds)
@@ -2863,14 +2863,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return false;
         }
 
-        SettingsSaveResult settingsSaved = await UpdateAppOptionsAsync(_settings with
-        {
-            MinerU = _settings.MinerU with
-            {
-                ModelVersion = modelVersion,
-                PollingTimeoutSeconds = pollingTimeoutSeconds
-            }
-        }, "MinerU");
+        SettingsSaveResult settingsSaved = await DeviceSettingsOwner.SaveMinerUModelPreferencesAsync(
+            new DeviceMinerUModelPreferences(modelVersion, pollingTimeoutSeconds));
         if (!settingsSaved.IsSuccess)
         {
             ReportError(settingsSaved.ErrorMessage ?? "无法保存 MinerU 模型设置。");
@@ -2892,14 +2886,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return false;
         }
 
-        SettingsSaveResult settingsSaved = await UpdateAppOptionsAsync(_settings with
-        {
-            MinerU = _settings.MinerU with
-            {
-                ModelVersion = modelVersion,
-                PollingTimeoutSeconds = pollingTimeoutSeconds
-            }
-        }, "MinerU");
+        SettingsSaveResult settingsSaved = await DeviceSettingsOwner.SaveMinerUModelPreferencesAsync(
+            new DeviceMinerUModelPreferences(modelVersion, pollingTimeoutSeconds));
         if (!settingsSaved.IsSuccess)
         {
             ReportError(settingsSaved.ErrorMessage ?? "无法保存 MinerU 模型设置。");
@@ -3096,8 +3084,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return false;
         }
 
-        _settings = PatchouliAppSettings.Load(SettingsFilePath);
-        RefreshToolbarSearchContextForSettingsChange();
+        _settingsStore.ReloadPresentedFromDisk();
         Shell.MinerUToken = "";
         FirstRun.MinerUToken = "";
         _settingsViewModel?.OcrProviderSettings.LoadPersistedCredential("");
@@ -3298,6 +3285,44 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await ActivateTabAsync(WorkspaceTabKind.ExtensionManager, "ExtensionManager", "插件与扩展管理",
             "Puzzle", true, () => ExtensionManager);
         await ExtensionManager.LoadAsync();
+    }
+
+    public async Task OpenRemoteLibraryAsync(RemoteLibraryConnectionProfile profile)
+    {
+        if (HasDirtySettings)
+        {
+            throw new OperationCanceledException("Save or discard device settings before switching Libraries.");
+        }
+
+        await _libraryLifecycleGate.WaitAsync();
+        try
+        {
+            await BeginLibrarySwitchCoreAsync("正在连接远程书库。");
+            Interlocked.Exchange(ref _librarySwitchInProgress, 1);
+            _deviceRuntime ??= LibrarySessionRuntime.CreateDeviceRuntime(new LibrarySessionOpenRequest(
+                RuntimeDatabasePath, LibrarySessionOwnership.None, _settings, SettingsFilePath,
+                ReportUnexpected: ReportUnexpectedException, AppPaths: _hostAppPaths,
+                DeviceCitationBridge: new DesktopCitationBridge(this)));
+            _remoteSession = (ILibrarySessionHandle)await _deviceRuntime.OpenRemoteAsync(profile);
+            if (_deviceRuntime is IDeviceLibraryListeners<McpServerHost, CitationInteropHost> listeners)
+            {
+                AttachDeviceListeners(listeners.Mcp, listeners.CitationInterop);
+            }
+
+            Shell.ClearForRemoteSession();
+            Raise(nameof(IsRemoteSession));
+            Shell.NotifyRemoteContextChanged();
+            EnsureSessionChangeNotifications(_remoteSession.UseCases).Observe("session-changes", "remote-subscribe");
+            if (_autoStartMcpServer)
+            {
+                await StartMcpServerWithFallbackAsync();
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _librarySwitchInProgress, 0);
+            _libraryLifecycleGate.Release();
+        }
     }
 
     private async Task OpenOtherLibraryAsync()
@@ -3633,12 +3658,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void RefreshSyncDescriptors()
     {
-        bool busy = _snapshot?.OperationState is SnapshotSyncOperationState.Validating
-            or SnapshotSyncOperationState.Publishing
-            or SnapshotSyncOperationState.Exporting
-            or SnapshotSyncOperationState.CheckingIncoming
-            or SnapshotSyncOperationState.InspectingBranch
-            or SnapshotSyncOperationState.Applying;
+        bool busy = _snapshot?.OperationState is UseCases.Snapshots.SnapshotOperationState.Validating
+            or UseCases.Snapshots.SnapshotOperationState.Publishing
+            or UseCases.Snapshots.SnapshotOperationState.Exporting
+            or UseCases.Snapshots.SnapshotOperationState.CheckingIncoming
+            or UseCases.Snapshots.SnapshotOperationState.InspectingBranch
+            or UseCases.Snapshots.SnapshotOperationState.Applying;
         foreach (UiCommandDescriptor descriptor in new[]
                  {
                      PublishSnapshotDescriptor, ExportSnapshotPackageDescriptor, ReceiveSnapshotDescriptor,

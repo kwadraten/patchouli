@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Patchouli.UI.ViewModels"
+             xmlns:catalog="using:Patchouli.UseCases.Catalog"
+             x:Class="Patchouli.UI.Views.RemoteLibraryPage"
+             x:DataType="vm:RemoteLibraryViewModel">
+  <Grid RowDefinitions="Auto,Auto,Auto,Auto,*" Margin="20">
+    <ContentControl Content="{Binding Sharing}" Margin="0,0,0,16">
+      <ContentControl.ContentTemplate>
+        <DataTemplate x:DataType="vm:CatalogSharingViewModel">
+          <Border BorderThickness="1" BorderBrush="{DynamicResource OutlineBrush}" CornerRadius="8" Padding="12">
+            <StackPanel Spacing="8">
+              <TextBlock Text="共享本机书库给其他设备" FontSize="18" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <CheckBox Content="启用共享" IsChecked="{Binding Enabled, Mode=OneWay}" Command="{Binding ToggleCommand}" />
+                <TextBlock Text="本机端口" VerticalAlignment="Center" />
+                <NumericUpDown Width="100" Minimum="1" Maximum="65535" Value="{Binding Port}"
+                               IsEnabled="{Binding !Enabled}" />
+                <Button Content="签发 15 分钟凭据" Command="{Binding IssueCommand}" />
+                <Button Content="撤销凭据" Command="{Binding RevokeCommand}" />
+                <Button Content="刷新状态" Command="{Binding RefreshCommand}" />
+              </StackPanel>
+              <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasSecret}">
+                <TextBox x:Name="IssuedCredentialTextBox" IsReadOnly="True" Text="{Binding IssuedSecret}"
+                         ToolTip.Tip="仅显示一次；刷新或关闭后无法再次显示。" />
+                <Button Grid.Column="1" Content="复制" Command="{Binding CopyCommand}" Margin="8,0,0,0" />
+              </Grid>
+              <TextBlock Text="{Binding ExpiresLabel}" />
+              <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ContentControl.ContentTemplate>
+    </ContentControl>
+    <StackPanel Grid.Row="1" Spacing="8">
+      <TextBlock Text="连接远程书库" FontSize="20" />
+      <TextBlock Text="仅浏览题录；编辑、文件与加工尚不可用。" />
+      <Grid ColumnDefinitions="*,*,Auto">
+        <TextBox Grid.Column="0" PlaceholderText="本机隧道端点" Text="{Binding Endpoint}" Margin="0,0,8,0" />
+        <TextBox Grid.Column="1" PlaceholderText="独立访问凭据" PasswordChar="●" Text="{Binding Credential}" Margin="0,0,8,0" />
+        <Button Grid.Column="2" Content="连接" Command="{Binding ConnectCommand}" />
+      </Grid>
+    </StackPanel>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="0,12,0,8">
+      <TextBox PlaceholderText="题录检索" Text="{Binding SearchText}" Margin="0,0,8,0" />
+      <Button Grid.Column="1" Content="刷新" Command="{Binding RefreshCommand}" Margin="0,0,8,0" />
+      <Button Grid.Column="2" Content="下一页" Command="{Binding LoadMoreCommand}" />
+    </Grid>
+    <TextBlock Grid.Row="3" Text="{Binding Status}" Margin="0,0,0,8" TextWrapping="Wrap" />
+    <ListBox Grid.Row="4" ItemsSource="{Binding Items}" SelectionMode="Single">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="catalog:LibraryCatalogItem">
+          <Grid ColumnDefinitions="80,220,*" Margin="4">
+            <TextBlock Text="{Binding Year}" />
+            <TextBlock Grid.Column="1" Text="{Binding Authors}" TextTrimming="CharacterEllipsis" Margin="8,0" />
+            <TextBlock Grid.Column="2" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </Grid>
+</UserControl>

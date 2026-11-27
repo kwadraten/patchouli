@@ -31,6 +31,7 @@ public sealed class SnapshotPublisher : ISnapshotPublisher
         "item_identifiers",
         "item_creators",
         "item_dates",
+        "item_capture_provenance",
         "file_assets",
         "file_search_root_definitions",
         "known_file_locations",
@@ -61,7 +62,9 @@ public sealed class SnapshotPublisher : ISnapshotPublisher
         "fts_cache_state",
         "item_tag_memberships",
         "file_asset_payload_refs",
-        "local_maintenance_state"
+        "local_maintenance_state",
+        "peer_import_receipts",
+        "peer_import_state"
     ];
 
     private static readonly string[] SnapshotSchemaTables = ["schema_migrations"];
@@ -71,7 +74,7 @@ public sealed class SnapshotPublisher : ISnapshotPublisher
         [
             "library_metadata", "library_tag_definitions", "collections", "items", "item_collections",
             "item_identifiers", "item_creators",
-            "item_dates", "file_assets",
+            "item_dates", "item_capture_provenance", "file_assets",
             "file_search_root_definitions", "known_file_locations", "document_instances"
         ],
         [
@@ -231,6 +234,7 @@ public sealed class SnapshotPublisher : ISnapshotPublisher
                 from snapshot_source.sqlite_schema
                 where sql is not null
                   and name not like 'sqlite_%'
+                  and tbl_name not in ('peer_import_receipts', 'peer_import_state')
                 order by case type
                     when 'table' then 0
                     when 'index' then 1
@@ -1185,6 +1189,11 @@ public sealed class SnapshotImporter : ISnapshotImporter
             SqliteConnectionFactory stagingFactory = new(stagingPath);
             await new MigrationRunner(stagingFactory, Path.Combine(AppContext.BaseDirectory, "migrations"))
                 .RunAsync(cancellationToken);
+            // Receipt history and restore cutoff are peer-local, never Library data. Reset them
+            // atomically on the isolated staging database, before it can become the live Library.
+            await new Import.PeerImportReceiptStore(stagingFactory)
+                .ResetAfterRestoreAsync(cancellationToken);
+
             await SnapshotPublisher.ValidateDatabaseSchemaAsync(stagingPath);
             DocumentTreeService trees = new(stagingFactory, new SystemClock(), new MarkdigMarkdownEngine());
             Result treeValidation = await trees.ValidateStoredTreesAsync(cancellationToken);
@@ -1413,6 +1422,7 @@ public sealed class SnapshotImporter : ISnapshotImporter
         "item_identifiers",
         "item_creators",
         "item_dates",
+        "item_capture_provenance",
         "file_assets",
         "file_search_root_definitions",
         "known_file_locations",

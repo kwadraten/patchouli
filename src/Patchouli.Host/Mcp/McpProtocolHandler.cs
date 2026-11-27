@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Patchouli.Core.Bibliography;
 using Patchouli.Core.Bibliography.Biblatex;
 using Patchouli.Core.Diagnostics;
@@ -12,12 +13,24 @@ using Patchouli.Core.Documents;
 using Patchouli.Core.View;
 using Patchouli.Infrastructure.Mcp;
 using Patchouli.Mcp;
+using Patchouli.UseCases.Citations;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Import;
+using Patchouli.UseCases.Catalog;
+using Patchouli.UseCases.Browse;
 
 namespace Patchouli.McpServer;
 
 public sealed class McpProtocolHandler
 {
-    private readonly IMcpReadApi _readApi;
+    private readonly IMcpReadApi? _readApi;
+    private readonly ILibraryCatalogUseCases? _catalog;
+    private readonly bool _useCasesOnly;
+    private readonly bool _itemBrowseSupported;
+    private readonly bool _itemReadSupported;
+    private readonly bool _itemWriteSupported;
+    private readonly bool _pageWriteSupported;
+    private readonly bool _documentPageReadSupported;
     private readonly McpCommandService _commands;
     private readonly McpServerSettings _settings;
     private readonly Action<Exception, string>? _unexpectedException;
@@ -37,11 +50,23 @@ public sealed class McpProtocolHandler
         IMcpOcrCommandApi? ocrCommands = null, IMcpTranslationRunsApi? translationRuns = null,
         IMcpMetadataRunsApi? metadataRuns = null,
         IMcpImplementationCatalogApi? implementationCatalog = null,
-        IMcpPluginApi? pluginApi = null)
+        IMcpPluginApi? pluginApi = null,
+        ICitationUseCases? citations = null, ILibraryImportUseCases? imports = null,
+        ILibraryCatalogUseCases? catalog = null, ILibraryBrowseUseCases? browse = null,
+        UseCases.ItemRead.ILibraryItemReadUseCases? itemRead = null,
+        UseCases.Documents.IDocumentPageReadUseCases? documentPageRead = null,
+        UseCases.ItemWrite.ILibraryItemWriteUseCases? itemWrite = null,
+        UseCases.Documents.IDocumentMapReadUseCases? documentMapRead = null,
+        UseCases.Documents.ITranslationReadUseCases? translationRead = null,
+        UseCases.Resources.IStyleReadUseCases? styleRead = null,
+        UseCases.Resources.ILibraryAggregateReadUseCases? libraryAggregateRead = null,
+        UseCases.Documents.IPageContentUseCases? pageContent = null,
+        UseCases.Resources.ILegacyBibReadUseCases? legacyBibRead = null)
     {
         McpServerSettings effectiveSettings =
             settings ?? McpServerSettingsService.DefaultSettings(DateTimeOffset.UtcNow);
         _readApi = api;
+        _catalog = catalog;
         // The user tool switches gate put/send/add exactly like every other write capability (D1): a
         // disabled switch surfaces as PERMISSION_DENIED from the command service, while find/fetch/
         // cite stay untouched. The transport additionally hides a fully disabled tool from tools/list.
@@ -59,7 +84,9 @@ public sealed class McpProtocolHandler
             translationRuns,
             metadataRuns,
             implementationCatalog,
-            pluginApi);
+            pluginApi,
+            citations, imports, catalog, browse, itemRead, documentPageRead, itemWrite, documentMapRead,
+            translationRead, styleRead, libraryAggregateRead, pageContent, legacyBibRead);
         _ = db;
         _settings = effectiveSettings with
         {
@@ -69,6 +96,26 @@ public sealed class McpProtocolHandler
         _toonEncoder = toonEncoder ?? McpCommandService.DefaultToonEncoder;
         _activityTracker = activityTracker;
         _hostLifetime = hostLifetime;
+    }
+
+    /// <summary>DTO-only remote-session entry; no legacy service/database graph.</summary>
+    public McpProtocolHandler(ILibraryUseCases useCases, McpServerSettings settings,
+        Action<Exception, string>? unexpectedException = null)
+    {
+        _useCasesOnly = true;
+        _itemBrowseSupported = useCases.Capabilities.ItemBrowse;
+        _itemReadSupported = useCases.Capabilities.ItemRead;
+        _itemWriteSupported = LibraryDataDelivery.ItemWrite(useCases);
+        _pageWriteSupported = LibraryDataDelivery.PageContent(useCases);
+        _documentPageReadSupported = LibraryDataDelivery.DocumentPageRead(useCases);
+        _catalog = useCases.Catalog;
+        _commands = new McpCommandService(useCases, settings.ExposeLibraryTags, settings.ExposeLibraryCollections,
+            !IsSwitchOff(settings, "patchouli.put"), !IsSwitchOff(settings, "patchouli.send"),
+            !IsSwitchOff(settings, "patchouli.add"),
+            _ => Task.FromResult(settings));
+        _settings = settings with { AuthRequired = false };
+        _unexpectedException = unexpectedException;
+        _toonEncoder = McpCommandService.DefaultToonEncoder;
     }
 
     private static bool IsSwitchOff(McpServerSettings settings, string toolName)
@@ -135,7 +182,17 @@ public sealed class McpProtocolHandler
                 "initialize" => Initialize(pars),
                 "tools/list" => new
                 {
-                    tools = Tools().Where(tool => IsToolEnabled(tool.Name)).Select(tool => tool.ToWire()).ToArray()
+                    tools = Tools(_useCasesOnly, _documentPageReadSupported, _itemReadSupported, _itemWriteSupported,
+                            _pageWriteSupported)
+                        .Where(tool => IsToolEnabled(tool.Name) && (!_useCasesOnly || tool.Name == "patchouli.add" ||
+                                                                    (tool.Name == "patchouli.find" &&
+                                                                     _itemBrowseSupported) ||
+                                                                    (tool.Name == "patchouli.fetch" &&
+                                                                     (_itemReadSupported ||
+                                                                      _documentPageReadSupported)) ||
+                                                                    (tool.Name == "patchouli.put" &&
+                                                                     (_itemWriteSupported || _pageWriteSupported))))
+                        .Select(tool => tool.ToWire()).ToArray()
                 },
                 "tools/call" => await CallAsync(pars, ct),
                 "shutdown" => new { },
@@ -337,47 +394,61 @@ public sealed class McpProtocolHandler
         return tool is null ? default : JsonSerializer.SerializeToElement(tool.ToWire());
     }
 
-    private static ToolDefinition[] Tools()
+    private static ToolDefinition[] Tools(bool useCasesOnly = false, bool pageReadSupported = false,
+        bool itemReadSupported = true, bool itemWriteSupported = true, bool pageWriteSupported = false)
     {
         return
         [
             new ToolDefinition(
                 "patchouli.find",
-                "Search or browse the Library resource tree and return text-only results.",
+                useCasesOnly
+                    ? "Browse or query items/ using updated-at keyset pages. Root discovery lists only items/. Other scopes are explicitly unavailable remotely."
+                    : "Search or browse the Library resource tree and return text-only results.",
                 [],
                 new Dictionary<string, ToolSchemaProperty>(StringComparer.Ordinal)
                 {
                     ["query"] = ToolSchemaProperty.String("Search query. Omit to browse the scope."),
                     ["in"] = ToolSchemaProperty.String("Resource scope URI to search or browse."),
                     ["where"] = ToolSchemaProperty.Array(
-                        "Filter clauses as KEY=VALUE; supported keys: item_type, item_status, primary_document_ocr_index_status, collection_id (exact Collection id), tag (exact, case-sensitive), citable, document_status, source_status, ocr_index_status, style_enabled.",
+                        useCasesOnly
+                            ? "Item filters: item_type, item_status, primary_document_ocr_index_status, collection_id, tag, citable."
+                            : "Filter clauses as KEY=VALUE; supported keys: item_type, item_status, primary_document_ocr_index_status, collection_id (exact Collection id), tag (exact, case-sensitive), citable, document_status, source_status, ocr_index_status, style_enabled.",
                         ToolSchemaProperty.String("KEY=VALUE filter clause.")),
                     ["literal"] = ToolSchemaProperty.Boolean("Require an exact literal substring match."),
                     ["limit"] = ToolSchemaProperty.Integer("Maximum results, from 1 through 50."),
-                    ["cursor"] = ToolSchemaProperty.String("Pagination cursor from a previous find response."),
+                    ["cursor"] = ToolSchemaProperty.String(
+                        "Opaque continuation from find. items/ now uses v2 updated-at keysets; old v1 offset tokens are rejected. Other local scopes retain their cursors."),
                     ["detail"] = ToolSchemaProperty.String(
                         "Detailed projection; set to \"long\" to request resource-specific status, relation, and capability metadata."),
                     ["format"] = ToolSchemaProperty.String("Response encoding: \"toon\" (default) or \"json\".")
                 }),
             new ToolDefinition(
                 "patchouli.fetch",
-                "Fetch one or more existing resources by their patchouli:// URIs. Text resources return text; " +
-                "an images/ URI returns the source image of a library page as a native image content block " +
-                "alongside its text metadata. An images/ call must contain exactly that one image URI, no " +
-                "text URIs and no range. Recommended collation flow: fetch the page text, then fetch the " +
-                "image_uri the text entry exposes, then put with the original source_revision; if the version " +
-                "changed in the meantime the put reports a normal revision conflict instead of overwriting.",
+                useCasesOnly
+                    ? pageReadSupported
+                        ? itemReadSupported
+                            ? "Fetch canonical items/{guid}.yml and texts/{document}/ navigation or committed page XML (rev/box/range). Other scopes return capability_unavailable; no local fallback."
+                            : "Fetch texts/{document}/ navigation and committed page XML (rev/box/range). Item YAML and other scopes return capability_unavailable; no local fallback."
+                        : "Fetch canonical items/{guid}.yml bibliographic profiles only. Every other scope, including obsolete .bib, returns capability_unavailable remotely; no local fallback."
+                    : "Fetch one or more existing resources by their patchouli:// URIs. Text resources return text; " +
+                      "an images/ URI returns the source image of a library page as a native image content block " +
+                      "alongside its text metadata. An images/ call must contain exactly that one image URI, no " +
+                      "text URIs and no range. Recommended collation flow: fetch the page text, then fetch the " +
+                      "image_uri the text entry exposes, then put with the original source_revision; if the version " +
+                      "changed in the meantime the put reports a normal revision conflict instead of overwriting.",
                 ["uris"],
                 new Dictionary<string, ToolSchemaProperty>(StringComparer.Ordinal)
                 {
                     ["uris"] = ToolSchemaProperty.Array(
-                        "Resource URIs: library.yml, items/<id>.yml, texts/<document-id>/, texts/<document-id>/page-<index>.xml, " +
-                        "texts/<document-id>/page-<index>.xml?rev=<tree-revision-id>[&box=<box-id>], texts/<document-id>/map.yml, " +
-                        "translations/<document-id>/, translations/<document-id>/page-<index>.xml, csl-styles/<id>.csl, or " +
-                        "images/<document-id>/page-<index>.png[?rev=<tree-revision-id>][&box=<box-id>][&overlay=boxes][&max_edge=<pixels>]. " +
-                        "Images come from the original PDF, never re-rendered from OCR text; box= crops to that box, " +
-                        "overlay=boxes draws numbered box outlines that match the page XML order, and max_edge caps the " +
-                        "longest edge (64 through 8192; default 2048). A page without a box tree still renders as a whole page.",
+                        useCasesOnly
+                            ? "Only patchouli://items/{guid}.yml (GUID identity, not citation-key URI syntax). Other scopes and .bib are unavailable remotely."
+                            : "Resource URIs: library.yml, items/<id>.yml, texts/<document-id>/, texts/<document-id>/page-<index>.xml, " +
+                              "texts/<document-id>/page-<index>.xml?rev=<tree-revision-id>[&box=<box-id>], texts/<document-id>/map.yml, " +
+                              "translations/<document-id>/, translations/<document-id>/page-<index>.xml, csl-styles/<id>.csl, or " +
+                              "images/<document-id>/page-<index>.png[?rev=<tree-revision-id>][&box=<box-id>][&overlay=boxes][&max_edge=<pixels>]. " +
+                              "Images come from the original PDF, never re-rendered from OCR text; box= crops to that box, " +
+                              "overlay=boxes draws numbered box outlines that match the page XML order, and max_edge caps the " +
+                              "longest edge (64 through 8192; default 2048). A page without a box tree still renders as a whole page.",
                         ToolSchemaProperty.String("Resource URI.")),
                     ["range"] = ToolSchemaProperty.String(
                         "Optional text slice: lines:S-E or pages:S-E. Does not apply to image URIs."),
@@ -388,18 +459,28 @@ public sealed class McpProtocolHandler
                 }),
             new ToolDefinition(
                 "patchouli.put",
-                "Atomically replace library.yml catalogs, item metadata and tag/collection membership, a CSL style, document page map, source page XML, or translation page. " +
-                "Translation writes skip empty legacy continuation boxes. Markdown structure failures return box_errors[].structure_diff " +
-                "with zero-based block_index, expected and actual; correct those differences before retrying.",
+                useCasesOnly
+                    ? pageWriteSupported
+                        ? itemWriteSupported
+                            ? "Replace negotiated canonical item metadata (required expected_updated_at) or current source-page box batches (required source_revision). Other put scopes are capability_unavailable; no local fallback."
+                            : "Replace negotiated current source-page box batches only, with required source_revision. Item metadata and other put scopes are capability_unavailable; no local fallback."
+                        : "Replace one canonical items/{guid}.yml profile using required expected_updated_at from fetch. Only negotiated item metadata writes are delivered; other put scopes are capability_unavailable, with no local fallback."
+                    : "Atomically replace library.yml catalogs, item metadata and tag/collection membership, a CSL style, document page map, source page XML, or translation page. " +
+                      "Item YAML writes require caller-supplied expected_updated_at from extensions.patchouli.updated_at; older agents without it receive MISSING_PRECONDITION. Translation writes skip empty legacy continuation boxes. Markdown structure failures return box_errors[].structure_diff " +
+                      "with zero-based block_index, expected and actual; correct those differences before retrying.",
                 ["uri"],
                 new Dictionary<string, ToolSchemaProperty>(StringComparer.Ordinal)
                 {
                     ["uri"] = ToolSchemaProperty.String(
-                        "Writable resource URI: items/<id>.yml, csl-styles/<id>.csl, texts/<document-id>/map.yml, " +
-                        "texts/<document-id>/page-<index>.xml, or translations/<document-id>/page-<index>.xml. " +
-                        "Legacy .bib/.md addresses remain accepted with a deprecation warning."),
+                        useCasesOnly
+                            ? "Canonical items/<id>.yml only; page, map, style, translation and plugin writes are not delivered remotely."
+                            : "Writable resource URI: items/<id>.yml, csl-styles/<id>.csl, texts/<document-id>/map.yml, " +
+                              "texts/<document-id>/page-<index>.xml, or translations/<document-id>/page-<index>.xml. " +
+                              "Legacy .bib/.md addresses remain accepted with a deprecation warning."),
                     ["content"] =
                         ToolSchemaProperty.String("Complete replacement content; provide this or boxes, not both."),
+                    ["expected_updated_at"] = ToolSchemaProperty.String(
+                        "Required for canonical item YAML writes: exact O-format timestamp from the last fetch's extensions.patchouli.updated_at."),
                     ["source_revision"] =
                         ToolSchemaProperty.String(
                             "Current source revision required for source XML or translation XML writes."),
@@ -421,18 +502,24 @@ public sealed class McpProtocolHandler
                 false),
             new ToolDefinition(
                 "patchouli.add",
-                "Import a host-accessible LOCAL file (PDF or CSL) into the Library; returns the new or reused " +
-                "resource URI. Accepts only local paths, never URLs: download the file with your own ability " +
-                "first, then pass its host-local path. The host applies its configured file handling behavior; " +
-                "callers cannot override it per request.",
+                useCasesOnly
+                    ? "Stream a caller-device LOCAL PDF into the remote Library through its existing upload pipeline; the caller file stays unchanged. Remote CSL upload is unavailable."
+                    : "Import a host-accessible LOCAL file (PDF or CSL) into the Library; returns the new or reused " +
+                      "resource URI. Accepts only local paths, never URLs: download the file with your own ability " +
+                      "first, then pass its host-local path. The host applies its configured file handling behavior; " +
+                      "callers cannot override it per request.",
                 ["path"],
                 new Dictionary<string, ToolSchemaProperty>(StringComparer.Ordinal)
                 {
                     ["path"] = ToolSchemaProperty.String(
-                        "Host-local file path to import. URLs are rejected."),
+                        useCasesOnly
+                            ? "Caller-device local PDF path to stream; never a peer path or URL."
+                            : "Host-local file path to import. URLs are rejected."),
                     ["kind"] = ToolSchemaProperty.String(
-                        "Optional explicit kind: \"pdf\" or \"csl\". When given it must match the actual file " +
-                        "content; omit to content-sniff."),
+                        useCasesOnly
+                            ? "Optional kind: pdf. CSL upload is unavailable remotely."
+                            : "Optional explicit kind: \"pdf\" or \"csl\". When given it must match the actual file " +
+                              "content; omit to content-sniff."),
                     ["format"] = ToolSchemaProperty.String("Response encoding: \"toon\" (default) or \"json\".")
                 },
                 false),
@@ -503,13 +590,41 @@ public sealed class McpProtocolHandler
                 throw new McpArgumentException("Unknown tool; use the published tools/list contract.");
             }
 
+            bool itemPut = name == "patchouli.put" && a.ValueKind == JsonValueKind.Object &&
+                           a.TryGetProperty("uri", out JsonElement putUri) &&
+                           putUri.ValueKind == JsonValueKind.String &&
+                           McpResourceUris.Parse(putUri.GetString()!) is { IsSuccess: true } target &&
+                           !target.Value.IsLegacy && target.Value.Kind == McpUriKind.Item;
+            bool pagePut = name == "patchouli.put" && a.ValueKind == JsonValueKind.Object &&
+                           a.TryGetProperty("uri", out JsonElement sourceUri) &&
+                           sourceUri.ValueKind == JsonValueKind.String &&
+                           McpResourceUris.Parse(sourceUri.GetString()!) is { IsSuccess: true } sourceTarget &&
+                           !sourceTarget.Value.IsLegacy && sourceTarget.Value.Kind == McpUriKind.Page;
             if (!IsToolEnabled(name))
             {
                 string? disabledReason = ToolDisabledReason(name);
                 McpToolError error = McpToolError.From(
                     name == "patchouli.send" ? McpErrorCode.PermissionDenied : McpErrorCode.Unavailable,
                     $"disabled: {disabledReason ?? "This MCP tool is disabled."}");
+                if (_useCasesOnly && (name is "patchouli.find" or "patchouli.fetch" or "patchouli.add" || itemPut ||
+                                      pagePut))
+                {
+                    // Rejection precedes every contract, including a revision-only Catalog RPC.
+                    JsonObject rejection =
+                        JsonSerializer.SerializeToNode(McpErrorEnvelope.Build(name, error, string.Empty))!.AsObject();
+                    rejection["meta"]!.AsObject().Remove("library_revision");
+                    return ToolData(RenderText(rejection, format), true);
+                }
+
                 return await ToolErrorAsync(name, error, ct, format);
+            }
+
+            if (_useCasesOnly && name is not ("patchouli.add" or "patchouli.find" or "patchouli.fetch") && !itemPut &&
+                !pagePut)
+            {
+                return await ToolErrorAsync(name,
+                    McpToolError.From(McpErrorCode.Unavailable,
+                        "This MCP interaction has no delivered remote contract."), ct, format);
             }
 
             if (a.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
@@ -625,7 +740,8 @@ public sealed class McpProtocolHandler
         string format = ResponseFormat(arguments);
 
         McpCommandResult<McpPutMeta, McpPutResult> result = await _commands.PutAsync(
-            new McpPutRequest(uri, content, preserveTags, sourceRevision, translationVersion, boxes), ct);
+            new McpPutRequest(uri, content, preserveTags, sourceRevision, translationVersion, boxes,
+                ExpectedUpdatedAt: OptionalString(arguments, "expected_updated_at")), ct);
         return await ToToolResponseAsync("put", result, format, ct);
     }
 
@@ -725,7 +841,10 @@ public sealed class McpProtocolHandler
     private static readonly string[] FetchArgumentKeys = ["uris", "range", "limit_bytes", "format"];
 
     private static readonly string[] PutArgumentKeys =
-        ["uri", "content", "preserve_tags", "source_revision", "translation_version", "boxes", "format"];
+    [
+        "uri", "content", "preserve_tags", "source_revision", "translation_version", "boxes", "format",
+        "expected_updated_at"
+    ];
 
     private static readonly string[] CiteArgumentKeys = ["refs", "style", "locale", "bibliography", "html", "format"];
 
@@ -898,7 +1017,16 @@ public sealed class McpProtocolHandler
     {
         try
         {
-            Result<McpLibraryStateResponse> state = await _readApi.GetCurrentLibraryStateAsync(ct);
+            if (_catalog is not null)
+            {
+                Result<LibraryCatalogIdentity> identity = await _catalog.GetIdentityAsync(ct);
+                return identity.IsSuccess
+                    ? "lib:" + identity.Value.LibraryRevision.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture)
+                    : "lib:1";
+            }
+
+            Result<McpLibraryStateResponse> state = await _readApi!.GetCurrentLibraryStateAsync(ct);
             return state.IsSuccess && !string.IsNullOrWhiteSpace(state.Value.LibraryRevision)
                 ? state.Value.LibraryRevision
                 : "lib:1";

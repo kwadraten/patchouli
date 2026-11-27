@@ -1,3 +1,4 @@
+using Patchouli.UI.Device;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -28,7 +29,10 @@ namespace Patchouli.UI.ViewModels.Settings;
 /// </summary>
 public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewModelBase
 {
-    private readonly MainWindowViewModel _main;
+    private readonly MainWindowViewModel? _main;
+    private readonly IDeviceAppSettingsOwner _owner;
+    private readonly Func<Task<IDeviceOcrConfigurationScope>> _scopeFactory;
+    private readonly Func<int> _generation;
     private long _editRevision;
     private bool _isDirty;
     private bool _isConstructing;
@@ -39,18 +43,33 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         [OcrTextLayerProviderOption.Disabled];
 
     private List<OcrPresetOption> _activePresetOptions = [];
-    private OcrPresetSelections _persistedSelections = OcrPresetSelections.Empty;
+    private DeviceOcrSelections _persistedSelections;
 
     public OcrProviderSettingsViewModel(MainWindowViewModel main)
+        : this(main, (main ?? throw new ArgumentNullException(nameof(main))).DeviceSettingsOwner,
+            async () => (await main.ServicesAsync()).DeviceOcrConfiguration, () => main.LibraryGeneration)
     {
+    }
+
+    public OcrProviderSettingsViewModel(IDeviceAppSettingsOwner owner,
+        Func<Task<IDeviceOcrConfigurationScope>> scopeFactory, Func<int>? generation = null)
+        : this(null, owner, scopeFactory, generation ?? (() => 0))
+    {
+    }
+
+    private OcrProviderSettingsViewModel(MainWindowViewModel? main, IDeviceAppSettingsOwner owner,
+        Func<Task<IDeviceOcrConfigurationScope>> scopeFactory, Func<int> generation)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(scopeFactory);
         _isConstructing = true;
         _main = main;
+        _owner = owner;
+        _scopeFactory = scopeFactory;
+        _generation = generation;
+        _persistedSelections = owner.EmptyOcrSelections;
         AddPresetRowCommand = new AsyncCommand(AddPresetRow);
-        RefreshPresetRowsCommand = new AsyncCommand(async () =>
-        {
-            HostServices services = await _main.ServicesAsync();
-            await RefreshPresetRowsAsync(services, CancellationToken.None);
-        });
+        RefreshPresetRowsCommand = new AsyncCommand(RefreshConfigurationAsync);
         DocumentPresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Document, "文档级 OCR");
         PagePresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Page, "页面级 OCR");
         RegionPresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Region, "区域级 OCR");
@@ -69,6 +88,58 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         }
 
         _isConstructing = false;
+    }
+
+    private MainWindowViewModel RequireLegacyContext()
+    {
+        return _main ?? throw new NotSupportedException(
+            "OCR composition rows require the existing immutable-version and model-location context.");
+    }
+
+    private async Task RefreshConfigurationAsync()
+    {
+        if (_main is not null)
+        {
+            HostServices services = await RequireLegacyContext().ServicesAsync();
+            await RefreshPresetRowsAsync(services, CancellationToken.None);
+        }
+        else
+        {
+            IDeviceOcrConfigurationScope scope = await _scopeFactory();
+            await RefreshConfigurationOnlyAsync(scope, _generation(), CancellationToken.None);
+        }
+    }
+
+    private async Task RefreshConfigurationOnlyAsync(IDeviceOcrConfigurationScope scope, int generation,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Run(() => _owner.EnsureOcrDefaultsAsync(scope, cancellationToken), cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            PresetStatus = $"预设默认值初始化失败:{exception.Message}";
+        }
+
+        Result<IReadOnlyList<DeviceOcrPresetOption>> options =
+            await Task.Run(() => _owner.ReadOcrPresetOptionsAsync(scope, cancellationToken), cancellationToken);
+        if (options.IsFailure)
+        {
+            PresetStatus = $"预设列表不可用:{options.ErrorMessage}";
+            return;
+        }
+
+        Result<DeviceOcrSelections> stored =
+            await Task.Run(() => _owner.ReadOcrSelectionsAsync(scope, cancellationToken), cancellationToken);
+        if (cancellationToken.IsCancellationRequested || generation != _generation())
+        {
+            return;
+        }
+
+        ApplyConfigurationSelections(stored,
+            options.Value.Select(option => new OcrPresetOption(option.PresetId, option.Label, option.EngineId))
+                .ToList());
     }
 
     /// <summary>Header plus button — appends one unsaved composition row.</summary>
@@ -109,25 +180,31 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         long revision = _editRevision;
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            int generation = _main.LibraryGeneration;
-            // Registry metadata only — listing engines/providers never activates a package or
-            // opens a session, so it is safe to read on the dispatcher.
-            _engineOptions = services.OcrEngineRuntime.ListDefinitions()
-                .Where(definition => !definition.IsDevelopmentOnly)
-                .Select(definition => new OcrEngineOption(definition.EngineId,
-                    definition.DisplayName))
+            HostServices? services = _main is null ? null : await RequireLegacyContext().ServicesAsync();
+            IDeviceOcrConfigurationScope scope = services?.DeviceOcrConfiguration ?? await _scopeFactory();
+            int generation = _generation();
+            DeviceOcrRegistryMetadata registry = _owner.ReadOcrRegistry(scope);
+            _engineOptions = registry.Engines.Select(option => new OcrEngineOption(option.Id, option.DisplayName))
                 .ToArray();
             _providerOptions =
             [
                 OcrTextLayerProviderOption.Disabled,
-                ..services.OcrEngineRuntime.ListTextLayerDefinitions()
-                    .Select(provider => new OcrTextLayerProviderOption(provider.ProviderId,
-                        provider.DisplayName))
+                ..registry.TextLayerProviders.Select(option =>
+                    new OcrTextLayerProviderOption(option.Id, option.DisplayName))
             ];
-            await RefreshPresetRowsAsync(services, generation, cancellationToken);
+            if (services is not null)
+            {
+                await RefreshPresetRowsAsync(services, generation, cancellationToken);
+            }
+            else
+            {
+                await RefreshConfigurationOnlyAsync(scope, generation, cancellationToken);
+            }
+
             if (cancellationToken.IsCancellationRequested ||
-                !_main.IsCurrentLibraryContext(services, generation) || revision != _editRevision)
+                (services is not null
+                    ? !RequireLegacyContext().IsCurrentLibraryContext(services, generation)
+                    : generation != _generation()) || revision != _editRevision)
             {
                 return;
             }
@@ -177,11 +254,11 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         SaveState = SettingsSaveState.Saving;
         Status = "正在保存...";
 
-        HostServices services = await _main.ServicesAsync();
-        OcrPresetSelections selections = new(
+        IDeviceOcrConfigurationScope scope = await _scopeFactory();
+        DeviceOcrSelections selections = new(
             SelectedPresetId(DocumentPresetPicker),
             SelectedPresetId(PagePresetPicker),
-            SelectedPresetId(RegionPresetPicker));
+            SelectedPresetId(RegionPresetPicker), _owner.EmptyOcrSelections.EnableDifferentOcrPresetsParallel);
         // Scopes still showing an "unavailable" stored id are left out of the write entirely —
         // an unrelated settings save must never clear a stale explicit choice or reassign it to
         // Automatic / the latest preset behind the user's back.
@@ -203,7 +280,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
 
         // ADO.NET/file IO off the dispatcher — SQLite async often runs synchronously.
         Result selectionsSaved =
-            await Task.Run(() => services.OcrSelections.SaveSettingsAsync(selectionWrites,
+            await Task.Run(() => _owner.SaveOcrSelectionsAsync(scope, selectionWrites,
                 EnableDifferentOcrPresetsParallel != _persistedSelections.EnableDifferentOcrPresetsParallel
                     ? EnableDifferentOcrPresetsParallel
                     : null));
@@ -217,7 +294,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return;
         }
 
-        _persistedSelections = new OcrPresetSelections(
+        _persistedSelections = new DeviceOcrSelections(
             DocumentPresetPicker.SelectedOption.IsUnavailable
                 ? _persistedSelections.DocumentPresetId
                 : selections.DocumentPresetId,
@@ -228,11 +305,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                 ? _persistedSelections.RegionPresetId
                 : selections.RegionPresetId,
             EnableDifferentOcrPresetsParallel);
-        Result<IOcrQueueScheduler> queue = await services.GetOcrQueueAsync();
-        if (queue.IsSuccess)
-        {
-            queue.Value.WakeScheduler();
-        }
+        await _owner.NotifyOcrSelectionsChangedAsync(scope);
 
         _editRevision++;
         UpdateDirtyState();
@@ -288,11 +361,11 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        int generation = _main.LibraryGeneration;
+        HostServices services = await RequireLegacyContext().ServicesAsync();
+        int generation = _generation();
         int rowRevision = row.EditRevision;
         // Capture UI state + app-level MinerU options on the dispatcher before background IO.
-        MinerUAppSettings minerU = _main.AppOptions.MinerU;
+        MinerUAppSettings minerU = RequireLegacyContext().AppOptions.MinerU;
         string name = row.Name.Trim();
         string engineId = row.SelectedEngineId;
         string? providerId = row.SelectedProviderId;
@@ -348,7 +421,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                     row.BaselineVersionId, write));
             }
 
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            if (!RequireLegacyContext().IsCurrentLibraryContext(services, generation))
             {
                 return;
             }
@@ -409,14 +482,14 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        int generation = _main.LibraryGeneration;
+        HostServices services = await RequireLegacyContext().ServicesAsync();
+        int generation = _generation();
         row.IsBusy = true;
         try
         {
             Result archived = await Task.Run(() =>
                 services.OcrPresets.ArchivePresetAsync(row.PresetId!.Value));
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            if (!RequireLegacyContext().IsCurrentLibraryContext(services, generation))
             {
                 return;
             }
@@ -464,12 +537,12 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
     private async Task RefreshPresetRowsAsync(HostServices services, int generation,
         CancellationToken cancellationToken)
     {
-        MinerUAppSettings minerU = _main.AppOptions.MinerU;
+        MinerUAppSettings minerU = RequireLegacyContext().AppOptions.MinerU;
         // Presets are the only selectable unit: materialize each registered engine's managed
         // default before listing so an unused engine (e.g. RapidOCR) stays reachable here.
         try
         {
-            await Task.Run(() => services.OcrDefaults.EnsureDefaultsAsync(cancellationToken),
+            await Task.Run(() => _owner.EnsureOcrDefaultsAsync(services.DeviceOcrConfiguration, cancellationToken),
                 cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -528,27 +601,28 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return resolved;
         }, cancellationToken);
 
-        Result<OcrPresetSelections> stored = await Task.Run(
-            () => services.OcrSelections.ReadStoredSelectionsAsync(cancellationToken),
+        Result<DeviceOcrSelections> stored = await Task.Run(
+            () => _owner.ReadOcrSelectionsAsync(services.DeviceOcrConfiguration, cancellationToken),
             cancellationToken);
         if (cancellationToken.IsCancellationRequested ||
-            !_main.IsCurrentLibraryContext(services, generation))
+            !RequireLegacyContext().IsCurrentLibraryContext(services, generation))
         {
             return;
         }
 
         ApplyPresetSnapshots(snapshots);
-        OcrPresetSelections selections = stored.IsSuccess ? stored.Value : OcrPresetSelections.Empty;
+        ApplyConfigurationSelections(stored,
+            services.ProjectOcrPresetOptions(snapshots.Select(snapshot => (snapshot.Preset, snapshot.Version)))
+                .Select(option => new OcrPresetOption(option.PresetId, option.Label, option.EngineId)).ToList());
+    }
+
+    private void ApplyConfigurationSelections(Result<DeviceOcrSelections> stored, List<OcrPresetOption> options)
+    {
+        DeviceOcrSelections selections = stored.IsSuccess ? stored.Value : _owner.EmptyOcrSelections;
         bool preserveParallelChoice =
             EnableDifferentOcrPresetsParallel != _persistedSelections.EnableDifferentOcrPresetsParallel;
         _persistedSelections = selections;
-        _activePresetOptions = snapshots
-            .Where(snapshot => !snapshot.Preset.Archived && snapshot.Version is not null)
-            .Select(snapshot => new OcrPresetOption(
-                snapshot.Preset.PresetId.ToString(),
-                $"{snapshot.Preset.Name} ({snapshot.Version!.EngineId})",
-                snapshot.Version!.EngineId))
-            .ToList();
+        _activePresetOptions = options;
 
         _isSyncing = true;
         try
@@ -572,7 +646,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
 
     private async Task RefreshPresetRowsAsync(HostServices services, CancellationToken cancellationToken)
     {
-        await RefreshPresetRowsAsync(services, _main.LibraryGeneration, cancellationToken);
+        await RefreshPresetRowsAsync(services, _generation(), cancellationToken);
     }
 
     /// <summary>

@@ -84,47 +84,16 @@ public sealed class McpWriteApi : IMcpWriteApi
             }
 
             Dictionary<DocumentBoxId, DocumentBox> sources = listed.Value.ToDictionary(box => box.BoxId);
-            Dictionary<DocumentBoxId, DocumentBoxPayload> replacements = [];
-            List<BoxContentError> errors = [];
-            foreach (McpBoxReplacement replacement in request.Boxes)
+            Result<IReadOnlyDictionary<DocumentBoxId, DocumentBoxPayload>> decoded =
+                PageBoxPayloadDecoder.Decode(listed.Value,
+                    request.Boxes.Select(box => new PageBoxContent(box.BoxId, box.Content)).ToArray(), translation);
+            if (decoded.IsFailure)
             {
-                if (!Guid.TryParseExact(replacement.BoxId, "D", out Guid boxGuid) ||
-                    !sources.TryGetValue(new DocumentBoxId(boxGuid), out DocumentBox? source))
-                {
-                    errors.Add(new BoxContentError(replacement.BoxId, "Box does not belong to this page revision."));
-                    continue;
-                }
-
-                if (replacements.ContainsKey(source.BoxId))
-                {
-                    errors.Add(new BoxContentError(replacement.BoxId, "Duplicate box id."));
-                    continue;
-                }
-
-                if (listed.Value.Any(box => box.ParentBoxId == source.BoxId))
-                {
-                    errors.Add(new BoxContentError(replacement.BoxId, "Only leaf box payloads can be replaced."));
-                    continue;
-                }
-
-                Result<DocumentBoxPayload> decoded = PageXmlCodec.DecodeBox(
-                    replacement.Content, source, translation);
-                if (decoded.IsFailure)
-                {
-                    errors.Add(new BoxContentError(replacement.BoxId, decoded.ErrorMessage ?? "Invalid box content."));
-                }
-                else
-                {
-                    replacements.Add(source.BoxId, decoded.Value);
-                }
+                return Result<McpPutResponse>.Failure(decoded.ErrorCode!, decoded.ErrorMessage!, decoded.Conflicts,
+                    decoded.Details);
             }
 
-            if (errors.Count > 0)
-            {
-                return Result<McpPutResponse>.Failure(AppErrorCodes.ValidationFailed,
-                    "No boxes were written because the batch contains invalid content.",
-                    details: new BoxContentFailureDetails(errors));
-            }
+            IReadOnlyDictionary<DocumentBoxId, DocumentBoxPayload> replacements = decoded.Value;
 
             if (translation)
             {
@@ -361,33 +330,26 @@ public sealed class McpWriteApi : IMcpWriteApi
             request.Uri, "csl_style", true, ContentBytes(request.Content ?? string.Empty), []));
     }
 
+    public Task<Result<McpPutResponse>> PutItemMetadataAsync(ItemId itemId, string content,
+        DateTimeOffset expectedUpdatedAt,
+        bool preserveTags = false, bool preserveCollections = false, CancellationToken cancellationToken = default)
+    {
+        return ReplaceItemAsync(
+            new McpPutRequest(McpResourceUris.ItemUri(itemId), content, preserveTags,
+                PreserveCollections: preserveCollections),
+            itemId, cancellationToken, expectedUpdatedAt);
+    }
+
     private async Task<Result<McpPutResponse>> ReplaceItemAsync(
         McpPutRequest request,
         ItemId itemId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTimeOffset? expectedUpdatedAt = null)
     {
-        Result<ItemLifecycleInfo> lifecycle = await _items.GetItemLifecycleAsync(itemId, cancellationToken);
+        Result lifecycle = await ItemWriteLifecycleGuard.ValidateAsync(_items, itemId, cancellationToken);
         if (lifecycle.IsFailure)
         {
             return Result<McpPutResponse>.Failure(lifecycle.ErrorCode!, lifecycle.ErrorMessage!);
-        }
-
-        if (lifecycle.Value.State == ItemLifecycleState.Trash)
-        {
-            return Result<McpPutResponse>.Failure(AppErrorCodes.ItemInTrash,
-                $"Item {itemId} is in trash (deleted_at: {lifecycle.Value.DeletedAt:O}).");
-        }
-
-        if (lifecycle.Value.State == ItemLifecycleState.Merged)
-        {
-            return Result<McpPutResponse>.Failure(AppErrorCodes.ItemMerged,
-                $"Item {itemId} is merged into {lifecycle.Value.MergedIntoItemId}.");
-        }
-
-        if (lifecycle.Value.State == ItemLifecycleState.Purged)
-        {
-            return Result<McpPutResponse>.Failure(AppErrorCodes.NotFound,
-                $"Item {itemId} was purged (purged_at: {lifecycle.Value.PurgedAt:O}).");
         }
 
         Result<ItemMetadata> existing = await _items.GetItemAsync(itemId, cancellationToken);
@@ -406,7 +368,8 @@ public sealed class McpWriteApi : IMcpWriteApi
                 return Result<McpPutResponse>.Failure(decoded.ErrorCode!, decoded.ErrorMessage!);
             }
 
-            Result<ItemMetadata> updated = await _items.ReplaceItemAsync(itemId, decoded.Value.Request,
+            Result<ItemMetadata> updated = await _items.ReplaceItemAsync(itemId,
+                decoded.Value.Request with { ExpectedUpdatedAt = expectedUpdatedAt },
                 decoded.Value.Identifiers, cancellationToken);
             return updated.IsFailure
                 ? Result<McpPutResponse>.Failure(updated.ErrorCode!, updated.ErrorMessage!)

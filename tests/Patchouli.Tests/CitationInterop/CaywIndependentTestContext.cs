@@ -5,6 +5,7 @@ using Patchouli.Core.Csl;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 using Patchouli.Infrastructure.Bibliography;
 using Patchouli.Infrastructure.Bibliography.Biblatex;
 using Patchouli.Infrastructure.Csl;
@@ -128,7 +129,8 @@ internal sealed class CountingCitationBridge : ICitationDesktopBridge
 
     public bool IsInteractiveAvailable => Available;
 
-    public Task<CitationPickBridgeResult> PickCitationsAsync(CancellationToken cancellationToken)
+    public Task<CitationPickBridgeResult> PickCitationsAsync(ICitationUseCases citations,
+        CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref PickCalls);
         return OnPick?.Invoke(cancellationToken)

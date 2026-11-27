@@ -13,6 +13,7 @@ using Patchouli.Core.Results;
 using Patchouli.Core.Translation;
 using Patchouli.Host.Composition;
 using Patchouli.Llm;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Settings;
@@ -26,7 +27,10 @@ namespace Patchouli.UI.ViewModels.Settings;
 /// </summary>
 public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 {
-    private readonly MainWindowViewModel _main;
+    private readonly MainWindowViewModel? _main;
+    private readonly IDeviceAppSettingsOwner _owner;
+    private readonly Func<int> _generation;
+    private readonly IDeviceLlmCatalog _catalog;
     private long _credentialRefreshEpoch;
 
     private Func<Task<ICredentialStore>> _credentialStoreFactory;
@@ -40,8 +44,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         using Process? browser = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     };
 
-    private LlmAppSettings _current;
-    private LlmAppSettings _persisted;
+    private DeviceLlmSettings _current;
+    private DeviceLlmSettings _persisted;
     private bool _isConstructing;
     private bool _syncingDraft;
     private bool _isDirty;
@@ -52,16 +56,33 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     {
     }
 
-    internal LlmSettingsViewModel(MainWindowViewModel main, Func<Task<ICredentialStore>> credentialStoreFactory)
+    internal LlmSettingsViewModel(MainWindowViewModel main, Func<Task<ICredentialStore>> credentialStoreFactory,
+        IDeviceLlmCatalog? catalog = null)
+        : this(main, (main ?? throw new ArgumentNullException(nameof(main))).DeviceSettingsOwner,
+            catalog ?? main.DeviceLlmCatalog, credentialStoreFactory, () => main.LibraryGeneration)
     {
-        ArgumentNullException.ThrowIfNull(main);
-        ArgumentNullException.ThrowIfNull(credentialStoreFactory);
+    }
 
+    public LlmSettingsViewModel(IDeviceAppSettingsOwner owner, IDeviceLlmCatalog catalog,
+        Func<Task<ICredentialStore>> credentialStoreFactory, Func<int>? generation = null)
+        : this(null, owner, catalog, credentialStoreFactory, generation ?? (() => 0))
+    {
+    }
+
+    private LlmSettingsViewModel(MainWindowViewModel? main, IDeviceAppSettingsOwner owner, IDeviceLlmCatalog catalog,
+        Func<Task<ICredentialStore>> credentialStoreFactory, Func<int> generation)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(credentialStoreFactory);
         _isConstructing = true;
         _main = main;
+        _owner = owner;
+        _generation = generation;
+        _catalog = catalog;
         _credentialStoreFactory = credentialStoreFactory;
         _subscriptionServiceFactory = CreateSubscriptionServiceAsync;
-        _current = main.AppOptions.Llm;
+        _current = owner.PresentedSettings.Llm;
         _persisted = _current;
         AddProviderCommand =
             new ToolkitRelayCommand(AddProvider, () => SelectedProviderToAdd is not null && !HasPendingProvider);
@@ -152,7 +173,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         string name = Providers.FirstOrDefault(row => row.ProviderId == providerId)?.DisplayName ??
-                      LlmProviderCatalog.Find(providerId)?.DisplayName ?? providerId;
+                      _catalog.Find(providerId)?.DisplayName ?? providerId;
         return $"{name}（未就绪）";
     }
 
@@ -200,11 +221,11 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     [ObservableProperty]
     public partial string TranslationRequestIntervalSecondsText { get; set; } =
-        TranslationAppSettings.DefaultRequestIntervalSeconds.ToString(CultureInfo.InvariantCulture);
+        "";
 
     [ObservableProperty]
     public partial string TranslationRequestTimeoutSecondsText { get; set; } =
-        TranslationAppSettings.DefaultRequestTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+        "";
 
     [ObservableProperty]
     public partial string TranslationMaxRetriesText { get; set; } =
@@ -216,7 +237,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     [ObservableProperty]
     public partial bool TranslationBackfillPreviousWindowTranslation { get; set; } =
-        TranslationAppSettings.DefaultBackfillPreviousWindowTranslation;
+        false;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedTranslationProvider))]
@@ -457,11 +478,10 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             }
         }
 
-        LlmAppSettings draft = _current.Normalize();
+        DeviceLlmSettings draft = _owner.NormalizeLlm(_current);
         SettingsSaveResult saved = SettingsEqual(draft, _persisted)
             ? SettingsSaveResult.Success
-            : await _main.UpdateAppOptionsAsync(
-                _main.AppOptions with { Llm = draft }, LlmProviderCatalog.SectionName);
+            : await _owner.SaveLlmAsync(draft);
         if (!saved.IsSuccess)
         {
             LastError = saved.ErrorMessage ?? "无法保存模型与翻译设置。";
@@ -511,10 +531,16 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     /// Default subscription service: credentials from the configured store, transport from the
     /// Library host's proxy-aware Subscription client (redirects stay disabled by the host).
     /// </summary>
+    private MainWindowViewModel RequireLegacyContext()
+    {
+        return _main ?? throw new NotSupportedException(
+            "Subscription transport, extension-source discovery and navigation require the existing device UI context.");
+    }
+
     private async Task<(ILlmSubscriptionService Service, IDisposable? Owner)> CreateSubscriptionServiceAsync()
     {
         ICredentialStore store = await _credentialStoreFactory();
-        HostServices services = await _main.ServicesAsync();
+        HostServices services = await RequireLegacyContext().ServicesAsync();
         HttpClient client = services.CreateHttpClient(HostHttpPurpose.Subscription);
         return (new LlmSubscriptionService(store, client), client);
     }
@@ -533,22 +559,30 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     private void BuildProviders()
     {
         Providers.Clear();
-        foreach (LlmProviderAppSettings record in _current.Providers)
+        foreach (DeviceLlmProviderSettings record in _current.Providers)
         {
-            if (!record.IsImplicitlyEmpty())
+            if (!_owner.IsLlmProviderImplicitlyEmpty(record))
             {
                 Providers.Add(CreateRow(record));
             }
         }
     }
 
-    private LlmProviderSettingsRowViewModel CreateRow(LlmProviderAppSettings settings)
+    private DeviceLlmProviderSettings DefaultProviderSettings(DeviceLlmProvider entry)
     {
-        LlmProviderCatalogEntry entry = LlmProviderCatalog.Find(settings.ProviderId) ??
-                                        new LlmProviderCatalogEntry(settings.ProviderId.Trim(),
-                                            string.IsNullOrWhiteSpace(settings.DisplayName)
-                                                ? settings.ProviderId.Trim()
-                                                : settings.DisplayName.Trim(), "", "");
+        return _owner.DefaultLlmProvider(entry);
+    }
+
+    private DeviceLlmProviderReadiness EvaluateProvider(DeviceLlmProvider entry, DeviceLlmProviderSettings settings,
+        bool hasCredential)
+    {
+        return _owner.EvaluateLlmProvider(entry, settings, hasCredential);
+    }
+
+    private LlmProviderSettingsRowViewModel CreateRow(DeviceLlmProviderSettings settings)
+    {
+        DeviceLlmProvider entry = _catalog.Describe(settings.ProviderId.Trim(),
+            string.IsNullOrWhiteSpace(settings.DisplayName) ? settings.ProviderId.Trim() : settings.DisplayName.Trim());
         LlmProviderSettingsRowViewModel row = new(entry, OnProviderRowChanged, OnRemoveApiKeyAsync,
             OnSubscriptionActionAsync);
         row.RemoveConnectionCommand = new AsyncCommand(() => RemoveConnectionAsync(row));
@@ -556,7 +590,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         return row;
     }
 
-    private LlmProviderSettingsRowViewModel GetOrCreateRow(LlmProviderAppSettings settings)
+    private LlmProviderSettingsRowViewModel GetOrCreateRow(DeviceLlmProviderSettings settings)
     {
         return Providers.FirstOrDefault(row =>
                    string.Equals(row.ProviderId, settings.ProviderId, StringComparison.OrdinalIgnoreCase)) ??
@@ -565,11 +599,11 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     private LlmProviderSettingsRowViewModel InsertRowOrdered(LlmProviderSettingsRowViewModel row)
     {
-        int order = LlmProviderCatalog.CatalogOrder(row.ProviderId);
+        int order = _catalog.CatalogOrder(row.ProviderId);
         int index = Providers.Count;
         for (int current = 0; current < Providers.Count; current++)
         {
-            if (LlmProviderCatalog.CatalogOrder(Providers[current].ProviderId) > order)
+            if (_catalog.CatalogOrder(Providers[current].ProviderId) > order)
             {
                 index = current;
                 break;
@@ -599,7 +633,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             }
         }
 
-        _current = _current.WithoutProvider(row.ProviderId);
+        _current = _owner.WithoutLlmProvider(_current, row.ProviderId);
         if (_addingProviderId == row.ProviderId)
         {
             _addingProviderId = null;
@@ -613,14 +647,14 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     private void AddProvider()
     {
         if (HasPendingProvider || SelectedProviderToAdd is null ||
-            LlmProviderCatalog.Find(SelectedProviderToAdd.ProviderId) is not { } entry)
+            _catalog.Find(SelectedProviderToAdd.ProviderId) is not { } entry)
         {
             return;
         }
 
         _addingProviderId = entry.ProviderId;
-        LlmProviderAppSettings settings = LlmProviderAppSettings.FromCatalog(entry) with { IsAdded = true };
-        _current = _current.WithProvider(settings);
+        DeviceLlmProviderSettings settings = DefaultProviderSettings(entry) with { IsAdded = true };
+        _current = _owner.WithLlmProvider(_current, settings);
         GetOrCreateRow(settings);
         RefreshProviderLists();
         MarkDirty("已添加连接，等待自动保存");
@@ -632,10 +666,10 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         _addingProviderId = null;
         LlmProviderSettingsRowViewModel? row = Providers.FirstOrDefault(item =>
             string.Equals(item.ProviderId, pendingProviderId, StringComparison.OrdinalIgnoreCase));
-        LlmProviderAppSettings? persisted = _persisted.FindProvider(pendingProviderId);
+        DeviceLlmProviderSettings? persisted = _owner.FindLlmProvider(_persisted, pendingProviderId);
         _current = persisted is null
-            ? _current.WithoutProvider(pendingProviderId ?? "")
-            : _current.WithProvider(persisted);
+            ? _owner.WithoutLlmProvider(_current, pendingProviderId ?? "")
+            : _owner.WithLlmProvider(_current, persisted);
         if (persisted is not null)
         {
             row?.SyncFromSettings(persisted);
@@ -646,7 +680,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
         else if (row is not null)
         {
-            row.SyncFromSettings(LlmProviderAppSettings.FromCatalog(row.Entry));
+            row.SyncFromSettings(DefaultProviderSettings(row.Entry));
         }
 
         RefreshProviderLists();
@@ -660,7 +694,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             AvailableProviderOptions.ToDictionary(option => option.ProviderId);
         string? selectedId = SelectedProviderToAdd?.ProviderId;
         SynchronizeCollection(AvailableProviderOptions,
-            LlmProviderCatalog.All
+            _catalog.Providers
                 .Where(entry => Providers.All(row =>
                     !string.Equals(row.ProviderId, entry.ProviderId, StringComparison.OrdinalIgnoreCase)))
                 .Select(entry => existing.GetValueOrDefault(entry.ProviderId) ??
@@ -707,17 +741,17 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        if (_current.FindProvider(row.ProviderId)?.AuthenticationMode != row.AuthenticationMode)
+        if (_owner.FindLlmProvider(_current, row.ProviderId)?.AuthenticationMode != row.AuthenticationMode)
         {
             _addingProviderId ??= row.ProviderId;
         }
 
-        LlmProviderAppSettings draft = row.ToSettings();
-        _current = draft == LlmProviderAppSettings.FromCatalog(row.Entry) &&
-                   _persisted.FindProvider(row.ProviderId) is null
-            ? _current.WithoutProvider(row.ProviderId)
-            : _current.WithProvider(draft);
-        row.ApplyReadiness(LlmProviderReadiness.Evaluate(row.Entry, row.ToSettings(), row.HasCredential));
+        DeviceLlmProviderSettings draft = row.ToSettings();
+        _current = draft == DefaultProviderSettings(row.Entry) &&
+                   _owner.FindLlmProvider(_persisted, row.ProviderId) is null
+            ? _owner.WithoutLlmProvider(_current, row.ProviderId)
+            : _owner.WithLlmProvider(_current, draft);
+        row.ApplyReadiness(EvaluateProvider(row.Entry, row.ToSettings(), row.HasCredential));
         BuildSelectionOptions();
         MarkDirty("有未保存的更改");
     }
@@ -730,7 +764,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        int generation = _main.LibraryGeneration;
+        int generation = _generation();
         string providerId = row.ProviderId;
         Action<Uri> openBrowser = _openSubscriptionBrowser;
         IDisposable? serviceOwner = null;
@@ -741,22 +775,22 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             if (action == "login")
             {
                 await Task.Run(() => service.LoginAsync(providerId, openBrowser, cancellationToken), cancellationToken);
-                if (_main.LibraryGeneration != generation)
+                if (_generation() != generation)
                 {
                     return;
                 }
 
-                _main.NotifyLlmCredentialsChanged();
+                _owner.NotifyLlmCredentialsChanged();
             }
             else if (action == "logout")
             {
                 await Task.Run(() => service.LogoutAsync(providerId, cancellationToken), cancellationToken);
-                if (_main.LibraryGeneration != generation)
+                if (_generation() != generation)
                 {
                     return;
                 }
 
-                _main.NotifyLlmCredentialsChanged();
+                _owner.NotifyLlmCredentialsChanged();
                 row.SubscriptionModels.Clear();
                 row.SubscriptionStatusText = "已退出订阅登录";
                 row.MarkCredentialRemoved();
@@ -768,7 +802,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             LlmSubscriptionAccount? account =
                 await Task.Run(() => service.GetAccountAsync(providerId, cancellationToken), cancellationToken);
-            if (_main.LibraryGeneration != generation)
+            if (_generation() != generation)
             {
                 return;
             }
@@ -781,7 +815,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             IReadOnlyList<LlmSubscriptionModel> models =
                 await Task.Run(() => service.ListModelsAsync(providerId, cancellationToken), cancellationToken);
-            if (_main.LibraryGeneration != generation)
+            if (_generation() != generation)
             {
                 return;
             }
@@ -820,12 +854,12 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     private async Task OnRemoveApiKeyAsync(LlmProviderSettingsRowViewModel row)
     {
         string providerId = row.ProviderId;
-        int generation = _main.LibraryGeneration;
+        int generation = _generation();
         try
         {
             ICredentialStore store = await _credentialStoreFactory();
             Result removed = await Task.Run(() => store.RemoveAsync(providerId, CancellationToken.None));
-            if (_main.LibraryGeneration != generation)
+            if (_generation() != generation)
             {
                 return;
             }
@@ -847,7 +881,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         row.MarkCredentialRemoved();
-        _main.NotifyLlmCredentialsChanged();
+        _owner.NotifyLlmCredentialsChanged();
         OnProviderRowChanged(row);
         RefreshProviderLists();
         Status = $"{row.DisplayName} 的 API key 已移除。";
@@ -863,7 +897,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         string secret = row.ApiKeyInput.Trim();
         string providerId = row.ProviderId;
         string displayName = row.DisplayName;
-        int generation = _main.LibraryGeneration;
+        int generation = _generation();
         if (!row.HasPendingApiKey)
         {
             return true;
@@ -875,7 +909,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             Result<ProviderCredentialMetadata> saved = await Task.Run(() => store.SaveAsync(providerId, displayName,
                 secret,
                 CancellationToken.None));
-            if (_main.LibraryGeneration != generation)
+            if (_generation() != generation)
             {
                 return false;
             }
@@ -901,22 +935,22 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         row.AcceptStoredSecret(secret);
-        _main.NotifyLlmCredentialsChanged();
+        _owner.NotifyLlmCredentialsChanged();
         return true;
     }
 
     /// <summary>Refreshes readiness and loads saved API keys into their masked inputs.</summary>
     private async Task RefreshProviderCredentialsAsync(CancellationToken cancellationToken)
     {
-        int generation = _main.LibraryGeneration;
+        int generation = _generation();
         long epoch = ++_credentialRefreshEpoch;
-        LlmAppSettings settings = _current;
-        IReadOnlyList<LlmProviderReadiness> readiness;
+        DeviceLlmSettings settings = _current;
+        IReadOnlyList<DeviceLlmProviderReadiness> readiness;
         ICredentialStore store;
         try
         {
             store = await _credentialStoreFactory();
-            readiness = await Task.Run(() => LlmProviderClientFactory.InspectAsync(settings, store, cancellationToken),
+            readiness = await Task.Run(() => _owner.InspectLlmAsync(settings, store, cancellationToken),
                 cancellationToken);
         }
         catch (OperationCanceledException)
@@ -929,23 +963,21 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        if (cancellationToken.IsCancellationRequested || generation != _main.LibraryGeneration ||
+        if (cancellationToken.IsCancellationRequested || generation != _generation() ||
             epoch != _credentialRefreshEpoch)
         {
             return;
         }
 
-        foreach (LlmProviderReadiness item in readiness)
+        foreach (DeviceLlmProviderReadiness item in readiness)
         {
             LlmProviderSettingsRowViewModel? row = Providers.FirstOrDefault(existing =>
                 string.Equals(existing.ProviderId, item.ProviderId, StringComparison.OrdinalIgnoreCase));
             if (row is null && item.HasCredential)
             {
-                LlmProviderAppSettings record = _current.FindProvider(item.ProviderId) ??
-                                                LlmProviderAppSettings.FromCatalog(
-                                                    LlmProviderCatalog.Find(item.ProviderId) ??
-                                                    new LlmProviderCatalogEntry(item.ProviderId,
-                                                        item.DisplayName, "", ""));
+                DeviceLlmProviderSettings record = _owner.FindLlmProvider(_current, item.ProviderId) ??
+                                                   DefaultProviderSettings(
+                                                       _catalog.Describe(item.ProviderId, item.DisplayName));
                 row = InsertRowOrdered(CreateRow(record));
             }
 
@@ -961,7 +993,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
                     ? await Task.Run(() => store.GetActiveSecretForProviderAsync(providerId, cancellationToken),
                         cancellationToken)
                     : Result<string>.Success("");
-                if (generation != _main.LibraryGeneration || epoch != _credentialRefreshEpoch)
+                if (generation != _generation() || epoch != _credentialRefreshEpoch)
                 {
                     return;
                 }
@@ -972,8 +1004,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
         foreach (LlmProviderSettingsRowViewModel row in Providers.ToArray())
         {
-            LlmProviderAppSettings? record = _current.FindProvider(row.ProviderId);
-            if ((record is null || record.IsImplicitlyEmpty()) && !row.HasCredential &&
+            DeviceLlmProviderSettings? record = _owner.FindLlmProvider(_current, row.ProviderId);
+            if ((record is null || _owner.IsLlmProviderImplicitlyEmpty(record)) && !row.HasCredential &&
                 !string.Equals(row.ProviderId, _addingProviderId, StringComparison.OrdinalIgnoreCase))
             {
                 Providers.Remove(row);
@@ -996,9 +1028,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         {
             _current = _persisted;
 
-            foreach (LlmProviderAppSettings record in _persisted.Providers)
+            foreach (DeviceLlmProviderSettings record in _persisted.Providers)
             {
-                if (!record.IsImplicitlyEmpty())
+                if (!_owner.IsLlmProviderImplicitlyEmpty(record))
                 {
                     GetOrCreateRow(record).SyncFromSettings(record);
                 }
@@ -1006,15 +1038,15 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             foreach (LlmProviderSettingsRowViewModel row in Providers.ToArray())
             {
-                LlmProviderAppSettings? record = _persisted.FindProvider(row.ProviderId);
-                if (record is not null && !record.IsImplicitlyEmpty())
+                DeviceLlmProviderSettings? record = _owner.FindLlmProvider(_persisted, row.ProviderId);
+                if (record is not null && !_owner.IsLlmProviderImplicitlyEmpty(record))
                 {
                     continue;
                 }
 
                 if (row.HasCredential)
                 {
-                    row.SyncFromSettings(record ?? LlmProviderAppSettings.FromCatalog(row.Entry));
+                    row.SyncFromSettings(record ?? DefaultProviderSettings(row.Entry));
                 }
                 else
                 {
@@ -1023,8 +1055,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             }
 
             RefreshProviderLists();
-            (string chatProviderId, string chatModel) = _persisted.ChatSelection;
-            (string ocrProviderId, string ocrModel) = _persisted.OcrSelection;
+            (string chatProviderId, string chatModel) = _owner.LlmChatSelection(_persisted);
+            (string ocrProviderId, string ocrModel) = _owner.LlmOcrSelection(_persisted);
             ChatProviderId = chatProviderId;
             ChatModel = chatModel;
             OcrProviderId = ocrProviderId;
@@ -1101,7 +1133,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     }
 
     /// <summary>The blank translation provider means "follow the default selection"; see
-    /// <see cref="TranslationAppSettings"/>.</summary>
+    /// <see cref="DeviceTranslationSettings"/>.</summary>
     private void FillTranslationProviderOptions()
     {
         Dictionary<string, LlmSelectionOption> existing =
@@ -1150,9 +1182,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
     }
 
-    private void SyncTranslationFromSettings(TranslationAppSettings settings)
+    private void SyncTranslationFromSettings(DeviceTranslationSettings settings)
     {
-        TranslationAppSettings translation = settings.Normalize();
+        DeviceTranslationSettings translation = _owner.NormalizeTranslation(settings);
         TranslationEngineId = translation.EngineId;
         TranslationTargetLanguage = translation.TargetLanguage;
         TranslationBatchSizeText = FormatTranslationNumber(translation.BatchSize);
@@ -1324,7 +1356,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     private void FillModelOptions(ObservableCollection<string> options, string providerId, string selectedModel)
     {
         List<string> desired = [""];
-        LlmProviderAppSettings? row = _current.FindProvider(providerId);
+        DeviceLlmProviderSettings? row = _owner.FindLlmProvider(_current, providerId);
         if (row is not null && !string.IsNullOrWhiteSpace(row.Model))
         {
             desired.Add(row.Model.Trim());
@@ -1335,7 +1367,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
                 string.Equals(provider.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
         IEnumerable<string> suggestions = providerRow?.IsSubscription == true
             ? providerRow.SubscriptionModels
-            : LlmModelCatalog.Shared.GetModelIds(providerId);
+            : _catalog.GetModelIds(providerId);
         HashSet<string> known = new(desired, StringComparer.Ordinal);
         foreach (string model in suggestions.Where(model => known.Add(model)))
         {
@@ -1376,7 +1408,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     private string? DescribeProviderProblem()
     {
-        Dictionary<string, LlmProviderReadiness> readiness = Providers
+        Dictionary<string, DeviceLlmProviderReadiness> readiness = Providers
             .Where(row => row.Readiness is not null)
             .ToDictionary(row => row.ProviderId, row => row.Readiness!, StringComparer.OrdinalIgnoreCase);
         if (readiness.Count == 0)
@@ -1392,20 +1424,20 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         if (!string.IsNullOrWhiteSpace(ChatProviderId) &&
-            readiness.TryGetValue(ChatProviderId, out LlmProviderReadiness? chat)
+            readiness.TryGetValue(ChatProviderId, out DeviceLlmProviderReadiness? chat)
             && !chat.IsConfigured)
         {
             problems.Add($"默认 provider「{chat.DisplayName}」尚未配置完成：{chat.Diagnostic}");
         }
 
         if (!string.IsNullOrWhiteSpace(OcrProviderId) &&
-            readiness.TryGetValue(OcrProviderId, out LlmProviderReadiness? ocr) && !ocr.IsConfigured)
+            readiness.TryGetValue(OcrProviderId, out DeviceLlmProviderReadiness? ocr) && !ocr.IsConfigured)
         {
             problems.Add($"OCR 默认 provider「{ocr.DisplayName}」尚未配置完成：{ocr.Diagnostic}");
         }
 
         if (!string.IsNullOrWhiteSpace(TranslationProviderId) &&
-            readiness.TryGetValue(TranslationProviderId, out LlmProviderReadiness? translation) &&
+            readiness.TryGetValue(TranslationProviderId, out DeviceLlmProviderReadiness? translation) &&
             !translation.IsConfigured)
         {
             problems.Add($"翻译默认 provider「{translation.DisplayName}」尚未配置完成：{translation.Diagnostic}");
@@ -1429,10 +1461,10 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         Raise(nameof(CanSave));
     }
 
-    private static bool SettingsEqual(LlmAppSettings first, LlmAppSettings second)
+    private bool SettingsEqual(DeviceLlmSettings first, DeviceLlmSettings second)
     {
-        LlmAppSettings normalizedFirst = first.Normalize();
-        LlmAppSettings normalizedSecond = second.Normalize();
+        DeviceLlmSettings normalizedFirst = _owner.NormalizeLlm(first);
+        DeviceLlmSettings normalizedSecond = _owner.NormalizeLlm(second);
         return normalizedFirst.Providers.SequenceEqual(normalizedSecond.Providers) &&
                normalizedFirst with { Providers = normalizedSecond.Providers } == normalizedSecond;
     }
@@ -1591,10 +1623,10 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        ApplyTranslationNumber(value, TranslationAppSettings.MinRequestIntervalSeconds,
-            TranslationAppSettings.MaxRequestIntervalSeconds,
-            $"请求间隔需为 {TranslationAppSettings.MinRequestIntervalSeconds}–" +
-            $"{TranslationAppSettings.MaxRequestIntervalSeconds} 秒的整数。",
+        ApplyTranslationNumber(value, _owner.LlmValidationBounds.MinRequestIntervalSeconds,
+            _owner.LlmValidationBounds.MaxRequestIntervalSeconds,
+            $"请求间隔需为 {_owner.LlmValidationBounds.MinRequestIntervalSeconds}–" +
+            $"{_owner.LlmValidationBounds.MaxRequestIntervalSeconds} 秒的整数。",
             error => TranslationRequestIntervalSecondsError = error,
             parsed => _current = _current with
             {
@@ -1610,10 +1642,10 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        ApplyTranslationNumber(value, TranslationAppSettings.MinRequestTimeoutSeconds,
-            TranslationAppSettings.MaxRequestTimeoutSeconds,
-            $"超时需为 {TranslationAppSettings.MinRequestTimeoutSeconds}–" +
-            $"{TranslationAppSettings.MaxRequestTimeoutSeconds} 秒的整数。",
+        ApplyTranslationNumber(value, _owner.LlmValidationBounds.MinRequestTimeoutSeconds,
+            _owner.LlmValidationBounds.MaxRequestTimeoutSeconds,
+            $"超时需为 {_owner.LlmValidationBounds.MinRequestTimeoutSeconds}–" +
+            $"{_owner.LlmValidationBounds.MaxRequestTimeoutSeconds} 秒的整数。",
             error => TranslationRequestTimeoutSecondsError = error,
             parsed => _current = _current with
             {
@@ -1715,8 +1747,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 }
 
 /// <summary>One catalog provider row of the LLM form. The shape is identical for every provider; the extra
-/// fields are driven by <see cref="LlmProviderCatalogEntry.RequiresSubscription"/> and
-/// <see cref="LlmProviderCatalogEntry.RequiresDeployment"/> rather than by a provider id.</summary>
+/// fields are driven by <see cref="DeviceLlmProvider.RequiresSubscription"/> and
+/// <see cref="DeviceLlmProvider.RequiresDeployment"/> rather than by a provider id.</summary>
 public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 {
     private readonly Action<LlmProviderSettingsRowViewModel> _onChanged;
@@ -1727,7 +1759,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
     private bool _hasCredential;
     private string _storedApiKey = "";
 
-    internal LlmProviderSettingsRowViewModel(LlmProviderCatalogEntry entry,
+    internal LlmProviderSettingsRowViewModel(DeviceLlmProvider entry,
         Action<LlmProviderSettingsRowViewModel> onChanged,
         Func<LlmProviderSettingsRowViewModel, Task> onRemoveApiKey,
         Func<LlmProviderSettingsRowViewModel, string, CancellationToken, Task> onSubscriptionAction)
@@ -1760,7 +1792,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
         }
     }
 
-    public LlmProviderCatalogEntry Entry { get; }
+    public DeviceLlmProvider Entry { get; }
 
     [ExcludeFromDerivedGeneration] public string ProviderId => Entry.ProviderId;
 
@@ -1853,7 +1885,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     [ObservableProperty] public partial string ApiVersion { get; set; } = "";
 
-    [ExcludeFromDerivedGeneration] public LlmProviderReadiness? Readiness { get; private set; }
+    [ExcludeFromDerivedGeneration] public DeviceLlmProviderReadiness? Readiness { get; private set; }
 
     /// <summary>True when a credential for this provider exists in the credential store.</summary>
     [ExcludeFromDerivedGeneration]
@@ -1881,9 +1913,9 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     public AsyncCommand RemoveConnectionCommand { get; internal set; } = null!;
 
-    internal LlmProviderAppSettings ToSettings()
+    internal DeviceLlmProviderSettings ToSettings()
     {
-        return new LlmProviderAppSettings(ProviderId, DisplayName, BaseUrl.Trim(), Model.Trim(),
+        return new DeviceLlmProviderSettings(ProviderId, DisplayName, BaseUrl.Trim(), Model.Trim(),
             Subscription.Trim(), Deployment.Trim(), ApiVersion.Trim(), AuthenticationMode)
         {
             IsAdded = IsAdded
@@ -1892,7 +1924,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     internal bool IsAdded { get; set; }
 
-    internal void SyncFromSettings(LlmProviderAppSettings settings)
+    internal void SyncFromSettings(DeviceLlmProviderSettings settings)
     {
         _syncingDraft = true;
         try
@@ -1912,7 +1944,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
         }
     }
 
-    internal void ApplyReadiness(LlmProviderReadiness? readiness)
+    internal void ApplyReadiness(DeviceLlmProviderReadiness? readiness)
     {
         Readiness = readiness;
         _hasCredential = readiness?.HasCredential ?? false;

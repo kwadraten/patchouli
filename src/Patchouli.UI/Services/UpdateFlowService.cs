@@ -40,11 +40,11 @@ public sealed class UpdateFlowService
     public async Task CheckForUpdatesManualAsync(CancellationToken cancellationToken = default)
     {
         _main.Report("正在检查更新…");
-        UpdateCheckOutcome outcome;
+        DeviceUpdateCheckOutcome outcome;
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            outcome = await services.UpdateCoordinator.CheckForUpdatesAsync(
+            IDeviceUpdateChecks updates = await _main.DeviceUpdateChecksAsync();
+            outcome = await updates.CheckForUpdatesAsync(
                 true, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -62,19 +62,19 @@ public sealed class UpdateFlowService
 
         switch (outcome.Status)
         {
-            case UpdateCheckStatus.AlreadyRunning:
+            case DeviceUpdateCheckStatus.AlreadyRunning:
                 _main.Report(outcome.Message ?? "已有更新任务正在进行。");
                 break;
-            case UpdateCheckStatus.UpToDate:
+            case DeviceUpdateCheckStatus.UpToDate:
                 _main.Report(outcome.Message ?? "当前已是最新版本。");
                 await _main.Dialogs.ShowDialogAsync<bool>(
                     new InfoDialogViewModel("检查更新", outcome.Message ?? "当前已是最新版本。"));
                 break;
-            case UpdateCheckStatus.UpdateAvailable:
+            case DeviceUpdateCheckStatus.UpdateAvailable:
                 _main.Report($"发现新版本 {outcome.Release!.Version}。");
                 await OfferDownloadAsync(outcome.Release, outcome.Asset!);
                 break;
-            case UpdateCheckStatus.NotAvailableForPlatform:
+            case DeviceUpdateCheckStatus.NotAvailableForPlatform:
                 _main.Report(outcome.Message ?? "当前平台没有可用的安装包。");
                 if (outcome.Release is { } unsupportedRelease &&
                     UpdateVersion.TryParse(Core.BuildInfo.Version, out UpdateVersion? installed) &&
@@ -89,7 +89,7 @@ public sealed class UpdateFlowService
                 }
 
                 break;
-            case UpdateCheckStatus.CheckFailed:
+            case DeviceUpdateCheckStatus.CheckFailed:
                 _main.ReportError(outcome.Message ?? "检查更新失败。");
                 await _main.Dialogs.ShowDialogAsync<bool>(
                     new InfoDialogViewModel("检查更新", outcome.Message ?? "检查更新失败，请稍后重试。"));
@@ -114,15 +114,16 @@ public sealed class UpdateFlowService
     {
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            UpdateCheckOutcome outcome = await services.UpdateCoordinator.CheckForUpdatesAsync(
+            IDeviceUpdateChecks updates = await _main.DeviceUpdateChecksAsync();
+            DeviceUpdateCheckOutcome outcome = await updates.CheckForUpdatesAsync(
                 false);
-            if (outcome.Status == UpdateCheckStatus.UpdateAvailable &&
+            if (outcome.Status == DeviceUpdateCheckStatus.UpdateAvailable &&
                 outcome is { Release: not null, Asset: not null })
             {
                 await OfferDownloadAsync(outcome.Release, outcome.Asset);
             }
-            else if (outcome.Status == UpdateCheckStatus.NotAvailableForPlatform && outcome.Release is { } release &&
+            else if (outcome.Status == DeviceUpdateCheckStatus.NotAvailableForPlatform &&
+                     outcome.Release is { } release &&
                      UpdateVersion.TryParse(Core.BuildInfo.Version, out UpdateVersion? current) &&
                      current is not null)
             {

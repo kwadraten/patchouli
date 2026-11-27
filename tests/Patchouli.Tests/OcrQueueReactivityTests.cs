@@ -1,3 +1,4 @@
+using Patchouli.UseCases.Ocr;
 using System.Collections.Concurrent;
 using System.Reactive.Concurrency;
 using System.Reflection;
@@ -529,7 +530,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
             TestScheduler timingScheduler = new();
             TimeSpan throttle = TimeSpan.FromMilliseconds(50);
             OcrQueueViewModel queue = new(main, timingScheduler, ImmediateScheduler.Instance, throttle);
-            queue.ObserveQueue(scheduler);
+            queue.ObserveQueue((await main.UseCasesAsync()).OcrQueue);
             // The page starts suspended: events only mark dirty until the page becomes visible.
             queue.StartObserving();
 
@@ -549,7 +550,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             for (int i = 0; i < 5; i++)
             {
-                onQueueChanged.Invoke(queue, [null, new OcrQueueChangedEventArgs(null, OcrQueueChangeKind.Updated)]);
+                onQueueChanged.Invoke(queue, [null, new QueueChangedData(null, OcrQueueChangeKind.Updated)]);
             }
 
             // Before buffer window expires, refresh has not executed
@@ -637,7 +638,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
 
         HostServices services = await main.ServicesAsync();
         IOcrQueueScheduler scheduler = (await services.GetOcrQueueAsync()).Value;
-        queue.ObserveQueue(scheduler);
+        queue.ObserveQueue((await main.UseCasesAsync()).OcrQueue);
 
         // Dispose the queue view model
         queue.Dispose();

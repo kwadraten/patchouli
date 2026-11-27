@@ -2,6 +2,7 @@ using Patchouli.Core.Bibliography;
 using Patchouli.Core.Library;
 using Patchouli.Core.Time;
 using Patchouli.Host.Caching;
+using Patchouli.Host.UseCases;
 using Patchouli.Infrastructure.Bibliography;
 using Patchouli.Infrastructure.Database;
 using Patchouli.Infrastructure.LibraryIdentity;
@@ -27,6 +28,9 @@ internal sealed class HostLibraryServices
             reportUnexpectedException: reportUnexpectedException);
         Merge = new ItemMergeService(connectionFactory, clock, Identity, Revisions);
         Duplicates = new DuplicateItemDetectionService(connectionFactory, Identity);
+        // Device-local companion of the catalog page (ADR 0058): resolves file locations for
+        // bounded id batches over the same first-screen query, never through the session contract.
+        LocalFileLocations = new LocalFileLocationLookup(Queries);
     }
 
     public ILibraryIdentityService Identity { get; }
@@ -40,4 +44,5 @@ internal sealed class HostLibraryServices
     public LibraryRevisionMonitor RevisionMonitor { get; }
     public IItemMergeService Merge { get; }
     public IDuplicateItemDetectionService Duplicates { get; }
+    public ILocalFileLocationLookup LocalFileLocations { get; }
 }

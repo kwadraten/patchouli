@@ -37,19 +37,20 @@ public static class HeadlessRuntimeHost
             : PosixSignalRegistration.Create(PosixSignal.SIGHUP, context => context.Cancel = true);
         using HostActivityTracker activityTracker = new();
         LibrarySession? session = null;
+        LibraryDeviceRuntime? deviceRuntime = null;
         try
         {
             string settingsPath = new UI.PlatformAppPaths().Resolve().UserSettingsPath;
-            session = await LibrarySession.OpenAsync(
-                new LibrarySessionOpenRequest(
-                    databasePath,
-                    LibrarySessionOwnership.Headless,
-                    SettingsPath: settingsPath,
-                    ReportUnexpected: ReportUnexpected,
-                    ActivityTracker: activityTracker,
-                    CitationBridgeFactory: _ => new UnavailableCitationDesktopBridge(),
-                    CreateWatcherAndOrchestrator: false),
-                cancellationToken);
+            LibrarySessionOpenRequest request = new(
+                databasePath,
+                LibrarySessionOwnership.Headless,
+                SettingsPath: settingsPath,
+                ReportUnexpected: ReportUnexpected,
+                ActivityTracker: activityTracker,
+                CitationBridgeFactory: _ => new UnavailableCitationDesktopBridge(),
+                CreateWatcherAndOrchestrator: false);
+            deviceRuntime = new LibraryDeviceRuntime(request);
+            session = (LibrarySession)await deviceRuntime.OpenAsync(request, cancellationToken);
 
             HostServices services = session.Services;
             Result<LibraryMetadata> library = await services.Library.GetCurrentLibraryAsync(cancellationToken);
@@ -138,7 +139,11 @@ public static class HeadlessRuntimeHost
         }
         finally
         {
-            if (session is not null)
+            if (deviceRuntime is not null)
+            {
+                await deviceRuntime.DisposeAsync();
+            }
+            else if (session is not null)
             {
                 await session.DisposeAsync();
             }

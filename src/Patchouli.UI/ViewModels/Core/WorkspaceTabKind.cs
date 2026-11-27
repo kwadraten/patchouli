@@ -36,5 +36,6 @@ public enum WorkspaceTabKind
     Changelog,
     Agent = 11,
     PluginView = 12,
-    ExtensionManager
+    ExtensionManager,
+    RemoteLibrary
 }

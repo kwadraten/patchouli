@@ -1408,6 +1408,9 @@
                   <ToggleSwitch Classes="SettingsToggle" Content="启用兼容服务"
                                 ToolTip.Tip="CAYW / TexPile 兼容服务仅监听本机 127.0.0.1。"
                                 IsChecked="{Binding Enabled}" />
+                  <ToggleSwitch Classes="SettingsToggle" Content="接收 Zotero Connector 题录"
+                                ToolTip.Tip="浏览器 Zotero Connector 保存的题录写入当前选中的集合；仅题录，不含附件与快照。与上方服务共用端口。"
+                                IsChecked="{Binding ZoteroConnectorEnabled}" />
                   <controls:SettingRow Label="端口" Hint="默认端口 23119 与 Zotero 共用；修改后请同步更新编辑器的连接地址。">
                     <NumericUpDown Value="{Binding Port}" Minimum="1" Maximum="65535" Width="160"
                                    HorizontalAlignment="Left" />

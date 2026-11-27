@@ -7,7 +7,7 @@
     <category citation-format="note"/>
     <category field="history"/>
     <summary>依据《历史研究杂志社关于引文注释的规定》，支持中文、英文和日文脚注及再次引用。</summary>
-    <updated>2026-11-14T10:00:00+08:00</updated>
+    <updated>2026-11-20T20:03:00+08:00</updated>
   </info>
   <locale xml:lang="zh">
     <terms>
@@ -268,6 +268,7 @@
       <else-if type="manuscript collection personal_communication" match="any">
         <group delimiter="，">
           <group>
+            <text macro="zh-primary-contributor"/>
             <text variable="title" prefix="《" suffix="》"/>
             <text variable="volume"/>
           </group>
@@ -497,6 +498,7 @@
       </if>
       <else-if type="manuscript collection personal_communication" match="any">
         <group delimiter=", ">
+          <text macro="en-author"/>
           <text variable="title"/>
           <text macro="en-date"/>
           <text variable="volume"/>
@@ -597,6 +599,16 @@
       <label form="short"/>
     </names>
   </macro>
+  <macro name="ja-primary-contributor">
+    <choose>
+      <if variable="author">
+        <text macro="ja-author"/>
+      </if>
+      <else-if type="chapter entry-dictionary entry-encyclopedia paper-conference" match="none">
+        <text macro="ja-editor"/>
+      </else-if>
+    </choose>
+  </macro>
   <macro name="ja-date">
     <date variable="issued" delimiter="">
       <date-part name="year" form="numeric" suffix="年"/>
@@ -633,7 +645,7 @@
       <if type="webpage post post-weblog article" match="any">
         <group delimiter="、">
           <group>
-            <text macro="ja-author"/>
+            <text macro="ja-primary-contributor"/>
             <text variable="title" prefix="「" suffix="」"/>
           </group>
           <text variable="URL"/>
@@ -646,6 +658,7 @@
       <else-if type="manuscript collection personal_communication" match="any">
         <group delimiter="、">
           <group>
+            <text macro="ja-author"/>
             <text variable="title" prefix="「" suffix="」"/>
             <date variable="issued" delimiter="" prefix="（" suffix="）">
               <date-part name="year" form="numeric" suffix="年"/>
@@ -665,7 +678,7 @@
       <else-if type="article-journal article-magazine article-newspaper periodical" match="any">
         <group delimiter="、">
           <group>
-            <text macro="ja-author"/>
+            <text macro="ja-primary-contributor"/>
             <text variable="title" prefix="「" suffix="」"/>
           </group>
           <group>
@@ -695,7 +708,7 @@
       <else>
         <group delimiter="、">
           <group>
-            <text macro="ja-author"/>
+            <text macro="ja-primary-contributor"/>
             <text variable="title" prefix="『" suffix="』"/>
             <text variable="volume" prefix="第" suffix="巻"/>
           </group>
@@ -708,7 +721,7 @@
   <macro name="ja-subsequent">
     <group delimiter="、">
       <group>
-        <text macro="ja-author"/>
+        <text macro="ja-primary-contributor"/>
         <choose>
           <if type="chapter article-journal article-magazine article-newspaper thesis webpage post post-weblog article" match="any">
             <text variable="title" prefix="「" suffix="」"/>
@@ -719,6 +732,87 @@
         </choose>
       </group>
       <text macro="ja-locator"/>
+    </group>
+  </macro>
+
+  <macro name="zh-additional-contributors">
+    <group delimiter="，">
+      <names variable="host" suffix="（主持人）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="producer" suffix="（制片人）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="performer" suffix="（表演者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="interviewer" suffix="（访谈者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="recipient" suffix="（收件人）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="script-writer" suffix="（编剧）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="original-author" suffix="（原作者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="organizer" suffix="（组织者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <names variable="reviewed-author" suffix="（被评作者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+      <choose>
+        <if variable="author">
+          <names variable="composer" suffix="（作曲）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+          <names variable="director" suffix="（导演）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+        </if>
+      </choose>
+      <choose>
+        <if type="paper-conference">
+          <choose>
+            <if variable="container-title" match="none">
+              <names variable="container-author" suffix="（文集作者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+            </if>
+          </choose>
+        </if>
+        <else-if type="chapter entry-dictionary entry-encyclopedia" match="none">
+          <names variable="container-author" suffix="（文集作者）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+        </else-if>
+      </choose>
+      <choose>
+        <if type="webpage post post-weblog article manuscript collection personal_communication article-newspaper article-journal article-magazine periodical thesis chapter entry-dictionary entry-encyclopedia paper-conference" match="any">
+      <names variable="translator" suffix="（译）"><name delimiter="、" name-as-sort-order="all" sort-separator="" initialize-with=""/></names>
+        </if>
+      </choose>
+    </group>
+  </macro>
+
+  <macro name="en-additional-contributors">
+    <group delimiter=", ">
+      <names variable="host" suffix=" (host)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="producer" suffix=" (producer)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="performer" suffix=" (performer)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="interviewer" suffix=" (interviewer)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="recipient" suffix=" (recipient)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="script-writer" suffix=" (script writer)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="original-author" suffix=" (original author)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="organizer" suffix=" (organizer)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <names variable="reviewed-author" suffix=" (reviewed author)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <choose>
+        <if variable="author">
+          <names variable="composer" suffix=" (composer)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+          <names variable="director" suffix=" (director)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+        </if>
+      </choose>
+      <names variable="container-author" suffix=" (container author)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+      <choose>
+        <if type="webpage post post-weblog article manuscript collection personal_communication article-newspaper article-journal article-magazine periodical thesis chapter entry-dictionary entry-encyclopedia paper-conference" match="any">
+      <names variable="translator" suffix=" (translator)"><name and="text" delimiter=", " delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/></names>
+        </if>
+      </choose>
+    </group>
+  </macro>
+
+  <macro name="ja-additional-contributors">
+    <group delimiter="、">
+      <names variable="host" suffix="（司会）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="producer" suffix="（製作）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="performer" suffix="（演者）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="interviewer" suffix="（聞き手）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="recipient" suffix="（受取人）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="script-writer" suffix="（脚本）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="original-author" suffix="（原著者）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="organizer" suffix="（主催者）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="reviewed-author" suffix="（被評著者）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="composer" suffix="（作曲）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="director" suffix="（監督）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="container-author" suffix="（収録書著者）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
+      <names variable="translator" suffix="（訳）"><name delimiter="·" name-as-sort-order="all" sort-separator="" initialize-with="" et-al-min="3" et-al-use-first="1"/></names>
     </group>
   </macro>
 
@@ -740,13 +834,22 @@
       <else>
         <choose>
           <if locale="ja">
-            <text macro="ja-entry" suffix="。"/>
+            <group delimiter="、" suffix="。">
+              <text macro="ja-entry"/>
+              <text macro="ja-additional-contributors"/>
+            </group>
           </if>
           <else-if locale="en">
-            <text macro="en-entry" suffix="."/>
+            <group delimiter=", " suffix=".">
+              <text macro="en-entry"/>
+              <text macro="en-additional-contributors"/>
+            </group>
           </else-if>
           <else>
-            <text macro="zh-entry" suffix="。"/>
+            <group delimiter="，" suffix="。">
+              <text macro="zh-entry"/>
+              <text macro="zh-additional-contributors"/>
+            </group>
           </else>
         </choose>
       </else>

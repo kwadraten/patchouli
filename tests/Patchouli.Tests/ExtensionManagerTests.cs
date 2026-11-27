@@ -16,6 +16,7 @@ using Patchouli.Host.Plugins;
 using Patchouli.Mcp;
 using Patchouli.Testing;
 using Patchouli.UI;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
@@ -27,6 +28,33 @@ namespace Patchouli.Tests;
 [Collection("RetainedTabUI")]
 public sealed class ExtensionManagerTests(AvaloniaSharedSessionFixture headless)
 {
+    [Fact]
+    [Trait("Category", "ui")]
+    public async Task Host_root_satisfies_device_store_contract_with_the_existing_store_and_mount_query()
+    {
+        await headless.Session.Dispatch<int>(async () =>
+        {
+            using TemporaryAppSettingsFile settings = new();
+            FakePluginStore store = new(installed: true);
+            string storage = Path.Combine(RepositoryTestEnvironment.TestRoot, "plugin-store-contract",
+                Guid.NewGuid().ToString("N"));
+            await using MainWindowViewModel main = new(settingsPath: settings.Path, appPaths: new TestAppPaths(storage),
+                infrastructure: new HostInfrastructureOptions { PluginStore = store });
+            HostServices host = await main.ServicesAsync(false);
+            IDevicePluginStore contract = host;
+            host.DevicePluginStore.Should().BeSameAs(contract);
+            Result<DevicePluginStoreSnapshot> snapshot = await contract.RefreshAsync(false);
+            snapshot.IsSuccess.Should().BeTrue(snapshot.ErrorMessage);
+            snapshot.Value.Items.Single().InstalledVersion.Should().Be("0.1.0");
+            contract.IsMounted("example.test-plugin").Should()
+                .Be(host.Plugins.FindMount("example.test-plugin") is not null);
+            (await contract.UninstallAsync("example.test-plugin")).IsSuccess.Should().BeTrue();
+            store.Uninstalls.Should().Equal("example.test-plugin");
+            (await contract.RefreshAsync(false)).Value.Items.Single().InstalledVersion.Should().BeNull();
+            return 0;
+        }, CancellationToken.None);
+    }
+
     [Fact]
     public async Task Extension_manager_opens_as_a_workspace_tab_and_settings_has_no_plugin_section()
     {
@@ -269,19 +297,21 @@ public sealed class ExtensionManagerTests(AvaloniaSharedSessionFixture headless)
         using TemporaryAppSettingsFile settings = new();
         using MainWindowViewModel main = new(settingsPath: settings.Path);
         PluginStoreViewModel owner = new(main);
-        PluginCatalogEntry catalog = Catalog();
+        PluginCatalogEntry source = Catalog();
+        DevicePluginCard catalog = new(source.Id, source.Name, source.Description, source.Version,
+            source.License, source.Repository, source.SourceRevision, source.RequestedVerbs);
 
         new PluginStoreRowViewModel(owner,
-                new PluginStoreItem(catalog, "1.0.0", true, true, ["1.0.0"], null))
+                new DevicePluginStoreItem(catalog, "1.0.0", true, true, ["1.0.0"], null, false))
             .ShowUninstall.Should().BeTrue("an enabled managed install can be uninstalled");
         new PluginStoreRowViewModel(owner,
-                new PluginStoreItem(catalog, "1.0.0", false, true, ["1.0.0"], null))
+                new DevicePluginStoreItem(catalog, "1.0.0", false, true, ["1.0.0"], null, false))
             .ShowUninstall.Should().BeTrue("a disabled managed install can be uninstalled");
         new PluginStoreRowViewModel(owner,
-                new PluginStoreItem(catalog, "1.0.0", true, false, ["1.0.0"], null))
+                new DevicePluginStoreItem(catalog, "1.0.0", true, false, ["1.0.0"], null, false))
             .ShowUninstall.Should().BeFalse("dev installs are not store-managed");
         new PluginStoreRowViewModel(owner,
-                new PluginStoreItem(catalog, null, false, false, [], null))
+                new DevicePluginStoreItem(catalog, null, false, false, [], null, false))
             .ShowUninstall.Should().BeFalse("nothing installed means nothing to uninstall");
     }
 

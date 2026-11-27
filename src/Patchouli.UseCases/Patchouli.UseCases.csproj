@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Issue #84 / ADR 0058: the Library session use-case contract. Every client surface of the local
+    Host (business UI, MCP, CAYW / Better BibTeX, the Zotero Connector receiver of #59) consumes these
+    entries instead of HostServices. This project references Patchouli.Core only; it must never
+    reference Infrastructure, Host, McpServer, Mcp, OCR, LLM, Extensions or any Patchouli.Remote*
+    assembly (enforced by UseCaseContractBoundaryTests). The name deliberately avoids
+    "Patchouli.Application", which would shadow Avalonia.Application inside Patchouli.* namespaces.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Patchouli.UseCases</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Patchouli.Core\Patchouli.Core.csproj" />
+  </ItemGroup>
+</Project>

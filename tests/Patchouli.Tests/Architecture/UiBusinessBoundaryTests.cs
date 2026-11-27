@@ -33,11 +33,7 @@ public sealed class UiBusinessBoundaryTests
     internal static readonly IReadOnlySet<string> StartupCompositionExceptions =
         new HashSet<string>(StringComparer.Ordinal)
         {
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.Host.Composition.HeadlessRuntimeHost",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.IAppPaths",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.PlatformAppPaths",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.Diagnostics.UnexpectedExceptions",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.Diagnostics.IUnexpectedExceptionSink"
+            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.Host.Composition.HeadlessRuntimeHost"
         };
 
     internal const string BaselineFileName = "UiBusinessDependencyBaseline.txt";

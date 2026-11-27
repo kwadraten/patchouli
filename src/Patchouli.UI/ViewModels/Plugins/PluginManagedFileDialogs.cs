@@ -2,6 +2,7 @@ using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Plugins;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -64,9 +65,9 @@ internal static class PluginManagedFileDialogs
                 return await probe(pluginId, cancellationToken).ConfigureAwait(false);
             }
 
-            IMcpPluginApi plugins = await main.PluginsAsync();
-            return plugins is HostPluginApi api
-                ? ToView(api.TryManagedFileStatus(pluginId))
+            IDevicePluginFiles? api = await main.DevicePluginFilesAsync();
+            return api is not null
+                ? ToView(api.Status(pluginId))
                 : Result<PluginManagedFilesView>.Failure(UnsupportedCode,
                     "The host does not expose a managed-files capability.");
         }
@@ -94,8 +95,8 @@ internal static class PluginManagedFileDialogs
                 return await probe(pluginId, cancellationToken).ConfigureAwait(false);
             }
 
-            IMcpPluginApi plugins = await main.PluginsAsync();
-            if (plugins is not HostPluginApi api)
+            IDevicePluginFiles? api = await main.DevicePluginFilesAsync();
+            if (api is null)
             {
                 return Result<PluginManagedFilesView>.Failure(UnsupportedCode,
                     "The host does not expose a managed-files capability.");
@@ -103,7 +104,7 @@ internal static class PluginManagedFileDialogs
 
             // Confirmation and modal progress live inside the service's interaction —
             // this call only authorizes the download for the session's own plugin.
-            Result ensured = await api.EnsureManagedFilesAsync(pluginId, cancellationToken)
+            Result<DevicePluginFilesStatus> ensured = await api.EnsureAsync(pluginId, cancellationToken)
                 .ConfigureAwait(false);
             if (ensured.IsFailure)
             {
@@ -111,7 +112,7 @@ internal static class PluginManagedFileDialogs
                     ensured.ErrorMessage!);
             }
 
-            Result<PluginManagedFilesView> view = ToView(api.TryManagedFileStatus(pluginId));
+            Result<PluginManagedFilesView> view = ToView(ensured);
             return view.IsSuccess
                 ? Result<PluginManagedFilesView>.Success(view.Value with { State = "completed" })
                 : view;
@@ -128,16 +129,16 @@ internal static class PluginManagedFileDialogs
     /// already excludes local paths; this projection additionally drops the download URL —
     /// the plugin declared it and the query may carry secrets the document does not need.
     /// </summary>
-    internal static Result<PluginManagedFilesView> ToView(Result<PluginManagedFilesStatus> status)
+    internal static Result<PluginManagedFilesView> ToView(Result<DevicePluginFilesStatus> status)
     {
         if (status.IsFailure)
         {
             return Result<PluginManagedFilesView>.Failure(status.ErrorCode!, status.ErrorMessage!);
         }
 
-        PluginManagedFilesStatus value = status.Value;
+        DevicePluginFilesStatus value = status.Value;
         PluginManagedFileView[] files = value.Files.Select(file => new PluginManagedFileView(
-            file.Path,
+            file.DeclaredName,
             file.Ready ? "present" : file.Mismatch ? "invalid" : "missing",
             file.ExpectedBytes,
             file.Sha256,
