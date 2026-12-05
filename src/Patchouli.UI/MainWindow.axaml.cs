@@ -451,8 +451,8 @@ public sealed partial class MainWindow : Window
 
     private async Task ImportDroppedPdfsAsync(IReadOnlyList<string> files)
     {
-        HostServices services = await _viewModel.ServicesAsync();
-        PdfDragDropImporter importer = new(services.FileImport, _viewModel.ModalOperations, _viewModel.Dialogs);
+        PdfDragDropImporter importer = new((await _viewModel.UseCasesAsync()).Import, _viewModel.ModalOperations,
+            _viewModel.Dialogs);
         await importer.ImportAsync(files);
     }
 
