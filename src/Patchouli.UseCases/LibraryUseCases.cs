@@ -66,7 +66,11 @@ public sealed record LibrarySessionCapabilities(
     [property:
         System.Text.Json.Serialization.JsonIgnore(Condition =
             System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool OcrQueue = false);
+    bool OcrQueue = false,
+    [property:
+        System.Text.Json.Serialization.JsonIgnore(Condition =
+            System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool OcrPresets = false);
 
 public static class SessionErrorCodes
 {
@@ -119,6 +123,7 @@ public interface ILibraryUseCases
         global::Patchouli.UseCases.Snapshots.UnavailableLibrarySnapshots.Instance;
 
     Ocr.ILibraryOcrQueueUseCases OcrQueue => Ocr.UnavailableOcrQueue.Instance;
+    Ocr.ILibraryOcrPresetUseCases OcrPresets => Ocr.UnavailableOcrPresets.Instance;
     Resources.ILibraryAggregateReadUseCases LibraryAggregateRead => Resources.UnavailableLibraryAggregateRead.Instance;
 
     ItemWrite.ILibraryItemWriteUseCases ItemWrite =>

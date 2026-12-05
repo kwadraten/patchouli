@@ -6,6 +6,7 @@ using Patchouli.Host;
 using Patchouli.Host.Composition;
 using Patchouli.Ocr;
 using Patchouli.UI;
+using Patchouli.UI.Device;
 
 namespace Patchouli.Tests;
 
@@ -139,6 +140,24 @@ public sealed class OcrPresetCompositionTests
             key.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
             key.Contains("api-key", StringComparison.OrdinalIgnoreCase));
         envelope.TextLayerProviderId.Should().Be(PdfTextLayerProviderIds.Disabled);
+    }
+
+    [Fact]
+    public async Task Device_MinerU_snapshot_freezes_the_same_six_fields_as_the_native_capture()
+    {
+        await using Context context = await Context.CreateAsync();
+        MinerUAppSettings native = new("https://mineru.example", "pipeline", true, false, true, 120);
+        DeviceMinerUPresetPreferences device = new(native.BaseUrl, native.ModelVersion, native.IsOcr,
+            native.EnableTable, native.EnableFormula, native.PollingTimeoutSeconds);
+
+        Result<OcrPresetVersionWrite> expected = await context.Services.CreateOcrPresetCompositionService(native)
+            .CaptureVersionAsync(OcrEngineIds.MinerU, PdfTextLayerProviderIds.Disabled);
+        Result<OcrPresetVersionWrite> actual = await context.Services.CreateOcrPresetCompositionService(device)
+            .CaptureVersionAsync(OcrEngineIds.MinerU, PdfTextLayerProviderIds.Disabled);
+
+        expected.IsSuccess.Should().BeTrue(expected.ErrorMessage);
+        actual.IsSuccess.Should().BeTrue(actual.ErrorMessage);
+        actual.Value.Should().BeEquivalentTo(expected.Value);
     }
 
     [Fact]

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,19 +8,35 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Core.Translation;
-using Patchouli.Extensions.Contracts;
-using Patchouli.Host;
 using Patchouli.Host.Composition;
-using Patchouli.Ocr;
+using Patchouli.UI.Device;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.UI.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    private OcrPresetSelections _presetMenuSelections = OcrPresetSelections.Empty;
+    private OcrPresetSelectionData _presetMenuSelections = OcrPresetSelectionData.Empty;
     private int _presetMenuEpoch;
     private int _presetMenuSelectionsGeneration = -1;
     private int _presetMenuEntriesGeneration = -1;
+
+    /// <summary>
+    ///     Contract scope for one device OCR scope. Unsupported values reject explicitly instead of
+    ///     silently resolving as Document and mutating the wrong scope; the mapping stays at this
+    ///     boundary and no engine validation is duplicated here.
+    /// </summary>
+    internal static OcrPresetScope LibraryOcrPresetScope(OcrScope scope)
+    {
+        return scope switch
+        {
+            OcrScope.Document => OcrPresetScope.Document,
+            OcrScope.Page => OcrPresetScope.Page,
+            OcrScope.Region => OcrPresetScope.Region,
+            _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, "Unsupported device OCR scope.")
+        };
+    }
 
     /// <summary>
     ///     Test seam: awaited inside <see cref="RefreshOcrPresetMenuAsync" /> after the
@@ -62,40 +77,68 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>
     ///     Rebuilds the 文献加工 submenu: real per-library presets for each scope (from the preset
-    ///     table, never guessed engine choices) plus the registered translation engines. Only the
-    ///     latest refresh may apply — a slower overlapping read for the same host can never
-    ///     overwrite newer choices. Read failures stay visible: a stored-selection failure never
-    ///     reuses the previous library's ids, and a preset-list failure never wipes this
-    ///     library's current entries.
+    ///     table, never guessed engine choices) plus the registered translation engines. The
+    ///     refresh first WRITES the managed default presets through the session's use cases, then
+    ///     reads selections and presets — it is never a pure read. Only the latest refresh may
+    ///     apply — a slower overlapping read for the same host can never overwrite newer choices.
+    ///     Read failures stay visible: a stored-selection failure never reuses the previous
+    ///     library's ids, and a preset-list failure never wipes this library's current entries.
+    ///     A session that does not deliver OCR preset operations (a remote pass-through) reports
+    ///     one stable unavailable state and keeps the menu empty instead of resolving anything
+    ///     from this device's engine configuration.
     /// </summary>
     public async Task RefreshOcrPresetMenuAsync()
     {
         int epoch = ++_presetMenuEpoch;
-        HostServices services = await ServicesAsync();
+        ILibraryUseCases useCases = await UseCasesAsync();
         int generation = LibraryGeneration;
+        if (useCases.Kind != LibrarySessionKind.Local || !useCases.Capabilities.OcrPresets)
+        {
+            // Only the refresh that still owns the current epoch and context may clear the menu:
+            // a stale overlapping refresh must never wipe what a newer context applied.
+            if (epoch == _presetMenuEpoch && IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                ReportError(
+                    "文献加工菜单不可用：capability_unavailable: OCR preset operations are not delivered by this session.");
+                _presetMenuSelections = OcrPresetSelectionData.Empty;
+                _presetMenuSelectionsGeneration = -1;
+                ClearPresetMenuEntries();
+            }
+
+            return;
+        }
+
+        // Translation discovery stays on this device; Library preset materialization stays on the session.
+        HostServices services = await ServicesAsync();
+        ILibraryOcrPresetUseCases presets = useCases.OcrPresets;
         // Presets are the menu's only selectable unit: materialize each registered engine's
         // managed default before listing so an unused engine (e.g. RapidOCR) stays reachable.
         try
         {
-            await Task.Run(() => services.OcrDefaults.EnsureDefaultsAsync());
+            Result ensured = await presets.EnsureDefaultsAsync();
+            if (ensured.IsFailure)
+            {
+                // Non-success here means the write was not admitted (session closing/closed).
+                // Per-engine materialization failures stay contained per engine inside the use
+                // case, exactly as before — they never surface through this Result.
+                ReportError($"无法初始化 OCR 引擎默认预设：{ensured.ErrorMessage}");
+            }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             ReportError($"无法初始化 OCR 引擎默认预设：{exception.Message}");
         }
 
-        Result<OcrPresetSelections> stored =
-            await Task.Run(() => services.OcrSelections.ReadStoredSelectionsAsync());
-        Result<IReadOnlyList<OcrPreset>> presets =
-            await Task.Run(() => services.OcrPresets.ListPresetsAsync(false));
-        IReadOnlyList<TranslationEngineMenuItem> engines =
-            await Task.Run(() => ListTranslationEnginesAsync(services));
+        Result<OcrPresetSelectionData> stored = await presets.ReadSelectionsAsync();
+        Result<IReadOnlyList<OcrPresetOptionData>> presetList = await presets.ListActivePresetsAsync();
+        IReadOnlyList<DeviceTranslationEngine> engines =
+            await Task.Run(() => services.DeviceTranslationEngines.ListAsync());
         if (OcrMenuRefreshApplyGate is { } applyGate)
         {
             await applyGate();
         }
 
-        if (epoch != _presetMenuEpoch || !IsCurrentLibraryContext(services, generation))
+        if (epoch != _presetMenuEpoch || !IsCurrentSnapshotUseCases(useCases, generation))
         {
             return;
         }
@@ -111,13 +154,13 @@ public sealed partial class MainWindowViewModel
             if (generation != _presetMenuSelectionsGeneration)
             {
                 // The previous library's ids must never present as this library's choice.
-                _presetMenuSelections = OcrPresetSelections.Empty;
+                _presetMenuSelections = OcrPresetSelectionData.Empty;
             }
         }
 
-        if (presets.IsFailure)
+        if (presetList.IsFailure)
         {
-            ReportError(presets.ErrorMessage ?? "无法列出当前文献库的 OCR 预设。");
+            ReportError(presetList.ErrorMessage ?? "无法列出当前文献库的 OCR 预设。");
             if (generation != _presetMenuEntriesGeneration)
             {
                 ClearPresetMenuEntries();
@@ -125,11 +168,11 @@ public sealed partial class MainWindowViewModel
         }
         else
         {
-            PopulatePresetMenu(DocumentOcrPresetMenuEntries, OcrScope.Document, presets.Value,
+            PopulatePresetMenu(DocumentOcrPresetMenuEntries, OcrScope.Document, presetList.Value,
                 _presetMenuSelections.DocumentPresetId, generation);
-            PopulatePresetMenu(PageOcrPresetMenuEntries, OcrScope.Page, presets.Value,
+            PopulatePresetMenu(PageOcrPresetMenuEntries, OcrScope.Page, presetList.Value,
                 _presetMenuSelections.PagePresetId, generation);
-            PopulatePresetMenu(RegionOcrPresetMenuEntries, OcrScope.Region, presets.Value,
+            PopulatePresetMenu(RegionOcrPresetMenuEntries, OcrScope.Region, presetList.Value,
                 _presetMenuSelections.RegionPresetId, generation);
             _presetMenuEntriesGeneration = generation;
         }
@@ -138,10 +181,10 @@ public sealed partial class MainWindowViewModel
     }
 
     /// <summary>
-    ///     Persists one scope's preset choice for the active library through the validating
-    ///     selection service — a missing/archived/cross-library id fails visibly instead of
-    ///     silently remapping. Null restores the implicit engine-default resolution. Menu
-    ///     entries carry the library generation they were created for: a stale entry after a
+    ///     Persists one scope's preset choice for the active library through the session's
+    ///     validating selection use cases — a missing/archived/cross-library id fails visibly
+    ///     instead of silently remapping. Null restores the implicit engine-default resolution.
+    ///     Menu entries carry the library generation they were created for: a stale entry after a
     ///     library switch refuses to write rather than mutating the new host.
     /// </summary>
     internal async Task SelectOcrPresetAsync(OcrScope scope, string? presetId,
@@ -168,17 +211,18 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        HostServices services = await ServicesAsync();
+        ILibraryUseCases useCases = await UseCasesAsync();
         int generation = LibraryGeneration;
-        if (!IsCurrentLibraryContext(services, generation))
+        if (!IsCurrentSnapshotUseCases(useCases, generation))
         {
             return;
         }
 
-        Result saved = await Task.Run(() => services.OcrSelections.SaveSelectionAsync(scope, id));
-        if (!IsCurrentLibraryContext(services, generation))
+        // Same validating service as before; this menu path never wakes the OCR scheduler.
+        Result saved = await useCases.OcrPresets.SaveSelectionAsync(LibraryOcrPresetScope(scope), id);
+        if (!IsCurrentSnapshotUseCases(useCases, generation))
         {
-            // The save targeted the captured host; the new context owns its own UI/report state.
+            // The save targeted the captured session; the new context owns its own UI/report state.
             return;
         }
 
@@ -188,7 +232,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        _presetMenuSelections = _presetMenuSelections.WithPreset(scope, id?.ToString());
+        _presetMenuSelections = _presetMenuSelections.WithPreset(LibraryOcrPresetScope(scope), id?.ToString());
         _presetMenuSelectionsGeneration = generation;
         RefreshOcrPresetMenuChecks();
         Report("OCR 预设选择已保存。");
@@ -224,9 +268,9 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        IReadOnlyList<TranslationEngineMenuItem> engines =
-            await Task.Run(() => ListTranslationEnginesAsync(services));
-        TranslationEngineMenuItem? match = engines.FirstOrDefault(item =>
+        IReadOnlyList<DeviceTranslationEngine> engines =
+            await Task.Run(() => services.DeviceTranslationEngines.ListAsync());
+        DeviceTranslationEngine? match = engines.FirstOrDefault(item =>
             string.Equals(item.Id, engineId, StringComparison.Ordinal));
         if (match is null || !match.Selectable)
         {
@@ -256,7 +300,7 @@ public sealed partial class MainWindowViewModel
 
     internal string? PresetMenuSelectionFor(OcrScope scope)
     {
-        return _presetMenuSelections.PresetIdFor(scope);
+        return _presetMenuSelections.PresetIdFor(LibraryOcrPresetScope(scope));
     }
 
     internal void RefreshOcrPresetMenuChecks()
@@ -285,14 +329,14 @@ public sealed partial class MainWindowViewModel
     }
 
     private void PopulatePresetMenu(ObservableCollection<OcrPresetMenuEntryViewModel> entries,
-        OcrScope scope, IReadOnlyList<OcrPreset> presets, string? stored, int generation)
+        OcrScope scope, IReadOnlyList<OcrPresetOptionData> presets, string? stored, int generation)
     {
         entries.Clear();
         entries.Add(new OcrPresetMenuEntryViewModel(this, scope, null, "自动", generation));
         bool storedListed = string.IsNullOrWhiteSpace(stored);
-        foreach (OcrPreset preset in presets)
+        foreach (OcrPresetOptionData preset in presets)
         {
-            string id = preset.PresetId.ToString();
+            string id = preset.PresetId;
             storedListed |= string.Equals(id, stored, StringComparison.Ordinal);
             entries.Add(new OcrPresetMenuEntryViewModel(this, scope, id, preset.Name, generation));
         }
@@ -311,13 +355,13 @@ public sealed partial class MainWindowViewModel
     ///     stored id that no longer resolves is appended as a checkable unavailable marker —
     ///     honest about the persisted choice instead of silently checking the default.
     /// </summary>
-    private void PopulateTranslationEngineMenu(IReadOnlyList<TranslationEngineMenuItem> engines,
+    private void PopulateTranslationEngineMenu(IReadOnlyList<DeviceTranslationEngine> engines,
         int generation)
     {
         string effectiveId = EffectiveTranslationEngineId;
         bool effectiveListed = false;
         TranslationEngineMenuEntries.Clear();
-        foreach (TranslationEngineMenuItem engine in engines)
+        foreach (DeviceTranslationEngine engine in engines)
         {
             effectiveListed |= string.Equals(engine.Id, effectiveId, StringComparison.Ordinal);
             TranslationEngineMenuEntries.Add(new TranslationEngineMenuEntryViewModel(this,
@@ -331,132 +375,6 @@ public sealed partial class MainWindowViewModel
                 effectiveId, $"已选项不可用 ({effectiveId})", generation));
         }
     }
-
-    /// <summary>
-    ///     Translation engine entries derived from real sources only: bundled package manifests,
-    ///     working package sources, and already-active generations whose descriptors cover
-    ///     source-broken translators. No package is checked, compiled, activated or run for the
-    ///     menu — a broken draft that was never activated stays visible as an unavailable entry
-    ///     and an id that merely resembles an engine is never offered as ready. Two states are
-    ///     not translation-engine candidates at all: a working directory that carries no package
-    ///     payload (a config/state overlay such as a seed written before first activation), and
-    ///     an id whose metadata already declared another kind — a corrupt OCR package is a
-    ///     broken OCR source, never a translation engine.
-    /// </summary>
-    private static async Task<IReadOnlyList<TranslationEngineMenuItem>> ListTranslationEnginesAsync(
-        HostServices services)
-    {
-        Dictionary<string, TranslationEngineMenuItem> items = new(StringComparer.Ordinal);
-        HashSet<string> brokenSources = new(StringComparer.Ordinal);
-        HashSet<string> nonTranslationIds = new(StringComparer.Ordinal);
-
-        void ApplyManifest(ExtensionPackageSnapshot package)
-        {
-            ExtensionEntryMetadata metadata;
-            try
-            {
-                metadata = ExtensionEntryMetadata.Parse(package);
-            }
-            catch (ExtensionMetadataException)
-            {
-                items.Remove(package.Id);
-                if (!nonTranslationIds.Contains(package.Id))
-                {
-                    brokenSources.Add(package.Id);
-                }
-
-                return;
-            }
-
-            if (metadata.Kind == ExtensionKind.Translation)
-            {
-                items[package.Id] = new TranslationEngineMenuItem(package.Id, metadata.Name, true);
-                brokenSources.Remove(package.Id);
-                nonTranslationIds.Remove(package.Id);
-            }
-            else
-            {
-                items.Remove(package.Id);
-                brokenSources.Remove(package.Id);
-                nonTranslationIds.Add(package.Id);
-            }
-        }
-
-        foreach (ExtensionPackageSnapshot package in services.TranslationExtensions
-                     .BundledPackageSnapshots)
-        {
-            ApplyManifest(package);
-        }
-
-        foreach (string id in services.TranslationExtensions.ListWorkingPackages())
-        {
-            ExtensionPackageSnapshot package;
-            try
-            {
-                package = await services.TranslationExtensions.Manager.ReadSourceAsync(id);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // A source being edited can be temporarily unreadable; bundled discovery stays.
-                continue;
-            }
-
-            // Configuration and activation state live under the same working directory: a
-            // directory with no package payload is an overlay, not a broken draft — it neither
-            // shadows the bundled manifest nor enters the menu.
-            if (package.Sources.Count == 0 && package.BinaryFiles.Count == 0)
-            {
-                continue;
-            }
-
-            ApplyManifest(package);
-        }
-
-        // An already-active generation is the authoritative identity for a translator whose
-        // working source no longer parses — acquiring it compiles nothing, it only reuses the
-        // pinned generation.
-        foreach (ExtensionGenerationInfo generation in services.TranslationExtensions.Manager
-                     .List())
-        {
-            if (!generation.IsActive || items.ContainsKey(generation.Id))
-            {
-                continue;
-            }
-
-            await using IExtensionLease? lease =
-                await services.TranslationExtensions.Manager
-                    .AcquireAsync(generation.Id, CancellationToken.None);
-            if (lease?.Descriptor is { } descriptor)
-            {
-                if (descriptor.Kind == ExtensionKind.Translation)
-                {
-                    items[generation.Id] =
-                        new TranslationEngineMenuItem(descriptor.Id, descriptor.Name, true);
-                    nonTranslationIds.Remove(generation.Id);
-                }
-                else
-                {
-                    items.Remove(generation.Id);
-                    nonTranslationIds.Add(generation.Id);
-                }
-            }
-        }
-
-        foreach (string id in brokenSources)
-        {
-            // Never-activated drafts that cannot be parsed stay listed as unavailable — the
-            // stored selection may still point at them, and nothing else tells the truth. An id
-            // already proven to be another kind can never be selected as a translator.
-            if (!nonTranslationIds.Contains(id))
-            {
-                items.TryAdd(id, new TranslationEngineMenuItem(id, id, false));
-            }
-        }
-
-        return items.Values.OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
-    }
-
-    private sealed record TranslationEngineMenuItem(string Id, string Name, bool Selectable);
 }
 
 /// <summary>One checkable preset choice (or 自动) for a single OCR scope.</summary>

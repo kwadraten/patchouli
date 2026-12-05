@@ -32,6 +32,7 @@ using Patchouli.UI.ViewModels.Dialogs;
 using Patchouli.Host;
 using Patchouli.Host.Composition;
 using Patchouli.Reading;
+using Patchouli.UseCases;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -342,9 +343,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         ExitBookReadingCommand = new RelayCommand(_ => ExitBookReading());
         BookReadingResetFontSizeCommand =
             new RelayCommand(_ => BookReadingFontSize = ReadingFontCatalog.DefaultFontSize);
-        BookReadingFontSize = ReadingFontCatalog.ClampSize(_main.AppOptions.Ui.ReadingFontSize);
-        BookReadingFontFamily = FamilyToDisplay(_main.AppOptions.Ui.ReadingFontFamily);
-        BookReadingCompareMode = PersistedToCompareMode(_main.AppOptions.Ui.ReadingCompareMode);
+        UiPreferences ui = _main.DeviceSettingsOwner.PresentedUiPreferences;
+        BookReadingFontSize = ReadingFontCatalog.ClampSize(ui.ReadingFontSize);
+        BookReadingFontFamily = FamilyToDisplay(ui.ReadingFontFamily);
+        BookReadingCompareMode = PersistedToCompareMode(ui.ReadingCompareMode);
         _isConstructing = false;
     }
 
@@ -1084,18 +1086,17 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
     /// <summary>
     ///     Document/page enqueue preset resolution: the stored per-library/per-scope selection wins;
-    ///     without one the legacy engine-setting default is ensured. Missing/archived/cross-library
-    ///     stored ids surface an actionable error instead of silently picking another preset.
+    ///     without one the Library-owning Host ensures the implicit default from its own device
+    ///     engine configuration. Missing/archived/cross-library stored ids surface an actionable
+    ///     error instead of silently picking another preset.
     /// </summary>
     private async Task<OcrPresetId?> ResolveOcrPresetIdAsync(OcrScope scope)
     {
-        string engineId = _main.AppOptions.OcrEngines.EngineFor(scope);
-        HostServices services = await _main.ServicesAsync();
-        // Selection reads SQLite + a sidecar file — run off the dispatcher; apply only
-        // the Status message below on the UI context.
-        Result<OcrPresetId> preset = await Task.Run(() => services.OcrSelections
-            .ResolveForScopeAsync(
-                scope, ct => services.OcrDefaults.EnsurePresetAsync(engineId, ct)));
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
+        // The use-case entry owns its worker boundary (SQLite + sidecar IO off the dispatcher);
+        // only the Status message below is applied on the UI context.
+        Result<OcrPresetId> preset =
+            await useCases.OcrPresets.ResolvePresetForScopeAsync(MainWindowViewModel.LibraryOcrPresetScope(scope));
         if (preset.IsFailure)
         {
             Status = $"OCR preset 不可用：{preset.ErrorMessage}";
@@ -1183,16 +1184,36 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         PageId pageId = _currentPageId.Value;
         NormalizedBBox region = PendingBBox.Value;
         int rotationDegrees = (int)ViewportRotationAngle;
-        string engineId = _main.AppOptions.OcrEngines.EngineFor(OcrScope.Region);
         int libraryGeneration = _main.LibraryGeneration;
         int renderGeneration = _renderGeneration;
         PageEditSessionId? editSessionId = EditSessionId;
         DocumentTreeRevisionId? draftRevisionId = _draftRevisionId;
         CancellationToken workspaceToken = _workspaceCancellation.Token;
         HostServices services = await _main.ServicesAsync();
+        // The Library-owning Host resolves the preset choice NOW, at capture time (the stored
+        // selection wins; without one the Host's own engine configuration is ensured once), and
+        // the frozen preset id crosses into the modal — an in-flight settings edit during the
+        // modal wait can no longer alter this click. This device's settings never feed the choice;
+        // a session that does not deliver the operation fails honestly before the modal opens.
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
         if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
                 draftRevisionId) || PendingBBox != region)
         {
+            return;
+        }
+
+        Result<OcrPresetId> preset = await useCases.OcrPresets.ResolvePresetForScopeAsync(
+            MainWindowViewModel.LibraryOcrPresetScope(OcrScope.Region), workspaceToken);
+        if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
+                draftRevisionId) || PendingBBox != region)
+        {
+            return;
+        }
+
+        if (preset.IsFailure)
+        {
+            // The same final status the in-modal resolve failure produced.
+            Status = $"局部 OCR 预填失败：OCR preset 不可用：{preset.ErrorMessage}";
             return;
         }
 
@@ -1201,15 +1222,6 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                Result<OcrPresetId> preset = await services.OcrSelections
-                    .ResolveForScopeAsync(OcrScope.Region,
-                        ct => services.OcrDefaults.EnsurePresetAsync(engineId, ct), linked.Token);
-                if (preset.IsFailure)
-                {
-                    return Result<OcrRegionCandidate>.Failure(preset.ErrorCode!,
-                        $"OCR preset 不可用：{preset.ErrorMessage}");
-                }
-
                 return await services.Ocr.RecognizeRegionCandidateAsync(
                     documentId, preset.Value, pageId, region, linked.Token, rotationDegrees);
             },
@@ -1334,16 +1346,36 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         PageId pageId = _currentPageId.Value;
         DocumentBox targetBox = source;
         int rotationDegrees = (int)ViewportRotationAngle;
-        string engineId = _main.AppOptions.OcrEngines.EngineFor(OcrScope.Region);
         int libraryGeneration = _main.LibraryGeneration;
         int renderGeneration = _renderGeneration;
         PageEditSessionId? editSessionId = EditSessionId;
         DocumentTreeRevisionId? draftRevisionId = _draftRevisionId;
         CancellationToken workspaceToken = _workspaceCancellation.Token;
         HostServices services = await _main.ServicesAsync();
+        // The Library-owning Host resolves the preset choice NOW, at capture time (the stored
+        // selection wins; without one the Host's own engine configuration is ensured once), and
+        // the frozen preset id crosses into the modal — an in-flight settings edit during the
+        // modal wait can no longer alter this click. This device's settings never feed the choice;
+        // a session that does not deliver the operation fails honestly before the modal opens.
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
         if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
                 draftRevisionId))
         {
+            return;
+        }
+
+        Result<OcrPresetId> preset = await useCases.OcrPresets.ResolvePresetForScopeAsync(
+            MainWindowViewModel.LibraryOcrPresetScope(OcrScope.Region), workspaceToken);
+        if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
+                draftRevisionId))
+        {
+            return;
+        }
+
+        if (preset.IsFailure)
+        {
+            // The same final status the in-modal resolve failure produced.
+            Status = $"局部 OCR 失败：OCR preset 不可用：{preset.ErrorMessage}";
             return;
         }
 
@@ -1352,15 +1384,6 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                Result<OcrPresetId> preset = await services.OcrSelections
-                    .ResolveForScopeAsync(OcrScope.Region,
-                        ct => services.OcrDefaults.EnsurePresetAsync(engineId, ct), linked.Token);
-                if (preset.IsFailure)
-                {
-                    return Result<OcrRegionCandidate>.Failure(preset.ErrorCode!,
-                        $"OCR preset 不可用：{preset.ErrorMessage}");
-                }
-
                 return await services.Ocr.RecognizeRegionCandidateAsync(
                     documentId, preset.Value, pageId, targetBox.BBox, linked.Token, rotationDegrees);
             },

@@ -274,7 +274,7 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                             {
                                 DocumentExport = false, DocumentMapRead = false, TranslationRead = false,
                                 StyleRead = false, LibraryAggregateRead = false, LegacyBibRead = false,
-                                Snapshot = false, OcrQueue = false
+                                Snapshot = false, OcrQueue = false, OcrPresets = false
                             }), null));
                     return;
                 }

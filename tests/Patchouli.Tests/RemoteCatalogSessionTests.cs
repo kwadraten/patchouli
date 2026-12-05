@@ -46,7 +46,8 @@ public sealed class RemoteCatalogSessionTests
         remote.Capabilities.Should().Be(peer.Session.UseCases.Capabilities with
         {
             DocumentExport = false, DocumentMapRead = false, TranslationRead = false, StyleRead = false,
-            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false
+            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false,
+            OcrPresets = false
         });
         remote.Capabilities.Should()
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
@@ -102,7 +103,8 @@ public sealed class RemoteCatalogSessionTests
         LibrarySessionCapabilities flipped = live with
         {
             FileImport = false, DocumentExport = false, DocumentMapRead = false, TranslationRead = false,
-            StyleRead = false, LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false
+            StyleRead = false, LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false,
+            OcrPresets = false
         };
         CapabilitySource source = new(peer.Runtime, flipped);
         await using CatalogPeerHost host = new(source, (_, _, _) => { });

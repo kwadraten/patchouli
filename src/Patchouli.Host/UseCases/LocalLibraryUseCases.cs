@@ -33,6 +33,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
     private readonly LocalLegacyBibReadUseCases _legacyBibRead;
     private readonly LocalLibrarySnapshotUseCases _snapshots;
     private readonly LocalLibraryOcrQueueUseCases _ocrQueue;
+    private readonly LocalLibraryOcrPresetUseCases _ocrPresets;
 
     internal LocalLibraryUseCases(HostServices services, IWebCaptureTargetProvider? captureTargets = null)
     {
@@ -53,6 +54,9 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         _snapshots = new LocalLibrarySnapshotUseCases(services.SnapshotSync);
         _ocrQueue = new LocalLibraryOcrQueueUseCases(((Patchouli.Ocr.QueuedOcrRunCoordinator)services.Ocr).Queue,
             services.GetOcrQueueRowsAsync);
+        _ocrPresets = new LocalLibraryOcrPresetUseCases(services.OcrSelections, services.OcrPresets,
+            services.OcrDefaults,
+            () => services.OcrEngineSettings);
         _documentExport = new LocalDocumentExportUseCases(services.Documents,
             new Translation.TranslationDocumentExporter(services.Pages, services.DocumentTrees,
                 services.DocumentMarkdown, services.PageTranslations));
@@ -63,7 +67,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
             new LocalDocumentPageReadUseCases((Infrastructure.Mcp.McpReadApi)services.Mcp, _pageContent);
         Capabilities =
             new LibrarySessionCapabilities(true, true, true, true, true, true, _translation.IsConfigured, true, true,
-                true, true, true, true, true, true, true, true, true, true, true);
+                true, true, true, true, true, true, true, true, true, true, true, true);
         _imports = new LocalLibraryImports(services);
         _catalog = new LocalCatalogUseCases(services.LibraryItems, services.Library);
         _changes = new LocalLibraryChanges(services.LibraryRevisions, _catalog, services.LibraryRevisionMonitor);
@@ -88,6 +92,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
     public Patchouli.UseCases.Resources.ILegacyBibReadUseCases LegacyBibRead => _legacyBibRead;
     public Patchouli.UseCases.Snapshots.ILibrarySnapshotUseCases Snapshots => _snapshots;
     public Patchouli.UseCases.Ocr.ILibraryOcrQueueUseCases OcrQueue => _ocrQueue;
+    public Patchouli.UseCases.Ocr.ILibraryOcrPresetUseCases OcrPresets => _ocrPresets;
     public ILibraryChangeUseCases Changes => _changes;
     public Patchouli.UseCases.Import.ILibraryImportUseCases Import => _imports;
 
@@ -100,6 +105,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         Task bibStopped = _legacyBibRead.StopAsync();
         Task snapshotsStopped = _snapshots.StopAsync();
         Task ocrQueueStopped = _ocrQueue.StopAdmissionAsync();
+        Task ocrPresetsStopped = _ocrPresets.StopAdmissionAsync();
         Task translationReadStopped = _translationRead.StopAsync();
         Task documentPageReadStopped = _documentPageRead.StopAsync();
         Task pageContentStopped = _pageContent.StopAsync(preserveManualDrafts);
@@ -108,7 +114,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         await Task.WhenAll(_citations.StopAdmissionAndDrainAsync(), _capture.StopAdmissionAndDrainAsync(),
                 _catalog.StopAdmissionAndDrainAsync(), _imports.StopAsync(), _browse.StopAsync(), _itemRead.StopAsync(),
                 _documentExport.StopAsync(), pageContentStopped, documentPageReadStopped, itemWriteStopped, mapStopped,
-                translationReadStopped, styleStopped, aggregateStopped, bibStopped, snapshotsStopped, ocrQueueStopped)
+                translationReadStopped, styleStopped, aggregateStopped, bibStopped, snapshotsStopped, ocrQueueStopped,
+                ocrPresetsStopped)
             .ConfigureAwait(false);
     }
 

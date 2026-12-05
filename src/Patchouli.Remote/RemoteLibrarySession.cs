@@ -107,6 +107,12 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
     public UseCases.Ocr.ILibraryOcrQueueUseCases OcrQueue =>
         global::Patchouli.UseCases.Ocr.UnavailableOcrQueue.Instance;
 
+    // ADR 0058: remote OCR presets materialize from the peer's device engine configuration; that
+    // transport does not exist yet, so this session delivers nothing and never falls back to the
+    // local Host's own settings or preset store.
+    public UseCases.Ocr.ILibraryOcrPresetUseCases OcrPresets =>
+        global::Patchouli.UseCases.Ocr.UnavailableOcrPresets.Instance;
+
     public ILibraryChangeUseCases Changes => _changes;
     public UseCases.Import.ILibraryImportUseCases Import => _imports;
     public long ConnectionGeneration => Interlocked.Read(ref _connectionGeneration);
@@ -175,7 +181,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
             session.Capabilities = connected.Value.Capabilities with
             {
                 DocumentExport = false, DocumentMapRead = false, TranslationRead = false, StyleRead = false,
-                LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false
+                LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false,
+                OcrPresets = false
             };
             session._negotiatedData = new AuthenticatedPeerDataCapabilities(session.Capabilities.ItemRead,
                 session.Capabilities.DocumentPageRead, session.Capabilities.ItemWrite,
@@ -207,7 +214,7 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         Capabilities = result.Value.Capabilities with
         {
             DocumentExport = false, DocumentMapRead = false, TranslationRead = false, StyleRead = false,
-            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false
+            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false, OcrPresets = false
         };
         _negotiatedData = new AuthenticatedPeerDataCapabilities(Capabilities.ItemRead, Capabilities.DocumentPageRead,
             Capabilities.ItemWrite, Capabilities.PageContent);
