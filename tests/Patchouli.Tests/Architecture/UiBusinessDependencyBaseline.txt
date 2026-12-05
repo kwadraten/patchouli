@@ -29,7 +29,6 @@ Patchouli.UI.Services.SnapshotContentConflictActionExecutor -> Patchouli.Infrast
 Patchouli.UI.Services.UpdateFlowService -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.Services.UpdateFlowService -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskHandle
 Patchouli.UI.Services.UpdateFlowService -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskService
-Patchouli.UI.Services.UpdateFlowService -> Patchouli.Infrastructure!Patchouli.Infrastructure.Update.UpdateCoordinator
 Patchouli.UI.Services.UpdateFlowService -> Patchouli.Infrastructure!Patchouli.Infrastructure.Update.UpdateDownloadProgress
 Patchouli.UI.Services.UpdateFlowService -> Patchouli.Infrastructure!Patchouli.Infrastructure.Update.VerifiedDownload
 Patchouli.UI.ViewModels.Agents.AgentItemReferenceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpResourceUris
@@ -229,7 +228,6 @@ Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Host!Patchou
 Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Snapshots.SnapshotCurrentPointer
 Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Snapshots.SnapshotPublisher
 Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Snapshots.SnapshotSyncLocalState
-Patchouli.UI.ViewModels.Settings.UpdateSettingsViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.SnapshotViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.SnapshotViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Snapshots.BranchDocumentInstanceSummary
 Patchouli.UI.ViewModels.SnapshotViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Snapshots.BranchImportPlan

@@ -189,17 +189,19 @@ public sealed class UpdateFlowService
 
     internal async Task DownloadAndConfirmInstallAsync(ReleaseInfo release, ReleaseAssetInfo asset)
     {
-        HostServices services = await _main.ServicesAsync();
-        UpdateCoordinator coordinator = services.UpdateCoordinator;
-
-        Result<VerifiedDownload> downloadResult;
+        HostServices? library = _main.CurrentUpdateDownloadLibrary;
         int generation = _main.LibraryGeneration;
+        // Keep local-session downloads visible in the existing queue, with its switch cancellation.
+        await using DownloadTaskService? deviceDownloads = library is null ? new DownloadTaskService() : null;
+        DownloadTaskService downloads = library?.DownloadTasks ?? deviceDownloads!;
+        Result<VerifiedDownload> downloadResult;
         try
         {
+            IDeviceUpdateChecks updates = await _main.DeviceUpdateChecksAsync();
             VerifiedDownload? verified2 = null;
             string? failureMessage = null;
             string? failureCode = null;
-            DownloadTaskHandle handle = services.DownloadTasks.Start(
+            DownloadTaskHandle handle = downloads.Start(
                 $"下载更新 {release.Version}", async (progress, token) =>
                 {
                     IDownloadProgress? rich = progress as IDownloadProgress;
@@ -215,7 +217,7 @@ public sealed class UpdateFlowService
                     Result<VerifiedDownload> inner;
                     try
                     {
-                        inner = await coordinator.DownloadAsync(asset,
+                        inner = await HostServices.DownloadDeviceUpdateAsync(updates, asset,
                             new SynchronousProgress<UpdateDownloadProgress>(value =>
                             {
                                 ReportFile(new DownloadFileProgress(asset.Name, "running",
@@ -241,7 +243,7 @@ public sealed class UpdateFlowService
                     return Result.Failure(inner.ErrorCode!, inner.ErrorMessage!);
                 }, canRetry: false);
             Result outcome = await new DownloadOperationRunner(_main.Dialogs)
-                .RunAsync($"下载更新 {release.Version}", services.DownloadTasks, handle);
+                .RunAsync($"下载更新 {release.Version}", downloads, handle);
             if (outcome.ErrorCode == DownloadTaskService.CancelledErrorCode)
             {
                 _main.Report("下载已取消。");
@@ -277,7 +279,7 @@ public sealed class UpdateFlowService
         }
 
         VerifiedDownload verified = downloadResult.Value;
-        if (!_main.IsCurrentLibraryContext(services, generation))
+        if (library is not null && !_main.IsCurrentLibraryContext(library, generation))
         {
             HostServices.DeviceUpdateFiles.DeleteDownload(verified.FilePath);
             _main.Report("书库已切换，已取消更新安装提示。");
@@ -320,7 +322,7 @@ public sealed class UpdateFlowService
             {
                 window.RequestExitAfterAsync(async () =>
                 {
-                    Result launchResult = await coordinator.LaunchInstallerAsync(verified.FilePath);
+                    Result launchResult = await HostServices.LaunchDeviceUpdateInstallerAsync(verified.FilePath);
                     if (launchResult.IsFailure)
                     {
                         _main.ReportError(launchResult.ErrorMessage ?? "安装程序启动失败。");
