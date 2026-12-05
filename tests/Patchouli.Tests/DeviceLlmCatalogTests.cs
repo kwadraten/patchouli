@@ -104,5 +104,10 @@ public sealed class DeviceLlmCatalogTests
             ModelReads++;
             return ["contract-model"];
         }
+
+        public Task RefreshModelsInBackgroundAsync(string cacheDirectory)
+        {
+            throw new InvalidOperationException("Settings construction must not refresh the model cache.");
+        }
     }
 }

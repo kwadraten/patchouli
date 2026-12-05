@@ -41,5 +41,10 @@ public sealed partial class HostServices
         {
             return LlmModelCatalog.Shared.GetModelIds(providerId);
         }
+
+        public Task RefreshModelsInBackgroundAsync(string cacheDirectory)
+        {
+            return LlmModelCatalog.Shared.RefreshInBackgroundAsync(cacheDirectory);
+        }
     }
 }

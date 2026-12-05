@@ -430,12 +430,7 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
             }
 
             ResetTerminal();
-            AgentIntegrationAppSettings settings = _main.AppOptions.Agents.Normalize() with
-            {
-                SelectedAgentId = entry.Id
-            };
-            SettingsSaveResult saved = await _main.UpdateAppOptionsAsync(
-                _main.AppOptions with { Agents = settings }, "Agents");
+            SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveSelectedAgentAsync(entry.Id);
             if (!saved.IsSuccess)
             {
                 _main.ReportError(saved.ErrorMessage ?? "无法保存 Agent 选择。");
@@ -443,7 +438,7 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
             }
 
             HostServices services = await _main.ServicesAsync();
-            services.UpdateAgentSettings(settings);
+            services.UpdateAgentSettings(_main.DeviceSettingsOwner.PresentedSettings.Agents);
             await RefreshAsync(false);
             _isSwitching = false;
             if (CanStart)

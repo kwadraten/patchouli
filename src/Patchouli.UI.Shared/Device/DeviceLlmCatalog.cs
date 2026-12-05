@@ -20,4 +20,7 @@ public interface IDeviceLlmCatalog
     DeviceLlmProvider Describe(string providerId, string displayName);
     int CatalogOrder(string? providerId);
     IReadOnlyList<string> GetModelIds(string providerId);
+
+    /// <summary>Refreshes this device's model cache in the background without opening a Library.</summary>
+    Task RefreshModelsInBackgroundAsync(string cacheDirectory);
 }

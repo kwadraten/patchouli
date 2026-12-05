@@ -279,7 +279,7 @@ public sealed class UpdateFlowService
         VerifiedDownload verified = downloadResult.Value;
         if (!_main.IsCurrentLibraryContext(services, generation))
         {
-            UpdateDownloader.DeleteDownload(verified.FilePath);
+            HostServices.DeviceUpdateFiles.DeleteDownload(verified.FilePath);
             _main.Report("书库已切换，已取消更新安装提示。");
             return;
         }
@@ -306,7 +306,7 @@ public sealed class UpdateFlowService
             }
             else
             {
-                UpdateDownloader.DeleteDownload(verified.FilePath);
+                HostServices.DeviceUpdateFiles.DeleteDownload(verified.FilePath);
                 _main.Report("已取消安装，下载的安装包已清理。");
             }
 
