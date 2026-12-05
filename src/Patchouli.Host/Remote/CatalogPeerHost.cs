@@ -12,7 +12,7 @@ using Patchouli.UseCases.Catalog;
 
 namespace Patchouli.Host.Remote;
 
-/// <summary>Opt-in device listener for a scoped, read-only Catalog peer. Never issues credentials over HTTP.</summary>
+/// <summary>Opt-in device listener for a Catalog peer with scoped credentials issued on this device.</summary>
 public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerControl
 {
     private readonly ILibraryRequestSource _requests;
@@ -110,7 +110,13 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
         }
     }
 
-    public async Task<CatalogPeerCredentialGrant> IssueCredentialAsync(TimeSpan lifetime,
+    public Task<CatalogPeerCredentialGrant> IssueCredentialAsync(TimeSpan lifetime,
+        CancellationToken cancellationToken = default)
+    {
+        return IssueCredentialAsync(CatalogPeerScope.All, lifetime, cancellationToken);
+    }
+
+    public async Task<CatalogPeerCredentialGrant> IssueCredentialAsync(CatalogPeerScope scope, TimeSpan lifetime,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -127,7 +133,7 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
             throw new InvalidOperationException("Catalog identity is unavailable.");
         }
 
-        return _credentials.Issue(identity.Value.LibraryId, lifetime);
+        return _credentials.Issue(identity.Value.LibraryId, lifetime, scope);
     }
 
     public CatalogPeerRevokeResult RevokeCredential(string handle)
@@ -251,6 +257,13 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                     return;
                 }
 
+                if (HttpMethods.IsPost(context.Request.Method) &&
+                    CatalogPeerProtocol.IsMediaSearchPath(context.Request.Path.Value))
+                {
+                    await HandleMediaSearchAsync(context, grant, lease).ConfigureAwait(false);
+                    return;
+                }
+
                 Result<LibraryCatalogIdentity> identity = await lease.UseCases.Catalog
                     .GetIdentityAsync(context.RequestAborted).ConfigureAwait(false);
                 if (identity.IsFailure)
@@ -270,12 +283,7 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                 {
                     await ReplyAsync(context, 200, new CatalogPeerReply<CatalogPeerSession>(
                         new CatalogPeerSession(CatalogPeerProtocol.Version, identity.Value,
-                            lease.UseCases.Capabilities with
-                            {
-                                DocumentExport = false, DocumentMapRead = false, TranslationRead = false,
-                                StyleRead = false, LibraryAggregateRead = false, LegacyBibRead = false,
-                                Snapshot = false, OcrQueue = false, OcrPresets = false
-                            }), null));
+                            DescribeCapabilities(lease.UseCases.Capabilities, grant)), null));
                     return;
                 }
 
@@ -283,6 +291,11 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                     !HttpMethods.IsPost(context.Request.Method))
                 {
                     await ErrorAsync(context, 404, CatalogPeerProtocol.InvalidRequest);
+                    return;
+                }
+
+                if (!await RequireScopeAsync(context, grant, CatalogPeerScope.Read))
+                {
                     return;
                 }
 
@@ -377,6 +390,41 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
         }
     }
 
+    private static LibrarySessionCapabilities DescribeCapabilities(LibrarySessionCapabilities capabilities,
+        CatalogPeerCredentials.Grant grant)
+    {
+        bool read = grant.Allows(CatalogPeerScope.Read);
+        // Catalog identifies the session on the wire; browse requires its own Read authorization.
+        return new LibrarySessionCapabilities(
+            capabilities.CitationInterop && read,
+            capabilities.BibliographyImport && grant.Allows(CatalogPeerScope.BibliographyImport),
+            capabilities.WebCapture && grant.Allows(CatalogPeerScope.WebCapture),
+            capabilities.Catalog,
+            capabilities.Changes && read,
+            capabilities.FileImport && grant.Allows(CatalogPeerScope.FileImport),
+            capabilities.TranslationInvocation &&
+            grant.Allows(CatalogPeerScope.TranslationInvocation),
+            capabilities.ItemBrowse && read,
+            capabilities.ItemRead && read,
+            PageContent: capabilities.PageContent && grant.Allows(CatalogPeerScope.PageEdit),
+            DocumentPageRead: capabilities.DocumentPageRead && read,
+            ItemWrite: capabilities.ItemWrite && grant.Allows(CatalogPeerScope.ItemWrite),
+            DocumentMedia: capabilities.DocumentMedia && read,
+            Search: capabilities.Search && read);
+    }
+
+    private static async Task<bool> RequireScopeAsync(HttpContext context, CatalogPeerCredentials.Grant grant,
+        CatalogPeerScope required)
+    {
+        if (grant.Allows(required))
+        {
+            return true;
+        }
+
+        await ErrorAsync(context, StatusCodes.Status403Forbidden, "insufficient_scope");
+        return false;
+    }
+
     private static Task DomainErrorAsync(HttpContext context, string? code)
     {
         return code switch
@@ -396,13 +444,15 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
         return ReplyAsync(context, status, new CatalogPeerReply<CatalogPeerSession>(null, code));
     }
 
-    private static async Task ReplyAsync(HttpContext context, int status, object value)
+    private static async Task ReplyAsync(HttpContext context, int status, object value,
+        CancellationToken? cancellationToken = null)
     {
+        CancellationToken token = cancellationToken ?? context.RequestAborted;
         using BoundedResponse buffer = new();
         try
         {
             await JsonSerializer.SerializeAsync(buffer, value, value.GetType(), CatalogPeerProtocol.Json,
-                context.RequestAborted);
+                token);
         }
         catch (InvalidDataException)
         {
@@ -414,11 +464,11 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
             status = 503;
         }
 
+        token.ThrowIfCancellationRequested();
         context.Response.StatusCode = status;
         context.Response.ContentType = "application/json";
         context.Response.ContentLength = buffer.Length;
-        await context.Response.Body.WriteAsync(buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
-            context.RequestAborted);
+        await context.Response.Body.WriteAsync(buffer.GetBuffer().AsMemory(0, (int)buffer.Length), token);
     }
 
     private sealed class BoundedResponse : MemoryStream

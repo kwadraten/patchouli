@@ -41,8 +41,11 @@ public sealed class RemotePageNegotiationTests
         entries.Select(tool => tool.GetProperty("name").GetString()).Should().Equal("patchouli.find", "patchouli.fetch",
             "patchouli.put", "patchouli.add");
         remote.Capabilities.Should().Be(new LibrarySessionCapabilities(true, true, true, true, true, true,
-            false, true, true, false, delivered, true, true,
-            false, false, false, false, false));
+                false, true, true, false, delivered, true, true,
+                false, false, false, false, false) with
+            {
+                DocumentMedia = true, Search = true
+            });
         string putDescription = entries.Single(tool => tool.GetProperty("name").GetString() == "patchouli.put")
             .GetProperty("description").GetString()!;
         putDescription.Should().Be(PagePutAdvertisementExpectations.Description(true, delivered));

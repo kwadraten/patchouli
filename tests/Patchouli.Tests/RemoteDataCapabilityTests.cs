@@ -157,8 +157,11 @@ public sealed class RemoteDataCapabilityTests
         }
 
         remote.Capabilities.Should().Be(new LibrarySessionCapabilities(true, true, true, true, true, true,
-            false, true, item, false, pageWrite, page, write,
-            false, false, false, false, false));
+                false, true, item, false, pageWrite, page, write,
+                false, false, false, false, false) with
+            {
+                DocumentMedia = true, Search = true
+            });
         if (write || pageWrite)
         {
             string putDescription = tools.Single(tool => tool.GetProperty("name").GetString() == "patchouli.put")

@@ -14,6 +14,11 @@ public sealed partial class CatalogPeerHost
     private async Task StreamChangesAsync(HttpContext context, CatalogPeerCredentials.Grant grant,
         CancellationToken stopping)
     {
+        if (!await RequireScopeAsync(context, grant, CatalogPeerScope.Read))
+        {
+            return;
+        }
+
         using CancellationTokenSource handshake =
             CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, grant.Invalidated.Token);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));

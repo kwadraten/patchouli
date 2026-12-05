@@ -47,9 +47,12 @@ public sealed class RemoteTranslationCaptureTests
         await using RemoteLibrarySession remote = connection.Value;
         peer.Session.UseCases.Capabilities.DocumentExport.Should().BeTrue();
         remote.Capabilities.Should().Be(new LibrarySessionCapabilities(
-            true, true, true, true,
-            true, true, true, true,
-            true, false, true, true, true));
+                true, true, true, true,
+                true, true, true, true,
+                true, false, true, true, true) with
+            {
+                DocumentMedia = true, Search = true
+            });
         remote.Capabilities.TranslationInvocation.Should().BeTrue();
         remote.Capabilities.DocumentExport.Should().BeFalse("document export has no remote transport");
         remote.Capabilities.PageContent.Should()

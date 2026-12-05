@@ -17,9 +17,34 @@ internal sealed record AuthenticatedPeerDataCapabilities(
     bool ItemWrite,
     bool PageContent);
 
-/// <summary>Only the three credential-negotiated data groups; not a general capability/transport service locator.</summary>
+/// <summary>Library data delivery authorized by the local session or the authenticated peer descriptor.</summary>
 public static class LibraryDataDelivery
 {
+    public static bool ItemBrowse(ILibraryUseCases session)
+    {
+        return session.Capabilities.ItemBrowse && HasAuthenticatedDescriptor(session);
+    }
+
+    public static bool ItemRead(ILibraryUseCases session)
+    {
+        return session.Capabilities.ItemRead &&
+               (session.Kind == LibrarySessionKind.Local || session is IAuthenticatedPeerDataNegotiation
+               {
+                   NegotiatedDataCapabilities.ItemRead: true
+               });
+    }
+
+    public static bool FileImport(ILibraryUseCases session)
+    {
+        return session.Capabilities.FileImport && HasAuthenticatedDescriptor(session);
+    }
+
+    private static bool HasAuthenticatedDescriptor(ILibraryUseCases session)
+    {
+        return session.Kind == LibrarySessionKind.Local ||
+               session is IAuthenticatedPeerDataNegotiation { NegotiatedDataCapabilities: not null };
+    }
+
     public static bool PageContent(ILibraryUseCases session)
     {
         return session.Capabilities.PageContent &&

@@ -8,6 +8,8 @@ using Patchouli.UseCases;
 using Patchouli.UseCases.Catalog;
 using Patchouli.UseCases.Changes;
 using Patchouli.UseCases.Citations;
+using Patchouli.UseCases.Media;
+using Patchouli.UseCases.Search;
 
 namespace Patchouli.Host.UseCases;
 
@@ -25,6 +27,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
     private readonly LocalDocumentExportUseCases _documentExport;
     private readonly LocalPageContentUseCases _pageContent;
     private readonly LocalDocumentPageReadUseCases _documentPageRead;
+    private readonly LocalDocumentMediaUseCases _documentMedia;
+    private readonly LocalLibrarySearchUseCases _search;
     private readonly LocalLibraryItemWriteUseCases _itemWrite;
     private readonly LocalDocumentMapReadUseCases _documentMapRead;
     private readonly LocalTranslationReadUseCases _translationRead;
@@ -65,9 +69,11 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
             services.DocumentMarkdown, services.Markdown, services.Overlaps, services.Mcp, services.Items);
         _documentPageRead =
             new LocalDocumentPageReadUseCases((Infrastructure.Mcp.McpReadApi)services.Mcp, _pageContent);
+        _documentMedia = new LocalDocumentMediaUseCases(services.Pages, services.PageRenders);
+        _search = new LocalLibrarySearchUseCases(services.Search, services.VersionedEvidenceReader);
         Capabilities =
             new LibrarySessionCapabilities(true, true, true, true, true, true, _translation.IsConfigured, true, true,
-                true, true, true, true, true, true, true, true, true, true, true, true);
+                true, true, true, true, true, true, true, true, true, true, true, true, true, true);
         _imports = new LocalLibraryImports(services);
         _catalog = new LocalCatalogUseCases(services.LibraryItems, services.Library);
         _changes = new LocalLibraryChanges(services.LibraryRevisions, _catalog, services.LibraryRevisionMonitor);
@@ -84,6 +90,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
     public Patchouli.UseCases.Documents.IDocumentExportUseCases DocumentExport => _documentExport;
     public Patchouli.UseCases.Documents.IPageContentUseCases PageContent => _pageContent;
     public Patchouli.UseCases.Documents.IDocumentPageReadUseCases DocumentPageRead => _documentPageRead;
+    public IDocumentMediaUseCases DocumentMedia => _documentMedia;
+    public ILibrarySearchUseCases Search => _search;
     public Patchouli.UseCases.ItemWrite.ILibraryItemWriteUseCases ItemWrite => _itemWrite;
     public Patchouli.UseCases.Documents.IDocumentMapReadUseCases DocumentMapRead => _documentMapRead;
     public Patchouli.UseCases.Documents.ITranslationReadUseCases TranslationRead => _translationRead;
@@ -108,6 +116,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         Task ocrPresetsStopped = _ocrPresets.StopAdmissionAsync();
         Task translationReadStopped = _translationRead.StopAsync();
         Task documentPageReadStopped = _documentPageRead.StopAsync();
+        Task documentMediaStopped = _documentMedia.StopAsync();
+        Task searchStopped = _search.StopAsync();
         Task pageContentStopped = _pageContent.StopAsync(preserveManualDrafts);
         await _changes.StopAsync().ConfigureAwait(false);
         await _translation.StopAsync().ConfigureAwait(false);
@@ -115,7 +125,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
                 _catalog.StopAdmissionAndDrainAsync(), _imports.StopAsync(), _browse.StopAsync(), _itemRead.StopAsync(),
                 _documentExport.StopAsync(), pageContentStopped, documentPageReadStopped, itemWriteStopped, mapStopped,
                 translationReadStopped, styleStopped, aggregateStopped, bibStopped, snapshotsStopped, ocrQueueStopped,
-                ocrPresetsStopped)
+                ocrPresetsStopped, documentMediaStopped, searchStopped)
             .ConfigureAwait(false);
     }
 

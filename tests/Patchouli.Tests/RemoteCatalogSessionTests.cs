@@ -51,7 +51,10 @@ public sealed class RemoteCatalogSessionTests
         });
         remote.Capabilities.Should()
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
-                true, true));
+                    true, true) with
+                {
+                    DocumentMedia = true, Search = true
+                });
         Result<LibraryCatalogIdentity> identity = await remote.Catalog.GetIdentityAsync();
         identity.Value.Should().Be((await peer.Session.UseCases.Catalog.GetIdentityAsync()).Value);
         LibraryItemCursor? cursor = null;
@@ -380,7 +383,10 @@ public sealed class RemoteCatalogSessionTests
         remote.UseCases.Kind.Should().Be(LibrarySessionKind.Remote);
         remote.UseCases.Capabilities.Should()
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
-                true, true));
+                    true, true) with
+                {
+                    DocumentMedia = true, Search = true
+                });
         (await remote.UseCases.Citations.SearchAsync("Alpha")).IsSuccess.Should().BeTrue();
         (await remote.UseCases.Capture.GetCurrentTargetAsync()).Value.LibraryId.Should().Be(
             (await peer.Session.UseCases.Catalog.GetIdentityAsync()).Value.LibraryId);

@@ -53,7 +53,10 @@ public sealed class RemotePdfImportTests
         remote.Capabilities.TranslationInvocation.Should().BeFalse();
         remote.Capabilities.Should()
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
-                true, true));
+                    true, true) with
+                {
+                    DocumentMedia = true, Search = true
+                });
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Reactive;
 using System.Reactive.Concurrency;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Text.Json;
@@ -13,9 +14,11 @@ using Patchouli.Core.Ids;
 using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Search;
-using Patchouli.UI.Services;
 using Patchouli.Host.Composition;
+using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels.Core;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Search;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -24,6 +27,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     private static readonly TimeSpan DefaultSearchThrottle = TimeSpan.Zero;
 
     private readonly MainWindowViewModel _main;
+    private readonly ILibrarySearchUseCases? _searchUseCases;
     private readonly IScheduler _timingScheduler;
     private readonly IScheduler _uiScheduler;
     private readonly TimeSpan _searchThrottle;
@@ -62,14 +66,21 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     public RelayCommand ToggleAllHitsExpandedCommand { get; }
 
     [ObservableProperty] public partial bool IsSearching { get; private set; }
+    [ObservableProperty] private partial bool SearchFailed { get; set; }
 
     public SearchEvidenceViewModel(MainWindowViewModel m)
+        : this(m, null)
+    {
+    }
+
+    public SearchEvidenceViewModel(MainWindowViewModel m, ILibrarySearchUseCases? searchUseCases)
         : this(
             m,
             TaskPoolScheduler.Default,
             SynchronizationContext.Current is { } synchronizationContext
                 ? new SynchronizationContextScheduler(synchronizationContext)
-                : CurrentThreadScheduler.Instance)
+                : CurrentThreadScheduler.Instance,
+            searchUseCases: searchUseCases)
     {
     }
 
@@ -77,10 +88,12 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         MainWindowViewModel m,
         IScheduler timingScheduler,
         IScheduler uiScheduler,
-        TimeSpan? searchThrottle = null)
+        TimeSpan? searchThrottle = null,
+        ILibrarySearchUseCases? searchUseCases = null)
     {
         using IDisposable commandActivityTracker = AsyncCommand.UseActivityTracker(m.ActivityTracker);
         _main = m;
+        _searchUseCases = searchUseCases;
         _timingScheduler = timingScheduler;
         _uiScheduler = uiScheduler;
         _searchThrottle = searchThrottle ?? DefaultSearchThrottle;
@@ -104,11 +117,24 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             await _main.LogOperationAsync("rebuild_search_fts", Output);
         });
         SearchCommand = new AsyncCommand(ExecuteSearchCommandAsync);
-        MarkdownCommand = new AsyncCommand(async () =>
+        MarkdownCommand = new AsyncCommand(async cancellationToken =>
         {
-            Result<EvidencePageText> r = await ResolveMarkdownAsync(VersionedUri);
-            Markdown = r.IsSuccess ? r.Value.Markdown : "";
-            Output = r.IsSuccess ? Markdown : $"ERROR {r.ErrorCode}: {r.ErrorMessage}";
+            int libraryGeneration = _main.LibraryGeneration;
+            Result<EvidencePageText> result = await ResolveEvidenceAsync(VersionedUri, cancellationToken);
+            if (libraryGeneration != _main.LibraryGeneration)
+            {
+                return;
+            }
+
+            Markdown = result.IsSuccess ? result.Value.Markdown : "";
+            if (result.IsSuccess)
+            {
+                Output = Markdown;
+            }
+            else
+            {
+                ReportFailure(result.ErrorCode, result.ErrorMessage);
+            }
         });
         CopyMarkdownCommand = new AsyncCommand(async () =>
         {
@@ -147,7 +173,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 h => PropertyChanged -= h);
 
         IObservable<Unit> searchStateChanged = propertyChanges
-            .Where(e => e.EventArgs.PropertyName is nameof(Query) or nameof(IsSearching))
+            .Where(e => e.EventArgs.PropertyName is nameof(Query) or nameof(IsSearching) or nameof(SearchFailed))
             .Select(_ => Unit.Default);
 
         IObservable<EventPattern<NotifyCollectionChangedEventArgs>> fullTextCollectionChanges = Observable
@@ -163,9 +189,10 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 FullTextResults.Count > 0);
 
         Observable.Merge(fullTextRowsChanged, searchStateChanged)
-            .Select(_ => FullTextResults.Count == 0 && !IsSearching && !string.IsNullOrWhiteSpace(Query))
+            .Select(_ => FullTextResults.Count == 0 && !IsSearching && !SearchFailed &&
+                         !string.IsNullOrWhiteSpace(Query))
             .BindOutput(this, no => HasNoResults = no, ImmediateScheduler.Instance, null, true,
-                FullTextResults.Count == 0 && !IsSearching && !string.IsNullOrWhiteSpace(Query));
+                FullTextResults.Count == 0 && !IsSearching && !SearchFailed && !string.IsNullOrWhiteSpace(Query));
 
         IObservable<SearchHitItemViewModel?> hitChanges = fullTextCollectionChanges
             .Select(_ =>
@@ -177,12 +204,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 }
 
                 IObservable<SearchHitItemViewModel?> itemChanges = items
-                    .Select(item => Observable
-                        .FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
-                            h => item.PropertyChanged += h,
-                            h => item.PropertyChanged -= h)
-                        .Where(e => e.EventArgs.PropertyName == nameof(SearchHitItemViewModel.IsExpanded))
-                        .Select(_ => (SearchHitItemViewModel?)item))
+                    .Select(ObserveHitExpansion)
                     .Merge();
 
                 return itemChanges.StartWith((SearchHitItemViewModel?)null);
@@ -210,6 +232,31 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                     HitExpansionChanged?.Invoke(item);
                 }
             }));
+    }
+
+    private IObservable<SearchHitItemViewModel?> ObserveHitExpansion(SearchHitItemViewModel hit)
+    {
+        IObservable<SearchHitItemViewModel?> changes = Observable
+            .FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
+                h => hit.PropertyChanged += h,
+                h => hit.PropertyChanged -= h)
+            .Where(e => e.EventArgs.PropertyName == nameof(SearchHitItemViewModel.IsExpanded))
+            .Select(_ => (SearchHitItemViewModel?)hit);
+
+        if (hit.Snippets is not ExpandableSearchSnippets snippets)
+        {
+            return changes;
+        }
+
+        // Load on explicit expansion so the initial search stays a single page request.
+        return changes.Publish(shared => Observable.Create<SearchHitItemViewModel?>(observer =>
+            new CompositeDisposable(shared.Subscribe(observer),
+                ReactiveUiFlow.SubscribeLatest(shared.Select(_ => Unit.Default), TimeSpan.Zero, _timingScheduler,
+                    _uiScheduler,
+                    token => hit.IsExpanded && !snippets.ContextLoaded
+                        ? ExpandHitContextAsync(hit, snippets, token)
+                        : Task.CompletedTask,
+                    exception => _main.ReportError($"无法读取搜索上下文：{exception.Message}")))));
     }
 
     [ObservableProperty] public partial string Query { get; set; } = "";
@@ -319,11 +366,16 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             return;
         }
 
-        Result<EvidencePageText> markdown = await ResolveMarkdownAsync(versionedUri);
+        int libraryGeneration = _main.LibraryGeneration;
+        Result<EvidencePageText> markdown = await ResolveEvidenceAsync(versionedUri, CancellationToken.None);
+        if (libraryGeneration != _main.LibraryGeneration)
+        {
+            return;
+        }
+
         if (markdown.IsFailure)
         {
-            Output = $"ERROR {markdown.ErrorCode}: {markdown.ErrorMessage}";
-            _main.Report(Output);
+            ReportFailure(markdown.ErrorCode, markdown.ErrorMessage);
             await _main.LogOperationAsync("copy_search_result_evidence_markdown", Output);
             return;
         }
@@ -382,8 +434,15 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             out bool visible) || visible;
     }
 
-    private async Task<Result<EvidencePageText>> ResolveMarkdownAsync(string? versionedUri)
+    private async Task<ILibrarySearchUseCases> SearchUseCasesAsync()
     {
+        return _searchUseCases ?? (await _main.UseCasesAsync()).Search;
+    }
+
+    private async Task<Result<EvidencePageText>> ResolveEvidenceAsync(string? versionedUri,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(versionedUri))
         {
             return Result<EvidencePageText>.Failure(AppErrorCodes.ValidationFailed, "缺少版本化证据 URI。");
@@ -395,12 +454,24 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             return Result<EvidencePageText>.Failure(AppErrorCodes.ValidationFailed, "无法解析版本化证据 URI。");
         }
 
-        HostServices services = await _main.ServicesAsync();
-        return await services.VersionedEvidenceReader.GetBoxTextAsync(
+        ILibrarySearchUseCases searchUseCases = await SearchUseCasesAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        LibraryEvidenceRequest request = new(
             Patchouli.Core.Ids.DocumentInstanceId.Parse(target.ResourceId),
             (target.PageIndex ?? 0) + 1,
             target.RevisionId,
             target.BoxId);
+        Result<EvidencePageText> result = await searchUseCases.ResolveEvidenceAsync(request, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    private void ReportFailure(string? code, string? message)
+    {
+        Output = code == SessionErrorCodes.CapabilityUnavailable
+            ? $"ERROR {code}: 当前资料库会话不支持此操作。"
+            : $"ERROR {code}: {message}";
+        _main.ReportError(Output);
     }
 
     private Task ExecuteSearchCommandAsync()
@@ -419,23 +490,17 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             _main.ActivityTracker.BeginScope("搜索", HostActivityKind.UiCommand, "查询与投影结果");
         int searchId = Interlocked.Increment(ref _activeSearchId);
         int libraryGeneration = _main.LibraryGeneration;
-        SearchRequest request = new(Query.Trim()) { ItemFilters = _main.SearchFilters.BuildFilters() };
-        HostServices services = await _main.ServicesAsync();
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
-        {
-            return;
-        }
-
+        LibraryFullTextSearchRequest request = new(Query.Trim(), ItemFilters: _main.SearchFilters.BuildFilters());
         IsSearching = true;
+        SearchFailed = false;
         try
         {
-            await SearchFullTextAsync(services, libraryGeneration, request, cancellationToken);
+            await SearchFullTextAsync(libraryGeneration, request, cancellationToken);
         }
         finally
         {
             if (Volatile.Read(ref _activeSearchId) == searchId &&
-                _main.IsCurrentLibraryContext(services, libraryGeneration))
+                libraryGeneration == _main.LibraryGeneration)
             {
                 IsSearching = false;
             }
@@ -489,9 +554,8 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     }
 
     private async Task SearchFullTextAsync(
-        HostServices services,
         int libraryGeneration,
-        SearchRequest request,
+        LibraryFullTextSearchRequest request,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -501,7 +565,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             await RunOnUiThreadAsync(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+                if (libraryGeneration != _main.LibraryGeneration)
                 {
                     return;
                 }
@@ -514,8 +578,14 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             return;
         }
 
-        Result<SearchResultPage> r = await Task.Run(
-            () => services.Search.SearchLibraryAsync(request, cancellationToken), cancellationToken);
+        ILibrarySearchUseCases searchUseCases = await SearchUseCasesAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (libraryGeneration != _main.LibraryGeneration)
+        {
+            return;
+        }
+
+        Result<LibrarySearchPage> r = await searchUseCases.SearchAsync(request, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
         if (r.IsFailure)
@@ -523,18 +593,20 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             await RunOnUiThreadAsync(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+                if (libraryGeneration != _main.LibraryGeneration)
                 {
                     return;
                 }
 
+                SearchFailed = true;
                 ClearResults();
-                IndexStatus = "";
-                AffectedScopesSummary = "";
-                EstimatedTotalText = "";
-                Output = $"ERROR {r.ErrorCode}: {r.ErrorMessage}";
+                if (r.ErrorCode == LibrarySearchErrorCodes.IndexUnavailable)
+                {
+                    IndexStatus = SearchIndexStatusValue.Unavailable;
+                }
+
+                ReportFailure(r.ErrorCode, r.ErrorMessage);
                 RaiseResultProperties();
-                _main.Report(Output);
             }, cancellationToken);
             return;
         }
@@ -542,13 +614,9 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         Dictionary<ItemId, IReadOnlyList<SearchPageResult>> pagesByItem = r.Value.Results
             .GroupBy(page => page.ItemId)
             .ToDictionary(group => group.Key, group => (IReadOnlyList<SearchPageResult>)group.ToArray());
-        Result<IReadOnlyList<LibraryItemRow>> items = await Task.Run(() =>
-            services.LibraryItems.GetRowsByIdsAsync(pagesByItem.Keys, cancellationToken), cancellationToken);
+        Dictionary<ItemId, LibraryItemRow> rowsByItem =
+            await GetLocalItemRowsAsync(pagesByItem.Keys, libraryGeneration, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-
-        Dictionary<ItemId, LibraryItemRow> rowsByItem = items.IsSuccess
-            ? items.Value.ToDictionary(row => row.ItemId)
-            : new Dictionary<ItemId, LibraryItemRow>();
 
         bool expandHits = _main.DeviceSettingsOwner.PresentedUiPreferences.ExpandFullTextSearchResults;
         List<SearchHitItemViewModel> hits = new();
@@ -556,23 +624,13 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         string? firstMatchedUnit = default;
         foreach ((ItemId itemId, IReadOnlyList<SearchPageResult> itemPages) in pagesByItem)
         {
-            List<SearchHitSnippetViewModel> snippets = new();
+            ExpandableSearchSnippets snippets = new(query);
             foreach (SearchPageResult page in itemPages.OrderBy(page => page.PageIndex))
             {
                 foreach (SearchMatchedUnit unit in page.MatchedUnits)
                 {
                     units.Add($"{unit.UnitId} | {unit.Text}");
-                    SearchMatchedUnitViewModel unitVm = new(
-                        unit.UnitId.ToString(),
-                        unit.Text,
-                        unit.BoxType,
-                        unit.Ordinal,
-                        unit.IsMatch,
-                        page.DocumentInstanceId,
-                        page.PageIndex,
-                        unit.BoxId,
-                        unit.TreeRevisionId);
-                    snippets.Add(new SearchHitSnippetViewModel(unitVm, query, JumpToHitAsync));
+                    snippets.Add(CreateSnippet(unit, page.DocumentInstanceId, page.PageIndex, query));
                     firstMatchedUnit ??= unit.UnitId.ToString();
                 }
             }
@@ -585,7 +643,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         await RunOnUiThreadAsync(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+            if (libraryGeneration != _main.LibraryGeneration)
             {
                 return;
             }
@@ -607,7 +665,8 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             UnitId = firstMatchedUnit ?? "";
             VersionedUri = "";
             IndexStatus = r.Value.IndexStatus;
-            AffectedScopesSummary = r.Value.AffectedScopesSummary ?? "";
+            // The use-case page exposes the index status without storage diagnostics.
+            AffectedScopesSummary = "";
             EstimatedTotalText = r.Value.EstimatedTotal?.ToString() ?? $"{r.Value.Results.Count} 页";
             Output = JsonSerializer.Serialize(r.Value, new JsonSerializerOptions { WriteIndented = true });
             RaiseColumnVisibility();
@@ -618,11 +677,112 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         }, cancellationToken);
     }
 
+    private async Task<Dictionary<ItemId, LibraryItemRow>> GetLocalItemRowsAsync(
+        IReadOnlyCollection<ItemId> itemIds, int libraryGeneration, CancellationToken cancellationToken)
+    {
+        if (itemIds.Count == 0 || libraryGeneration != _main.LibraryGeneration ||
+            _main.IsRemoteSession || !_main.HasOpenRuntimeDatabase)
+        {
+            return new Dictionary<ItemId, LibraryItemRow>();
+        }
+
+        HostServices services = await _main.ServicesAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        {
+            return new Dictionary<ItemId, LibraryItemRow>();
+        }
+
+        Result<IReadOnlyList<LibraryItemRow>> items = await Task.Run(() =>
+            services.LibraryItems.GetRowsByIdsAsync(itemIds, cancellationToken), cancellationToken);
+        return items.IsSuccess
+            ? items.Value.ToDictionary(row => row.ItemId)
+            : new Dictionary<ItemId, LibraryItemRow>();
+    }
+
+    private async Task ExpandHitContextAsync(SearchHitItemViewModel hit, ExpandableSearchSnippets snippets,
+        CancellationToken cancellationToken)
+    {
+        int libraryGeneration = _main.LibraryGeneration;
+        SearchHitSnippetViewModel[] matches = snippets.ToArray();
+        if (matches.Length == 0)
+        {
+            return;
+        }
+
+        ILibrarySearchUseCases searchUseCases = await SearchUseCasesAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        Dictionary<string, SearchHitSnippetViewModel> combined =
+            matches.ToDictionary(snippet => snippet.Unit.UnitId, StringComparer.Ordinal);
+        foreach (SearchHitSnippetViewModel snippet in matches)
+        {
+            SearchMatchedUnitViewModel match = snippet.Unit;
+            SearchUnitId unitId = SearchUnitId.Parse(match.UnitId);
+            Result<IReadOnlyList<SearchMatchedUnit>> context =
+                await searchUseCases.GetContextAsync(new LibrarySearchContextRequest(unitId), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (context.IsFailure)
+            {
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (libraryGeneration == _main.LibraryGeneration)
+                    {
+                        ReportFailure(context.ErrorCode, context.ErrorMessage);
+                    }
+                }, cancellationToken);
+                return;
+            }
+
+            SearchMatchedUnit? anchor = context.Value.FirstOrDefault(unit => unit.UnitId == unitId);
+            if (anchor is null || anchor.TreeRevisionId != match.TreeRevisionId)
+            {
+                continue;
+            }
+
+            foreach (SearchMatchedUnit unit in context.Value)
+            {
+                if (unit.PageId == anchor.PageId && unit.TreeRevisionId == anchor.TreeRevisionId &&
+                    !combined.ContainsKey(unit.UnitId.ToString()))
+                {
+                    combined.Add(unit.UnitId.ToString(),
+                        CreateSnippet(unit with { IsMatch = false }, match.DocumentInstanceId, match.PageIndex,
+                            snippets.Query));
+                }
+            }
+        }
+
+        await RunOnUiThreadAsync(() =>
+        {
+            if (libraryGeneration != _main.LibraryGeneration || !hit.IsExpanded)
+            {
+                return;
+            }
+
+            snippets.ContextLoaded = true;
+            if (combined.Count == snippets.Count)
+            {
+                return;
+            }
+
+            SearchHitSnippetViewModel[] ordered = combined.Values.OrderBy(snippet => snippet.Unit.PageIndex)
+                .ThenBy(snippet => snippet.Unit.DocumentInstanceId.Value)
+                .ThenBy(snippet => snippet.Unit.ReadingOrder).ToArray();
+            snippets.Clear();
+            foreach (SearchHitSnippetViewModel snippet in ordered)
+            {
+                snippets.Add(snippet);
+            }
+
+            hit.NotifySnippetLayoutChanged();
+        }, cancellationToken);
+    }
+
     internal void DetachLibraryContext()
     {
         Interlocked.Increment(ref _activeSearchId);
         IsSearching = false;
         Query = "";
+        SearchFailed = false;
         ClearResults();
         Output = "";
         IndexStatus = "";
@@ -631,9 +791,41 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         RaiseResultProperties();
     }
 
-    private Task JumpToHitAsync(SearchMatchedUnitViewModel unit)
+    private SearchHitSnippetViewModel CreateSnippet(SearchMatchedUnit unit,
+        DocumentInstanceId documentId, int pageIndex, string query)
     {
-        return _main.NavigateToSearchHitAsync(unit.VersionedUri);
+        SearchMatchedUnitViewModel viewModel = new(unit.UnitId.ToString(), unit.Text, unit.BoxType, unit.Ordinal,
+            unit.IsMatch, documentId, pageIndex, unit.BoxId, unit.TreeRevisionId);
+        return new SearchHitSnippetViewModel(viewModel, query, JumpToHitAsync);
+    }
+
+    private async Task JumpToHitAsync(SearchMatchedUnitViewModel unit)
+    {
+        int libraryGeneration = _main.LibraryGeneration;
+        Result<EvidencePageText> result = await ResolveEvidenceAsync(unit.VersionedUri, CancellationToken.None);
+        if (libraryGeneration != _main.LibraryGeneration)
+        {
+            return;
+        }
+
+        if (result.IsFailure)
+        {
+            ReportFailure(result.ErrorCode, result.ErrorMessage);
+            return;
+        }
+
+        // The page URI lets the shell open the PDF without resolving the evidence a second time.
+        await _main.NavigateToSearchHitAsync(
+            PatchouliUriNavigationParser.BuildTextPageUri(unit.DocumentInstanceId, unit.PageIndex));
+        if (libraryGeneration == _main.LibraryGeneration && _main.ActiveTab?.Content is PdfWorkspaceViewModel pdf &&
+            pdf.PageIndex == unit.PageIndex &&
+            string.Equals(pdf.Item.DocumentInstanceId, unit.DocumentInstanceId.ToString(),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            _main.Report(pdf.TryHighlightBox(unit.BoxId)
+                ? $"已打开并高亮证据（版本 {result.Value.TreeRevisionId}）。"
+                : $"已打开证据页面；当前布局中没有可高亮的原 Box（{result.Value.TreeRevisionId}）。");
+        }
     }
 
     private LibraryItemViewModel CreateItemViewModel(LibraryItemRow row)
@@ -699,5 +891,21 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     private void RaiseResultProperties()
     {
         Raise(nameof(FullTextResults));
+    }
+
+    private sealed class ExpandableSearchSnippets(string query) : ObservableCollection<SearchHitSnippetViewModel>
+    {
+        public string Query { get; } = query;
+        public bool ContextLoaded { get; set; }
+    }
+}
+
+public sealed partial class SearchHitItemViewModel
+{
+    // Search context can change the height while the grid is displaying this row.
+    internal void NotifySnippetLayoutChanged()
+    {
+        Raise(nameof(DetailsHeight));
+        Raise(nameof(DetailsContainerHeight));
     }
 }

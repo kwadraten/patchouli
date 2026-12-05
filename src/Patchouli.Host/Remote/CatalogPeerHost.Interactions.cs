@@ -22,6 +22,19 @@ public sealed partial class CatalogPeerHost
     private async Task InteractAsync(HttpContext context, CatalogPeerCredentials.Grant grant,
         ILibraryRequestLease lease)
     {
+        CatalogPeerScope required = context.Request.Path.Value switch
+        {
+            PeerPageContentProtocol.Path => CatalogPeerScope.PageEdit,
+            PeerInteractionProtocol.ItemWritePath => CatalogPeerScope.ItemWrite,
+            PeerInteractionProtocol.DocumentPageReadPath or PeerInteractionProtocol.ItemReadPath
+                or PeerInteractionProtocol.BrowsePath => CatalogPeerScope.Read,
+            _ => CatalogPeerScope.None
+        };
+        if (!await RequireScopeAsync(context, grant, required))
+        {
+            return;
+        }
+
         if (!string.Equals(context.Request.ContentType?.Split(';', 2)[0], "application/json",
                 StringComparison.OrdinalIgnoreCase))
         {
@@ -74,6 +87,25 @@ public sealed partial class CatalogPeerHost
             {
                 await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
                 return;
+            }
+
+            if (required == CatalogPeerScope.None)
+            {
+                required = context.Request.Path.Value switch
+                {
+                    PeerInteractionProtocol.CitationsPath => request.Operation is "preview" or "import-entry"
+                        ? CatalogPeerScope.BibliographyImport
+                        : CatalogPeerScope.Read,
+                    PeerInteractionProtocol.CapturePath =>
+                        request.Operation.StartsWith("translation-", StringComparison.Ordinal)
+                            ? CatalogPeerScope.TranslationInvocation
+                            : CatalogPeerScope.WebCapture,
+                    _ => throw new InvalidOperationException("Unknown peer interaction path.")
+                };
+                if (!await RequireScopeAsync(context, grant, required))
+                {
+                    return;
+                }
             }
 
             Result<LibraryCatalogIdentity> identity =

@@ -22,6 +22,11 @@ public sealed partial class CatalogPeerHost
 
     private async Task UploadPdfAsync(HttpContext context, CatalogPeerCredentials.Grant grant)
     {
+        if (!await RequireScopeAsync(context, grant, CatalogPeerScope.FileImport))
+        {
+            return;
+        }
+
         PeerPdfUploadMetadata? metadata;
         try
         {
@@ -64,6 +69,11 @@ public sealed partial class CatalogPeerHost
         if (PeerImportReplayPolicy.Validate(operation, _clock.GetUtcNow()) is { } operationError)
         {
             await ErrorAsync(context, 400, operationError);
+            return;
+        }
+
+        if (metadata.Attachment is not null && !await RequireScopeAsync(context, grant, CatalogPeerScope.WebCapture))
+        {
             return;
         }
 
@@ -173,7 +183,7 @@ public sealed partial class CatalogPeerHost
                 Result<WebCaptureAttachmentResult> attached = await lease.UseCases.Capture.SaveAttachmentAsync(
                     new WebCaptureAttachmentRequest(
                         CaptureSession(grant, capture.SessionId), capture.ParentSourceKey,
-                        new Patchouli.Core.Capture.WebCaptureStagedFile(upload.LocalPath, name, "application/pdf",
+                        new WebCaptureStagedFile(upload.LocalPath, name, "application/pdf",
                             metadata.Length, upload.Sha256)), stop.Token);
                 await InteractionReply(context, attached);
                 return;

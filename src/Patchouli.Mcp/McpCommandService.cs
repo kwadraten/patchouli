@@ -49,15 +49,19 @@ public sealed partial class McpCommandService
     private readonly ILibraryImportUseCases? _imports;
     private readonly ILibraryCatalogUseCases? _catalog;
     private readonly bool _useCasesOnly;
+    private readonly ILibraryUseCases? _capabilitySession;
     private readonly ILibraryBrowseUseCases? _browse;
     private readonly UseCases.ItemRead.ILibraryItemReadUseCases? _itemRead;
-    private readonly bool _itemReadAdvertised = true;
     private readonly McpDocumentPageReadAdapter? _documentPageRead;
-    private readonly bool _documentPageReadAdvertised = true;
     private readonly UseCases.ItemWrite.ILibraryItemWriteUseCases? _itemWrite;
-    private readonly bool _itemWriteAdvertised = true;
     private readonly UseCases.Documents.IPageContentUseCases? _pageContent;
-    private readonly bool _pageWriteAdvertised = true;
+    private bool CanReadItems => _capabilitySession is null || LibraryDataDelivery.ItemRead(_capabilitySession);
+
+    private bool CanReadDocumentPages =>
+        _capabilitySession is null || LibraryDataDelivery.DocumentPageRead(_capabilitySession);
+
+    private bool CanWriteItems => _capabilitySession is null || LibraryDataDelivery.ItemWrite(_capabilitySession);
+    private bool CanEditPages => _capabilitySession is null || LibraryDataDelivery.PageContent(_capabilitySession);
     private readonly UseCases.Documents.IDocumentMapReadUseCases? _documentMapRead;
     private readonly McpTranslationReadAdapter? _translationRead;
     private readonly bool _mapReadAdvertised = true;
@@ -68,7 +72,7 @@ public sealed partial class McpCommandService
     private readonly bool _aggregateReadAdvertised = true;
     private readonly UseCases.Resources.ILegacyBibReadUseCases? _legacyBibRead;
     private readonly bool _legacyBibReadAdvertised = true;
-    private readonly bool _browseAdvertised = true;
+    private bool _browseAdvertised => _capabilitySession is null || LibraryDataDelivery.ItemBrowse(_capabilitySession);
     private readonly IMcpOcrRunsApi? _ocrRuns;
     private readonly bool _exposeLibraryTags;
     private readonly bool _exposeLibraryCollections;
@@ -157,11 +161,7 @@ public sealed partial class McpCommandService
             pageContent: useCases.PageContent, legacyBibRead: useCases.LegacyBibRead)
     {
         _useCasesOnly = true;
-        _browseAdvertised = useCases.Capabilities.ItemBrowse;
-        _itemReadAdvertised = useCases.Capabilities.ItemRead;
-        _documentPageReadAdvertised = LibraryDataDelivery.DocumentPageRead(useCases);
-        _itemWriteAdvertised = LibraryDataDelivery.ItemWrite(useCases);
-        _pageWriteAdvertised = LibraryDataDelivery.PageContent(useCases);
+        _capabilitySession = useCases;
         _legacyBibReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.LegacyBibRead;
         _mapReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.DocumentMapRead;
         _styleReadAdvertised = useCases.Kind == LibrarySessionKind.Local && useCases.Capabilities.StyleRead;
@@ -202,6 +202,12 @@ public sealed partial class McpCommandService
     public async Task<McpCommandResult<McpFindMeta, object>> FindAsync(McpFindRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (_capabilitySession is { Kind: LibrarySessionKind.Remote } && !_browseAdvertised)
+        {
+            return RejectBeforeLibraryRequest<McpFindMeta, object>(new McpFindMeta("lib:0", 0, 0, 0),
+                McpErrorCode.Unavailable, "capability_unavailable: Item browse is not delivered by this session.");
+        }
+
         if (_browse is not null)
         {
             McpCommandResult<McpFindMeta, object>?
@@ -256,18 +262,18 @@ public sealed partial class McpCommandService
         }
 
         // Reject these undelivered scopes BEFORE FetchCore can ask catalog/descriptor/transport for state.
-        if (_useCasesOnly && !_documentPageReadAdvertised && request.Uris is { } uris && uris.Any(IsPageReadUri))
+        if (_useCasesOnly && !CanReadDocumentPages && request.Uris is { } uris && uris.Any(IsPageReadUri))
         {
             return RejectedDataFetch(
                 "capability_unavailable: Committed texts and page navigation are not delivered by this session.");
         }
 
-        if (_useCasesOnly && !_itemReadAdvertised && request.Uris?.Any(IsItemWriteUri) == true)
+        if (_useCasesOnly && !CanReadItems && request.Uris?.Any(IsItemWriteUri) == true)
         {
             return RejectedDataFetch("capability_unavailable: Item YAML fetch is not delivered by this session.");
         }
 
-        if (_useCasesOnly && !_itemReadAdvertised && !_documentPageReadAdvertised && !_mapReadAdvertised &&
+        if (_useCasesOnly && !CanReadItems && !CanReadDocumentPages && !_mapReadAdvertised &&
             !_translationReadAdvertised && !_styleReadAdvertised && !_aggregateReadAdvertised &&
             !_legacyBibReadAdvertised)
         {
@@ -282,8 +288,8 @@ public sealed partial class McpCommandService
     public async Task<McpCommandResult<McpPutMeta, McpPutResult>> PutAsync(McpPutRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (_useCasesOnly && !(IsItemWriteUri(request.Uri) && _itemWriteAdvertised) &&
-            !(IsSourcePagePutUri(request.Uri) && _pageWriteAdvertised))
+        if (_useCasesOnly && !(IsItemWriteUri(request.Uri) && CanWriteItems) &&
+            !(IsSourcePagePutUri(request.Uri) && CanEditPages))
         {
             McpErrorCode code = _putEnabled ? McpErrorCode.Unavailable : McpErrorCode.PermissionDenied;
             string detail = IsItemWriteUri(request.Uri)
@@ -294,10 +300,7 @@ public sealed partial class McpCommandService
             // Supply the rejection envelope too: protocol serialization must not query remote catalog for an error revision.
             if (IsItemWriteUri(request.Uri) || IsSourcePagePutUri(request.Uri))
             {
-                McpEnvelope<McpPutMeta, McpPutResult> rejected = McpEnvelope<McpPutMeta, McpPutResult>.Create(
-                    new McpPutMeta("lib:0"), [],
-                    message: new McpMessage(McpToolError.From(code, detail).ToTerminalLine(), []));
-                return McpCommandResult<McpPutMeta, McpPutResult>.ErrorWithContent(rejected, code, detail);
+                return RejectBeforeLibraryRequest<McpPutMeta, McpPutResult>(new McpPutMeta("lib:0"), code, detail);
             }
 
             return McpCommandResult<McpPutMeta, McpPutResult>.Fail(code, detail);
@@ -305,6 +308,16 @@ public sealed partial class McpCommandService
 
         return WithLegacyWarnings(await PutCoreAsync(request, cancellationToken), [request.Uri],
             new McpPutMeta("lib:0"));
+    }
+
+    private static McpCommandResult<TMeta, TEntry> RejectBeforeLibraryRequest<TMeta, TEntry>(
+        TMeta meta, McpErrorCode code, string detail)
+        where TMeta : class
+        where TEntry : class
+    {
+        McpEnvelope<TMeta, TEntry> envelope = McpEnvelope<TMeta, TEntry>.Create(meta, [],
+            message: new McpMessage(McpToolError.From(code, detail).ToTerminalLine(), []));
+        return McpCommandResult<TMeta, TEntry>.ErrorWithContent(envelope, code, detail);
     }
 
     public async Task<McpCommandResult<McpCiteMeta, McpCitationResult>> CiteAsync(McpCiteRequest request,
@@ -343,6 +356,12 @@ public sealed partial class McpCommandService
         {
             return McpCommandResult<McpAddMeta, McpAddResult>.Fail(McpErrorCode.PermissionDenied,
                 "add is disabled by the host's MCP tool switches.");
+        }
+
+        if (_capabilitySession is { Kind: LibrarySessionKind.Remote } remote && !LibraryDataDelivery.FileImport(remote))
+        {
+            return RejectBeforeLibraryRequest<McpAddMeta, McpAddResult>(new McpAddMeta("lib:0"),
+                McpErrorCode.Unavailable, "capability_unavailable: File import is not delivered by this session.");
         }
 
         if (_imports is null && _fileImport is null)
@@ -692,6 +711,16 @@ public sealed partial class McpCommandService
 
         limitBytes = Math.Min(limitBytes, MaxLimitBytes);
 
+        McpServerSettings? permissions = await PermissionSettingsAsync(cancellationToken);
+        if (request.Uris.Any(uri => !Allowed(permissions, "fetch", uri)))
+        {
+            const string detail = "fetch is disabled for a requested domain.";
+            return _capabilitySession is { Kind: LibrarySessionKind.Remote }
+                ? RejectBeforeLibraryRequest<McpFetchMeta, McpFetchResult>(new McpFetchMeta("lib:0"),
+                    McpErrorCode.PermissionDenied, detail)
+                : McpCommandResult<McpFetchMeta, McpFetchResult>.Fail(McpErrorCode.PermissionDenied, detail);
+        }
+
         Result<McpLibraryStateResponse> state = _useCasesOnly || (_itemRead is not null && _catalog is not null)
             ? await ReadDeliveredLibraryStateAsync(cancellationToken)
             : await _read.GetCurrentLibraryStateAsync(cancellationToken);
@@ -703,13 +732,6 @@ public sealed partial class McpCommandService
         }
 
         List<McpFetchResult> entries = [];
-        McpServerSettings? permissions = await PermissionSettingsAsync(cancellationToken);
-        if (request.Uris.Any(uri => !Allowed(permissions, "fetch", uri)))
-        {
-            return McpCommandResult<McpFetchMeta, McpFetchResult>.Fail(McpErrorCode.PermissionDenied,
-                "fetch is disabled for a requested domain.");
-        }
-
         foreach (string uri in request.Uris)
         {
             entries.Add(await FetchSingleAsync(uri, request.Range, limitBytes, state.Value, cancellationToken));
@@ -758,8 +780,11 @@ public sealed partial class McpCommandService
 
         if (!_putEnabled || !Allowed(await PermissionSettingsAsync(cancellationToken), "put", request.Uri))
         {
-            return McpCommandResult<McpPutMeta, McpPutResult>.Fail(McpErrorCode.PermissionDenied,
-                "put is disabled by the host's MCP tool switches.");
+            const string detail = "put is disabled by the host's MCP permissions.";
+            return _capabilitySession is { Kind: LibrarySessionKind.Remote }
+                ? RejectBeforeLibraryRequest<McpPutMeta, McpPutResult>(new McpPutMeta("lib:0"),
+                    McpErrorCode.PermissionDenied, detail)
+                : McpCommandResult<McpPutMeta, McpPutResult>.Fail(McpErrorCode.PermissionDenied, detail);
         }
 
         if (request.Content is null == request.Boxes is null || request.Boxes is { Count: 0 or > 100 })
@@ -1162,7 +1187,7 @@ public sealed partial class McpCommandService
         }
 
         if (_useCasesOnly && (parsed.Value.Kind != McpUriKind.Item || parsed.Value.IsLegacy) &&
-            !(_documentPageReadAdvertised && IsPageReadTarget(parsed.Value)) &&
+            !(CanReadDocumentPages && IsPageReadTarget(parsed.Value)) &&
             !(_mapReadAdvertised && parsed.Value.Kind == McpUriKind.DocumentMap) &&
             !(_translationReadAdvertised &&
               parsed.Value.Kind is McpUriKind.TranslationDocument or McpUriKind.TranslationPage) &&

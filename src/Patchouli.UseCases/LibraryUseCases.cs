@@ -70,7 +70,15 @@ public sealed record LibrarySessionCapabilities(
     [property:
         System.Text.Json.Serialization.JsonIgnore(Condition =
             System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool OcrPresets = false);
+    bool OcrPresets = false,
+    [property:
+        System.Text.Json.Serialization.JsonIgnore(Condition =
+            System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool DocumentMedia = false,
+    [property:
+        System.Text.Json.Serialization.JsonIgnore(Condition =
+            System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool Search = false);
 
 public static class SessionErrorCodes
 {
@@ -114,6 +122,8 @@ public interface ILibraryUseCases
     Documents.IDocumentExportUseCases DocumentExport => Documents.UnavailableDocumentExport.Instance;
     Documents.IPageContentUseCases PageContent => Documents.UnavailablePageContent.Instance;
     Documents.IDocumentPageReadUseCases DocumentPageRead => Documents.UnavailableDocumentPageRead.Instance;
+    Media.IDocumentMediaUseCases DocumentMedia => Media.UnavailableDocumentMediaUseCases.Instance;
+    Search.ILibrarySearchUseCases Search => global::Patchouli.UseCases.Search.UnavailableLibrarySearchUseCases.Instance;
     Documents.IDocumentMapReadUseCases DocumentMapRead => Documents.UnavailableDocumentMapRead.Instance;
     Documents.ITranslationReadUseCases TranslationRead => Documents.UnavailableTranslationRead.Instance;
     Resources.IStyleReadUseCases StyleRead => Resources.UnavailableStyleRead.Instance;

@@ -5,6 +5,20 @@ using Patchouli.Core.Library;
 
 namespace Patchouli.Host.Remote;
 
+[Flags]
+public enum CatalogPeerScope
+{
+    None = 0,
+    Read = 1 << 0,
+    ItemWrite = 1 << 1,
+    PageEdit = 1 << 2,
+    FileImport = 1 << 3,
+    BibliographyImport = 1 << 4,
+    WebCapture = 1 << 5,
+    TranslationInvocation = 1 << 6,
+    All = Read | ItemWrite | PageEdit | FileImport | BibliographyImport | WebCapture | TranslationInvocation
+}
+
 internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPerMinute)
 {
     private readonly object _gate = new();
@@ -12,9 +26,19 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
 
     internal CatalogPeerCredentialGrant Issue(LibraryId library, TimeSpan lifetime)
     {
+        return Issue(library, lifetime, CatalogPeerScope.All);
+    }
+
+    internal CatalogPeerCredentialGrant Issue(LibraryId library, TimeSpan lifetime, CatalogPeerScope scope)
+    {
         if (lifetime < TimeSpan.FromSeconds(1) || lifetime > TimeSpan.FromHours(24))
         {
             throw new ArgumentOutOfRangeException(nameof(lifetime));
+        }
+
+        if ((scope & ~CatalogPeerScope.All) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scope));
         }
 
         lock (_gate)
@@ -30,7 +54,7 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
                 .Replace('+', '-').Replace('/', '_');
             DateTimeOffset expiry = now.Add(lifetime);
             string handle = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-            _grants.Add(new Grant(handle, SHA256.HashData(Encoding.UTF8.GetBytes(token)), library, expiry, now));
+            _grants.Add(new Grant(handle, SHA256.HashData(Encoding.UTF8.GetBytes(token)), library, expiry, now, scope));
             return new CatalogPeerCredentialGrant(handle, token, expiry);
         }
     }
@@ -181,11 +205,25 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
         DateTimeOffset expires,
         DateTimeOffset window)
     {
+        internal Grant(string handle, byte[] digest, LibraryId library, DateTimeOffset expires, DateTimeOffset window,
+            CatalogPeerScope scope)
+            : this(handle, digest, library, expires, window)
+        {
+            Scope = scope;
+        }
+
         internal CancellationTokenSource Invalidated { get; } = new();
         internal string Handle { get; } = handle;
         internal byte[] Digest { get; } = digest;
         internal LibraryId Library { get; } = library;
         internal DateTimeOffset Expires { get; } = expires;
+        internal CatalogPeerScope Scope { get; } = CatalogPeerScope.All;
+
+        internal bool Allows(CatalogPeerScope scope)
+        {
+            return (Scope & scope) == scope;
+        }
+
         internal bool Revoked { get; set; }
         internal DateTimeOffset Window { get; set; } = window;
         internal int Requests { get; set; }

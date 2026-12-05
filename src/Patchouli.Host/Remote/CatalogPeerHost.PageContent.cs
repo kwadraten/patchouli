@@ -101,6 +101,11 @@ public sealed partial class CatalogPeerHost
     private async Task StreamPageOwnerAsync(HttpContext context, CatalogPeerCredentials.Grant grant,
         CancellationToken shutdown)
     {
+        if (!await RequireScopeAsync(context, grant, CatalogPeerScope.PageEdit))
+        {
+            return;
+        }
+
         if (!Guid.TryParse(context.Request.Query["owner"], out Guid id) || id == Guid.Empty ||
             !Guid.TryParse(context.Request.Query["library"], out Guid libraryGuid) ||
             !_credentials.Validate(grant, new LibraryId(libraryGuid)))

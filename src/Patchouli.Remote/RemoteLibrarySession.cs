@@ -10,10 +10,12 @@ using Patchouli.Core.Results;
 using Patchouli.UseCases;
 using Patchouli.UseCases.Catalog;
 using Patchouli.UseCases.Citations;
+using Patchouli.UseCases.Media;
+using Patchouli.UseCases.Search;
 
 namespace Patchouli.Remote;
 
-/// <summary>Catalog-only pass-through. Owns only its HTTP connection; never opens a local Library.</summary>
+/// <summary>Pass-through to an authenticated peer Library over an owned HTTP connection.</summary>
 public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCases, ILibraryCatalogUseCases,
     ILibraryConnectionState, IPeerInteractionClient, IAuthenticatedPeerDataNegotiation
 {
@@ -37,6 +39,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
     private readonly RemoteDocumentPageReadUseCases _documentPageRead;
     private readonly RemoteLibraryItemWriteUseCases _itemWrite;
     private readonly RemotePageContentUseCases _pageContent;
+    private readonly RemoteDocumentMediaUseCases _documentMedia;
+    private readonly RemoteLibrarySearchUseCases _search;
     private AuthenticatedPeerDataCapabilities? _negotiatedData;
     AuthenticatedPeerDataCapabilities? IAuthenticatedPeerDataNegotiation.NegotiatedDataCapabilities => _negotiatedData;
 
@@ -51,6 +55,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         _citations = new RemoteCitationUseCases(this);
         _browse = new RemoteBrowseUseCases(this, () => Identity.LibraryId, () => Capabilities?.ItemBrowse == true);
         _itemRead = new RemoteItemReadUseCases(this, () => Identity.LibraryId, () => Capabilities?.ItemRead == true);
+        _documentMedia = new RemoteDocumentMediaUseCases(this);
+        _search = new RemoteLibrarySearchUseCases(this);
         _documentPageRead = new RemoteDocumentPageReadUseCases(this,
             () => _negotiatedData?.DocumentPageRead == true && Capabilities.DocumentPageRead);
         _itemWrite =
@@ -82,6 +88,12 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
 
     public UseCases.Documents.IDocumentPageReadUseCases DocumentPageRead =>
         _documentPageRead;
+
+    public IDocumentMediaUseCases DocumentMedia =>
+        Capabilities.DocumentMedia ? _documentMedia : UnavailableDocumentMediaUseCases.Instance;
+
+    public ILibrarySearchUseCases Search =>
+        Capabilities.Search ? _search : UnavailableLibrarySearchUseCases.Instance;
 
     public UseCases.ItemWrite.ILibraryItemWriteUseCases ItemWrite =>
         _itemWrite;
@@ -313,8 +325,36 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         }
     }
 
+    internal async Task<Result<TResponse>> InvokeMediaSearchAsync<TRequest, TResponse>(string path, TRequest input,
+        CancellationToken cancellationToken, Func<TResponse, bool>? validValue = null,
+        Func<HttpResponseMessage, CancellationToken, Task<TResponse>>? readSuccess = null)
+        where TRequest : class where TResponse : class
+    {
+        bool supported = CatalogPeerProtocol.IsDocumentMediaPath(path)
+            ? Capabilities.DocumentMedia
+            : Capabilities.Search;
+        if (!supported)
+        {
+            return Failure<TResponse>(SessionErrorCodes.CapabilityUnavailable);
+        }
+
+        try
+        {
+            using PeerBoundedPayload body = new(CatalogPeerProtocol.MaxRequestBytes);
+            await JsonSerializer.SerializeAsync(body, new CatalogPeerReadRequest<TRequest>(Identity.LibraryId, input),
+                CatalogPeerProtocol.Json, cancellationToken).ConfigureAwait(false);
+            return await CallAsync(HttpMethod.Post, path, body.ToArray(), cancellationToken, validValue, readSuccess)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidDataException or ArgumentException)
+        {
+            return Failure<TResponse>(CatalogPeerProtocol.InvalidRequest);
+        }
+    }
+
     private async Task<Result<T>> CallAsync<T>(HttpMethod method, string path, object? body,
-        CancellationToken cancellationToken) where T : class
+        CancellationToken cancellationToken, Func<T, bool>? validValue = null,
+        Func<HttpResponseMessage, CancellationToken, Task<T>>? readSuccess = null) where T : class
     {
         long generation;
         lock (_gate)
@@ -338,7 +378,7 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
                 request.Content = body is byte[] encodedBody
                     ? new ByteArrayContent(encodedBody)
                     : JsonContent.Create(body, body.GetType(), options: CatalogPeerProtocol.Json);
-                if (PeerInteractionProtocol.IsPath(path))
+                if (PeerInteractionProtocol.IsPath(path) || CatalogPeerProtocol.IsMediaSearchPath(path))
                 {
                     request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                     request.Headers.ExpectContinue = true;
@@ -358,52 +398,15 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
                 return Failure<T>(SessionErrorCodes.RateLimited);
             }
 
-            if (response.Content.Headers.ContentType?.MediaType != "application/json" ||
-                response.Content.Headers.ContentLength > CatalogPeerProtocol.MaxResponseBytes)
+            Result<T> result = readSuccess is not null && response.IsSuccessStatusCode
+                ? Result<T>.Success(await readSuccess(response, deadline.Token).ConfigureAwait(false))
+                : await ReadJsonReplyAsync<T>(response, path, deadline.Token).ConfigureAwait(false);
+            if (result.IsFailure)
             {
-                Disconnect(SessionErrorCodes.InvalidResponse);
-                return Failure<T>(SessionErrorCodes.InvalidResponse);
+                return result;
             }
 
-            await using Stream stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
-            using MemoryStream buffer = new();
-            byte[] bytes = new byte[8192];
-            int count;
-            while ((count = await stream.ReadAsync(bytes, deadline.Token).ConfigureAwait(false)) != 0)
-            {
-                if (buffer.Length + count > CatalogPeerProtocol.MaxResponseBytes)
-                {
-                    throw new InvalidDataException();
-                }
-
-                buffer.Write(bytes, 0, count);
-            }
-
-            CatalogPeerReply<T>? reply =
-                JsonSerializer.Deserialize<CatalogPeerReply<T>>(buffer.GetBuffer().AsSpan(0, (int)buffer.Length),
-                    CatalogPeerProtocol.Json);
-            if (reply is null || reply.Value is null == reply.ErrorCode is null)
-            {
-                throw new InvalidDataException();
-            }
-
-            if (reply.ErrorCode is not null)
-            {
-                string code = reply.ErrorCode switch
-                {
-                    _ when PeerInteractionProtocol.IsPath(path) &&
-                           PeerInteractionProtocol.SafeError(reply.ErrorCode) => reply.ErrorCode,
-                    CatalogPeerProtocol.InvalidRequest => CatalogPeerProtocol.InvalidRequest,
-                    SessionErrorCodes.Unavailable => SessionErrorCodes.Unavailable,
-                    SessionErrorCodes.CapabilityUnavailable => SessionErrorCodes.CapabilityUnavailable,
-                    CatalogPeerProtocol.InternalError or CatalogPeerProtocol.ResponseTooLarge => SessionErrorCodes
-                        .Unavailable,
-                    _ => SessionErrorCodes.InvalidResponse
-                };
-                return Failure<T>(code);
-            }
-
-            if (!response.IsSuccessStatusCode)
+            if (validValue is not null && !validValue(result.Value))
             {
                 throw new InvalidDataException();
             }
@@ -411,7 +414,7 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
             lock (_gate)
             {
                 return generation == _connectionGeneration
-                    ? Result<T>.Success(reply.Value!)
+                    ? result
                     : Failure<T>(_disconnected ?? SessionErrorCodes.Disconnected);
             }
         }
@@ -445,6 +448,57 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
                 }
             }
         }
+    }
+
+    private static async Task<Result<T>> ReadJsonReplyAsync<T>(HttpResponseMessage response, string path,
+        CancellationToken cancellationToken) where T : class
+    {
+        if (response.Content.Headers.ContentType?.MediaType != "application/json" ||
+            response.Content.Headers.ContentLength > CatalogPeerProtocol.MaxResponseBytes)
+        {
+            throw new InvalidDataException();
+        }
+
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using PeerBoundedPayload buffer = new(CatalogPeerProtocol.MaxResponseBytes);
+        byte[] bytes = new byte[8192];
+        int count;
+        while ((count = await stream.ReadAsync(bytes, cancellationToken).ConfigureAwait(false)) != 0)
+        {
+            buffer.Write(bytes, 0, count);
+        }
+
+        CatalogPeerReply<T>? reply = JsonSerializer.Deserialize<CatalogPeerReply<T>>(
+            buffer.GetBuffer().AsSpan(0, (int)buffer.Length), CatalogPeerProtocol.Json);
+        if (reply is null || reply.Value is null == reply.ErrorCode is null)
+        {
+            throw new InvalidDataException();
+        }
+
+        if (reply.ErrorCode is { } error)
+        {
+            string code = error switch
+            {
+                _ when PeerInteractionProtocol.IsPath(path) && PeerInteractionProtocol.SafeError(error) => error,
+                _ when CatalogPeerProtocol.IsMediaSearchPath(path) &&
+                       CatalogPeerProtocol.MediaSearchErrorStatus(error) is { } status &&
+                       response.StatusCode == status => error,
+                CatalogPeerProtocol.InvalidRequest => CatalogPeerProtocol.InvalidRequest,
+                SessionErrorCodes.Unavailable => SessionErrorCodes.Unavailable,
+                SessionErrorCodes.CapabilityUnavailable => SessionErrorCodes.CapabilityUnavailable,
+                CatalogPeerProtocol.InternalError or CatalogPeerProtocol.ResponseTooLarge => SessionErrorCodes
+                    .Unavailable,
+                _ => SessionErrorCodes.InvalidResponse
+            };
+            return Failure<T>(code);
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidDataException();
+        }
+
+        return Result<T>.Success(reply.Value!);
     }
 
     private void Disconnect(string code)
