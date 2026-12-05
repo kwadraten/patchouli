@@ -37,7 +37,8 @@ public sealed class CitationUseCaseTests
                 typeof(UseCases.Resources.ILibraryAggregateReadUseCases),
                 typeof(UseCases.Resources.ILegacyBibReadUseCases),
                 typeof(UseCases.Snapshots.ILibrarySnapshotUseCases),
-                typeof(UseCases.Ocr.ILibraryOcrQueueUseCases)
+                typeof(UseCases.Ocr.ILibraryOcrQueueUseCases),
+                typeof(UseCases.Ocr.ILibraryOcrPresetUseCases)
             ]);
         typeof(ICitationUseCases).GetMethods().SelectMany(method => method.GetParameters())
             .Should().NotContain(parameter => parameter.ParameterType == typeof(object));

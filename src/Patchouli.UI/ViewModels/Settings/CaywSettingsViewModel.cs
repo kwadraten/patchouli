@@ -26,7 +26,7 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
                 handler => _main.PropertyChanged += handler,
                 handler => _main.PropertyChanged -= handler)
             .Subscribe(_ => RaiseServiceStatus()));
-        SyncFromSettings(_main.SettingsStore.Current.CitationInterop);
+        SyncFromSettings(_main.DeviceSettingsOwner.DeviceSettings.CitationInterop);
         _isConstructing = false;
     }
 
@@ -40,6 +40,9 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
 
     public AsyncCommand RestartServiceCommand { get; }
     public AsyncCommand CopyEndpointCommand { get; }
+
+    /// <summary>The auto-save started by the most recent edit; internal so tests can await it directly.</summary>
+    internal Task PendingSave { get; private set; } = Task.CompletedTask;
 
     /// <summary>The endpoint implied by the current port input.</summary>
     [ExcludeFromDerivedGeneration]
@@ -69,7 +72,7 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        SaveNowAsync().Observe("settings", "save-cayw-settings");
+        QueueSave();
     }
 
     partial void OnZoteroConnectorEnabledChanged(bool value)
@@ -79,7 +82,7 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        SaveNowAsync().Observe("settings", "save-cayw-settings");
+        QueueSave();
     }
 
     partial void OnPortChanged(int value)
@@ -90,7 +93,7 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        SaveNowAsync().Observe("settings", "save-cayw-settings");
+        QueueSave();
     }
 
     public override bool SupportsEditing => true;
@@ -101,7 +104,7 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
 
     public override Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        SyncFromSettings(_main.SettingsStore.Current.CitationInterop);
+        SyncFromSettings(_main.DeviceSettingsOwner.DeviceSettings.CitationInterop);
         RaiseServiceStatus();
         SetStatus(string.Empty);
         return Task.CompletedTask;
@@ -177,14 +180,10 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
         SetStatus("正在保存…");
         try
         {
-            // Keep fields this page does not edit (the Zotero Connector switch, issue #59).
-            CitationInteropAppSettings updated =
-                _main.SettingsStore.Current.CitationInterop with
-                {
-                    Enabled = Enabled, Port = Port, ZoteroConnectorEnabled = ZoteroConnectorEnabled
-                };
-            SettingsSaveResult saved = await _main.UpdateAppOptionsAsync(
-                _main.SettingsStore.Current with { CitationInterop = updated }, "CitationInterop");
+            // The owner patches only these fields onto Current, preserving newer unedited fields and
+            // every other category on the existing CitationInterop save path.
+            SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveCitationInteropAsync(
+                Enabled, Port, ZoteroConnectorEnabled);
             if (!saved.IsSuccess)
             {
                 LastError = saved.ErrorMessage ?? "保存失败。";
@@ -208,6 +207,12 @@ public sealed partial class CaywSettingsViewModel : SettingsSectionViewModelBase
             SaveState = SettingsSaveState.Failed;
             SetStatus($"保存失败：{exception.Message}");
         }
+    }
+
+    private void QueueSave()
+    {
+        PendingSave = SaveNowAsync();
+        PendingSave.Observe("settings", "save-cayw-settings");
     }
 
     private void SetStatus(string status)

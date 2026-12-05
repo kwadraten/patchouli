@@ -272,12 +272,12 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
 
     public bool TryGetColumnWidth(string key, out double width)
     {
-        return _main.AppOptions.Ui.LibraryGridColumnWidths.TryGetValue(key, out width);
+        return _main.DeviceSettingsOwner.PresentedUiPreferences.LibraryGridColumnWidths.TryGetValue(key, out width);
     }
 
     public bool TryGetColumnOrder(string key, out int order)
     {
-        return _main.AppOptions.Ui.LibraryGridColumnOrder.TryGetValue(key, out order);
+        return _main.DeviceSettingsOwner.PresentedUiPreferences.LibraryGridColumnOrder.TryGetValue(key, out order);
     }
 
     public async Task CopyVersionedUriAsync(string? versionedUri)
@@ -378,7 +378,8 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
 
     private bool GetColumnVisibility(string key)
     {
-        return !_main.AppOptions.Ui.LibraryGridVisibleColumns.TryGetValue(key, out bool visible) || visible;
+        return !_main.DeviceSettingsOwner.PresentedUiPreferences.LibraryGridVisibleColumns.TryGetValue(key,
+            out bool visible) || visible;
     }
 
     private async Task<Result<EvidencePageText>> ResolveMarkdownAsync(string? versionedUri)
@@ -549,7 +550,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             ? items.Value.ToDictionary(row => row.ItemId)
             : new Dictionary<ItemId, LibraryItemRow>();
 
-        bool expandHits = _main.AppOptions.Ui.ExpandFullTextSearchResults;
+        bool expandHits = _main.DeviceSettingsOwner.PresentedUiPreferences.ExpandFullTextSearchResults;
         List<SearchHitItemViewModel> hits = new();
         List<string> units = new();
         string? firstMatchedUnit = default;

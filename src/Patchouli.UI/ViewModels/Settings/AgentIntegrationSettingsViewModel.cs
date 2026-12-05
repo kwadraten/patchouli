@@ -13,7 +13,6 @@ using CommunityToolkit.Mvvm.Input;
 using Patchouli.Core.Agents;
 using Patchouli.Core.Downloads;
 using Patchouli.Core.Results;
-using Patchouli.Host.Agents;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Downloads;
 using Patchouli.Infrastructure.Agents;
@@ -34,7 +33,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     private readonly MainWindowViewModel? _main;
     private readonly IDeviceAppSettingsOwner _owner;
 
-    private readonly AgentSkillService? _skills;
+    private readonly IDeviceAgentSkills? _skills;
 
     // Test seam. When null, each install creates its own proxy-aware AgentDownload client inside
     // the download worker and disposes it when the worker ends.
@@ -54,7 +53,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     private bool _isConfirmingInstall;
     private long _editRevision;
 
-    public AgentIntegrationSettingsViewModel(MainWindowViewModel main, AgentSkillService? skills = null,
+    public AgentIntegrationSettingsViewModel(MainWindowViewModel main, IDeviceAgentSkills? skills = null,
         AgentInstaller? installer = null)
         : this(main, (main ?? throw new ArgumentNullException(nameof(main))).DeviceSettingsOwner,
             skills ?? main.AgentSkills, installer)
@@ -67,7 +66,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     }
 
     private AgentIntegrationSettingsViewModel(MainWindowViewModel? main, IDeviceAppSettingsOwner owner,
-        AgentSkillService? skills, AgentInstaller? installer)
+        IDeviceAgentSkills? skills, AgentInstaller? installer)
     {
         ArgumentNullException.ThrowIfNull(owner);
         _isConstructing = true;
@@ -99,7 +98,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             "Agent detection, installation and skill operations require the existing device runtime context.");
     }
 
-    private AgentSkillService RequireLegacySkills()
+    private IDeviceAgentSkills RequireLegacySkills()
     {
         return _skills ?? throw new NotSupportedException(
             "Agent skill operations require the existing device skill service.");
@@ -510,7 +509,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
         try
         {
-            Result<AgentSkillStatus> status = RequireLegacySkills().GetStatus(row.Entry.Id);
+            Result<DeviceAgentSkillStatus> status = RequireLegacySkills().GetStatus(row.Entry.Id);
             row.ApplySkillStatus(status);
             if (status.IsFailure)
             {
@@ -901,7 +900,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         Raise(nameof(CanManageAgent));
     }
 
-    internal void ApplySkillStatus(Result<AgentSkillStatus> status)
+    internal void ApplySkillStatus(Result<DeviceAgentSkillStatus> status)
     {
         HasSkillStatus = status.IsSuccess;
         SkillErrorText = status.ErrorMessage;

@@ -23,7 +23,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
         SaveCommand = new AsyncCommand(SaveAsync);
         DiscardCommand = new AsyncCommand(DiscardAsync);
         RefreshCommand = new AsyncCommand(RefreshExtensionsAsync);
-        Load(_main.AppOptions.MetadataLookup, false);
+        Load(_main.GetEffectiveDeviceSettings().MetadataLookup, false);
     }
 
     [ExcludeFromDerivedGeneration]
@@ -109,7 +109,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
 
     public override Task DiscardAsync()
     {
-        Load(_main.AppOptions.MetadataLookup, false);
+        Load(_main.GetEffectiveDeviceSettings().MetadataLookup, false);
         SaveState = SettingsSaveState.Clean;
         Status = "已放弃更改";
         return Task.CompletedTask;

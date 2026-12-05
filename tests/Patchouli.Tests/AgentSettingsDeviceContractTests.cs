@@ -35,6 +35,30 @@ public sealed class AgentSettingsDeviceContractTests
     }
 
     [Fact]
+    public async Task Workspace_selection_uses_presented_preferences_and_the_unfiltered_immediate_save()
+    {
+        using TemporaryAppSettingsFile file = new();
+        Store store = new(file.Path);
+        IDeviceAppSettingsOwner owner = new AppSettingsPresentationOwner(store);
+        AgentIntegrationAppSettings presented = owner.PresentedSettings.Agents;
+        store.Update(current => current with
+        {
+            Agents = current.Agents with { Enabled = !presented.Enabled },
+            Llm = current.Llm with { ChatModel = "unrelated-dirty" }
+        }, "Llm");
+        store.Categories.Clear();
+
+        (await owner.SaveSelectedAgentAsync("claude-acp")).IsSuccess.Should().BeTrue();
+
+        store.Categories.Should().Equal("Agents");
+        store.Saves.Should().Be(1);
+        store.FilteredSaves.Should().Be(0);
+        store.Current.Agents.Enabled.Should().Be(presented.Enabled);
+        store.Current.Agents.SelectedAgentId.Should().Be("claude-acp");
+        owner.PresentedSettings.Agents.Should().BeEquivalentTo(store.Current.Agents);
+    }
+
+    [Fact]
     public async Task Failed_write_keeps_both_edits_dirty_without_disk_change_or_committed_runtime_notification()
     {
         using TemporaryAppSettingsFile file = new();
@@ -174,6 +198,7 @@ public sealed class AgentSettingsDeviceContractTests
         public bool Fail { get; init; }
         public bool Pause { get; init; }
         public int Saves { get; private set; }
+        public int FilteredSaves { get; private set; }
         public int Commits { get; private set; }
         public List<string> Categories { get; } = [];
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -219,6 +244,7 @@ public sealed class AgentSettingsDeviceContractTests
         public Task<SettingsSaveResult> SaveCategoriesImmediatelyAsync(IReadOnlySet<string>? categories,
             CancellationToken token = default)
         {
+            FilteredSaves++;
             categories.Should().Equal("Agents");
             return SaveImmediatelyAsync(token);
         }

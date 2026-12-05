@@ -491,6 +491,15 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
     /// <summary>Settings whose effects are applied while this host is constructed.</summary>
     public PatchouliAppSettings StartupSettings { get; }
 
+    /// <summary>
+    ///     The live engine-per-scope device configuration of THIS host, read at each use: the
+    ///     observed store's authoritative Current (which already reflects in-memory, unsaved
+    ///     edits), falling back to the startup snapshot until a store is attached (headless
+    ///     sessions never attach one). Preset materialization must never read a caller's value.
+    /// </summary>
+    public OcrEnginesAppSettings OcrEngineSettings =>
+        (Volatile.Read(ref _observedSettingsStore)?.Current ?? StartupSettings).OcrEngines;
+
     /// <summary>Live LLM settings shared by OCR and translation without rebuilding the Library host.</summary>
     public LlmAppSettings LlmSettings => Volatile.Read(ref _llmSettings);
 
@@ -553,6 +562,14 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
     {
         return new OcrPresetCompositionService(OcrEngineRuntime, TranslationExtensions, ExtensionFiles,
             () => LlmSettings, OcrStorage, minerUSettings);
+    }
+
+    public OcrPresetCompositionService CreateOcrPresetCompositionService(
+        UI.Device.DeviceMinerUPresetPreferences settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return CreateOcrPresetCompositionService(new MinerUAppSettings(settings.BaseUrl, settings.ModelVersion,
+            settings.IsOcr, settings.EnableTable, settings.EnableFormula, settings.PollingTimeoutSeconds));
     }
 
     public void UpdateLlmSettings(LlmAppSettings settings)
@@ -823,6 +840,7 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         if (_observedSettingsStore is not null)
         {
             _observedSettingsStore.SettingsCommitted -= OnSettingsCommitted;
+            _observedSettingsStore.LlmRuntimeSnapshotChanged -= OnLlmRuntimeSnapshotChanged;
         }
 
         lock (_settingsCommitGate)
@@ -831,8 +849,16 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
             _metadataLookupApplyGeneration++;
         }
 
-        _observedSettingsStore = settingsStore;
+        Volatile.Write(ref _observedSettingsStore, settingsStore);
         settingsStore.SettingsCommitted += OnSettingsCommitted;
+        settingsStore.LlmRuntimeSnapshotChanged += OnLlmRuntimeSnapshotChanged;
+    }
+
+    private void OnLlmRuntimeSnapshotChanged(object? sender, LlmRuntimeSnapshotChangedEventArgs change)
+    {
+        // Credential-only change: replace the instance so cached clients re-resolve credentials.
+        // The committed values and category sequences are untouched, so this is not a settings commit.
+        UpdateLlmSettings(change.Snapshot);
     }
 
     private void OnSettingsCommitted(object? sender, AppSettingsCommittedEventArgs change)
@@ -1243,7 +1269,8 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         if (_observedSettingsStore is not null)
         {
             _observedSettingsStore.SettingsCommitted -= OnSettingsCommitted;
-            _observedSettingsStore = null;
+            _observedSettingsStore.LlmRuntimeSnapshotChanged -= OnLlmRuntimeSnapshotChanged;
+            Volatile.Write(ref _observedSettingsStore, null);
         }
 
         _lifetimeCancellation.Cancel();

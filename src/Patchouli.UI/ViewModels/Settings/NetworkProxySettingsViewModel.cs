@@ -62,7 +62,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
     public NetworkProxySettingsViewModel(MainWindowViewModel main)
     {
         _main = main;
-        _persisted = main.AppOptions.Network.Normalize();
+        _persisted = main.DeviceSettingsOwner.PresentedNetworkPreferences.Normalize();
         TestConnectionCommand = new AsyncCommand(TestConnectionAsync);
         CancelTestCommand = new AsyncCommand(CancelTestAsync);
         ClearCredentialCommand = new AsyncCommand(ClearCredentialAsync);
@@ -203,7 +203,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
             SettingsSaveResult saved = SettingsEqual(draft, _persisted) && !storePassword
                 ? SettingsSaveResult.Success
-                : await _main.UpdateAppOptionsAsync(_main.AppOptions with { Network = draft }, "Network");
+                : await _main.DeviceSettingsOwner.SaveNetworkPreferencesAsync(draft);
             if (!saved.IsSuccess)
             {
                 FailSave("无法保存网络代理设置。", SettingsValidationState.Valid);
@@ -390,9 +390,11 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
                 return;
             }
 
-            NetworkAppSettings next = _main.AppOptions.Network.Normalize() with { HasProxyPassword = false };
-            SettingsSaveResult saved = await _main.UpdateAppOptionsAsync(
-                _main.AppOptions with { Network = next }, "Network");
+            NetworkAppSettings next = _main.DeviceSettingsOwner.PresentedNetworkPreferences.Normalize() with
+            {
+                HasProxyPassword = false
+            };
+            SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveNetworkPreferencesAsync(next);
             if (_main.IsCurrentLibraryContext(services, libraryGeneration))
             {
                 services.HttpTransportPolicy.InvalidateCredentials();
@@ -456,7 +458,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
     private void SyncFromPersisted()
     {
-        _persisted = _main.AppOptions.Network.Normalize();
+        _persisted = _main.DeviceSettingsOwner.PresentedNetworkPreferences.Normalize();
         SetWithoutDirtyTracking(() =>
         {
             SelectedMode = NetworkProxyModeOption.FromValue(_persisted.ProxyMode);

@@ -25,4 +25,12 @@ public sealed partial class AppSettingsPresentationOwner
             new DeviceSettingsReadScope(null, 0), null,
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Agents" }, cancellationToken);
     }
+
+    public Task<SettingsSaveResult> SaveSelectedAgentAsync(string agentId,
+        CancellationToken cancellationToken = default)
+    {
+        AgentIntegrationAppSettings settings = _presented.Agents.Normalize() with { SelectedAgentId = agentId };
+        return UpdateAndSavePresentedAsync(Current with { Agents = settings }, "Agents",
+            new DeviceSettingsReadScope(null, 0), null, cancellationToken);
+    }
 }

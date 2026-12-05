@@ -11,6 +11,7 @@ using Patchouli.Core.Translation;
 using Patchouli.Extensions.Contracts;
 using Patchouli.Host.Composition;
 using Patchouli.Llm;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
@@ -151,7 +152,8 @@ internal static class OcrMultimodalLegacySeed
     /// returned snapshot is what the configuration form should display.
     /// </summary>
     public static async Task<ExtensionConfigSnapshot> EnsureSeededAsync(IExtensionManager manager,
-        string extensionId, ExtensionConfigSnapshot config, LlmAppSettings legacy,
+        string extensionId, ExtensionConfigSnapshot config, DeviceLlmSettings legacy,
+        Func<(string ProviderId, string Model)> resolveOcrSelection,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(manager);
@@ -161,15 +163,16 @@ internal static class OcrMultimodalLegacySeed
             return config;
         }
 
-        ExtensionConfigSnapshot seeded = new(CreateValues(legacy), config.Revision + 1);
+        ExtensionConfigSnapshot seeded = new(CreateValues(legacy, resolveOcrSelection()), config.Revision + 1);
         await manager.SaveConfigAsync(extensionId, seeded, cancellationToken);
         return seeded;
     }
 
-    internal static Dictionary<string, string> CreateValues(LlmAppSettings legacy)
+    internal static Dictionary<string, string> CreateValues(DeviceLlmSettings legacy,
+        (string ProviderId, string Model) ocrSelection)
     {
         ArgumentNullException.ThrowIfNull(legacy);
-        (string providerId, string model) = legacy.OcrSelection;
+        (string providerId, string model) = ocrSelection;
         string layoutModel = OcrLayoutModelIds.Normalize(legacy.OcrLayoutModel);
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {

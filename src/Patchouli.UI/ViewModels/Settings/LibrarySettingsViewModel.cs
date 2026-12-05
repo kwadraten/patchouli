@@ -39,7 +39,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         AddFileSearchRootCommand = new AsyncCommand(AddFileSearchRootAsync);
         RescanFileSearchRootsCommand = new AsyncCommand(RescanFileSearchRootsAsync);
         _persistedExclusionPatternsText =
-            string.Join(Environment.NewLine, _main.AppOptions.FileScanning.ExclusionPatterns);
+            string.Join(Environment.NewLine, _main.DeviceSettingsOwner.PresentedFileScanningExclusionPatterns);
         ExclusionPatternsText = _persistedExclusionPatternsText;
         _isConstructing = false;
         LoadFileSearchRootsAsync().Observe(nameof(LibrarySettingsViewModel), nameof(LoadFileSearchRootsAsync));
@@ -173,10 +173,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             return;
         }
 
-        SettingsSaveResult saved = await _main.UpdateAppOptionsAsync(_main.AppOptions with
-        {
-            FileScanning = new FileScanningAppSettings(patterns)
-        }, "FileScanning");
+        SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveFileScanningExclusionPatternsAsync(patterns);
         if (saved.IsSuccess)
         {
             await _draftStore.WriteAsync<LibraryDraft>("library", null);

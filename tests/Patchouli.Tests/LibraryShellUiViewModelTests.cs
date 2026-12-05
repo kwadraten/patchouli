@@ -40,6 +40,37 @@ public sealed class LibraryShellUiViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Grid_preferences_patch_only_the_chosen_fields_and_survive_flush()
+    {
+        MainWindowViewModel main = CreateMainWindow();
+        LibraryShellViewModel shell = main.Shell;
+        shell.ShowStatusColumn = true;
+        shell.SetColumnWidth("Title", 230);
+        shell.SetColumnOrder("Title", 2);
+        shell.ApplyColumnSort("Title");
+        shell.ApplyColumnSort("Title");
+
+        shell.ShowStatusColumn.Should().BeTrue();
+        shell.TryGetColumnWidth("Title", out double width).Should().BeTrue();
+        width.Should().Be(230);
+        shell.TryGetColumnOrder("Title", out int order).Should().BeTrue();
+        order.Should().Be(2);
+        shell.SortColumnKey.Should().Be("Title");
+        shell.SortDescending.Should().BeTrue();
+        (await main.SettingsStore.FlushAsync()).IsSuccess.Should().BeTrue();
+
+        UiPreferences saved = PatchouliAppSettings.Load(_settings.Path).Ui;
+        saved.LibraryGridVisibleColumns["Status"].Should().BeTrue();
+        saved.LibraryGridColumnWidths["Title"].Should().Be(230);
+        saved.LibraryGridColumnOrder["Title"].Should().Be(2);
+        saved.LibraryGridSortColumn.Should().Be("Title");
+        saved.LibraryGridSortDescending.Should().BeTrue();
+        shell.ClearColumnSort();
+        (await main.SettingsStore.FlushAsync()).IsSuccess.Should().BeTrue();
+        PatchouliAppSettings.Load(_settings.Path).Ui.LibraryGridSortColumn.Should().BeEmpty();
+    }
+
+    [Fact]
     public void SelectedItem_only_change_updates_derived_properties_without_manual_refresh()
     {
         MainWindowViewModel viewModel = CreateMainWindow();

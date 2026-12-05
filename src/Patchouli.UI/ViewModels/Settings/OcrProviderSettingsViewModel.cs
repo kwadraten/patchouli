@@ -365,7 +365,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         int generation = _generation();
         int rowRevision = row.EditRevision;
         // Capture UI state + app-level MinerU options on the dispatcher before background IO.
-        MinerUAppSettings minerU = RequireLegacyContext().AppOptions.MinerU;
+        DeviceMinerUPresetPreferences minerU = _owner.PresentedMinerUPresetPreferences;
         string name = row.Name.Trim();
         string engineId = row.SelectedEngineId;
         string? providerId = row.SelectedProviderId;
@@ -537,7 +537,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
     private async Task RefreshPresetRowsAsync(HostServices services, int generation,
         CancellationToken cancellationToken)
     {
-        MinerUAppSettings minerU = RequireLegacyContext().AppOptions.MinerU;
+        DeviceMinerUPresetPreferences minerU = _owner.PresentedMinerUPresetPreferences;
         // Presets are the only selectable unit: materialize each registered engine's managed
         // default before listing so an unused engine (e.g. RapidOCR) stays reachable here.
         try

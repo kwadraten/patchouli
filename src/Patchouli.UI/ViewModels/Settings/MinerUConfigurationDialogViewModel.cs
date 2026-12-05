@@ -33,8 +33,9 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
     {
         ArgumentNullException.ThrowIfNull(main);
         _main = main;
-        _persistedModelVersion = NormalizeModelVersion(main.AppOptions.MinerU.ModelVersion);
-        _persistedPollingTimeoutSeconds = main.AppOptions.MinerU.PollingTimeoutSeconds;
+        Device.DeviceMinerUModelPreferences preferences = main.DeviceSettingsOwner.PresentedMinerUModelPreferences;
+        _persistedModelVersion = NormalizeModelVersion(preferences.ModelVersion);
+        _persistedPollingTimeoutSeconds = preferences.PollingTimeoutSeconds;
         MinerUModelVersion = _persistedModelVersion;
         MinerUPollingTimeoutSeconds = _persistedPollingTimeoutSeconds;
         SaveCommand = new AsyncCommand(SaveAsync);
@@ -120,9 +121,10 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
         {
             _persistedToken = token;
             MinerUTokenInput = token;
-            _persistedModelVersion = NormalizeModelVersion(_main.AppOptions.MinerU.ModelVersion);
+            Device.DeviceMinerUModelPreferences preferences = _main.DeviceSettingsOwner.PresentedMinerUModelPreferences;
+            _persistedModelVersion = NormalizeModelVersion(preferences.ModelVersion);
             MinerUModelVersion = _persistedModelVersion;
-            _persistedPollingTimeoutSeconds = _main.AppOptions.MinerU.PollingTimeoutSeconds;
+            _persistedPollingTimeoutSeconds = preferences.PollingTimeoutSeconds;
             MinerUPollingTimeoutSeconds = _persistedPollingTimeoutSeconds;
         }
         finally

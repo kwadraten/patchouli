@@ -340,6 +340,21 @@ public sealed class LlmSettingsViewModelTests : IDisposable
                 "cached agent clients resolve credentials again when the snapshot changes");
             services.LlmSettings.Should().Be(original);
             vm.AppOptions.Llm.Should().BeSameAs(original);
+
+            // The credential notification is not a settings commit: a later commit of another
+            // category must not republish it.
+            LlmAppSettings afterCredential = services.LlmSettings;
+            await vm.UpdateAppOptionsAsync(
+                vm.AppOptions with { Ui = vm.AppOptions.Ui with { PaletteId = "credential-no-echo" } }, "Ui");
+            services.LlmSettings.Should().BeSameAs(afterCredential,
+                "only the Llm category commit or a credential notification replaces the runtime snapshot");
+
+            // The real producer's host observes the presentation owner through the store contract;
+            // closing the MainWindow detaches it, so the owner can no longer reach the host.
+            await vm.ShutdownAsync();
+            vm.DeviceSettingsOwner.NotifyLlmCredentialsChanged();
+            services.LlmSettings.Should().BeSameAs(afterCredential,
+                "host shutdown unsubscribes the observed settings store");
         }
         finally
         {

@@ -28,7 +28,6 @@ using Patchouli.Infrastructure.Bibliography.Biblatex;
 using Patchouli.Infrastructure.Files;
 using Patchouli.Infrastructure.Migrations;
 using Patchouli.Infrastructure.Snapshots;
-using Patchouli.Infrastructure.Update;
 using Patchouli.Infrastructure.Workflows;
 using Patchouli.Mcp;
 using Patchouli.McpServer;
@@ -36,7 +35,6 @@ using Patchouli.Ocr;
 using Patchouli.Core.Search;
 using Patchouli.UI.Themes;
 using Patchouli.Host.Composition;
-using Patchouli.Host.Agents;
 using Patchouli.Host.Settings;
 using Patchouli.Host.CitationInterop;
 using Patchouli.UI.CitationInterop;
@@ -127,6 +125,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private PatchouliAppSettings _settings =>
         _settingsStore.GetEffectivePresented(SettingsReadScope, _metadataLookupOverlay);
 
+    /// <summary>
+    /// The same effective presented projection as <see cref="_settings"/>, including the current
+    /// Library metadata overlay, exposed to device settings sections without a Host snapshot type.
+    /// </summary>
+    internal DeviceAppSettingsProjection GetEffectiveDeviceSettings()
+    {
+        return DeviceSettingsOwner.GetEffectiveSettings(SettingsReadScope, _metadataLookupOverlay);
+    }
+
     [ExcludeFromDerivedGeneration]
     public IDeviceAppSettingsOwner DeviceSettingsOwner => (IDeviceAppSettingsOwner)_settingsStore;
 
@@ -138,6 +145,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly HostOcrCompositionOptions? _ocrComposition;
     private readonly IAppPaths? _hostAppPaths;
     private readonly HostInfrastructureOptions? _hostInfrastructure;
+    private string? _lastOpenedDatabasePath;
     private int _libraryGeneration;
     private bool _queryRewriteEnabledPersisted = true;
     private SearchFiltersViewModel? _searchFilters;
@@ -168,7 +176,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OpenDatabaseCommand?.NotifyCanExecuteChanged();
     }
 
-    [ExcludeFromDerivedGeneration] public string DefaultSyncRootPath => _settings.Runtime.DefaultSyncRoot;
+    [ExcludeFromDerivedGeneration]
+    public string DefaultSyncRootPath =>
+        DeviceSettingsOwner.PresentedRuntimePreferences.DefaultSyncRoot;
+
+    /// <summary>Device default runtime database path (remember-last disabled), materialized by the device owner.</summary>
+    [ExcludeFromDerivedGeneration]
+    internal string DefaultRuntimeDatabasePath => DeviceSettingsOwner.DefaultRuntimeDatabasePath(_hostAppPaths);
+
+    /// <summary>
+    /// The database a NEXT launch opens: the last path this session successfully opened, otherwise the
+    /// persisted preference. A typed-but-unopened path must never become the remembered database.
+    /// </summary>
+    [ExcludeFromDerivedGeneration]
+    internal string NextLaunchRuntimeDatabasePath =>
+        _lastOpenedDatabasePath ?? DeviceSettingsOwner.PresentedRuntimePreferences.RuntimeDatabasePath;
 
     public ObservableCollection<SidebarFileSearchRootViewModel> FileSearchRoots { get; } = new();
 
@@ -243,8 +265,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IClipboardService Clipboard { get; }
 
-    /// <summary>Device-level Agent Skill service shared with settings and desktop startup maintenance.</summary>
-    public AgentSkillService AgentSkills { get; } = new();
+    /// <summary>Device-level Agent Skill view shared with settings and desktop startup maintenance.</summary>
+    public IDeviceAgentSkills AgentSkills { get; } = HostServices.CreateDeviceAgentSkills();
 
     public IFilePickerService FilePicker { get; }
     public IDialogService Dialogs { get; }
@@ -785,26 +807,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     MetadataLookupAppSettings.MergeWithDefaults(materialized.Sources))));
     }
 
-    private async Task PersistRuntimeDatabasePathIfEnabledAsync()
+    /// <summary>
+    /// Attempts the remember-last database-path save. Returns null when no save was attempted (remember
+    /// disabled or the path is unchanged), otherwise the exact store result; the caller owns reporting.
+    /// </summary>
+    private async Task<SettingsSaveResult?> PersistRuntimeDatabasePathIfEnabledAsync()
     {
-        if (!_settings.Runtime.RememberLastDatabase)
+        DeviceRuntimePreferences runtime = DeviceSettingsOwner.PresentedRuntimePreferences;
+        if (!runtime.RememberLastDatabase)
         {
-            return;
+            return null;
         }
 
         string normalizedPath = Path.GetFullPath(RuntimeDatabasePath);
-        string currentPath = Path.GetFullPath(_settings.Runtime.RuntimeDatabasePath);
+        string currentPath = Path.GetFullPath(runtime.RuntimeDatabasePath);
         if (string.Equals(normalizedPath, currentPath, StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            return null;
         }
 
-        SettingsSaveResult saved = await UpdateAppOptionsAsync(
-            _settings with { Runtime = _settings.Runtime with { RuntimeDatabasePath = normalizedPath } }, "Runtime");
-        if (!saved.IsSuccess)
-        {
-            ReportError(saved.ErrorMessage ?? "无法保存运行数据库路径。");
-        }
+        return await DeviceSettingsOwner.SaveRuntimeDatabasePathAsync(normalizedPath);
     }
 
     public MainWindowViewModel(IClipboardService? clipboard = null, IAppLogger? logger = null,
@@ -832,8 +854,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _hostInfrastructure = infrastructure;
         SettingsLoadFailure? settingsLoadFailure = null;
         _settingsStore = AppSettingsStore.CreatePresentationOwner(settingsPath, settingsStore,
-            failure => settingsLoadFailure ??= failure,
-            settings => _services?.UpdateLlmSettings(settings), RefreshToolbarSearchContextForSettingsChange);
+            failure => settingsLoadFailure ??= failure, RefreshToolbarSearchContextForSettingsChange);
         _activityTracker = activityTracker ?? new HostActivityTracker();
         _ownsActivityTracker = activityTracker is null;
         using IDisposable commandActivityTracker = AsyncCommand.UseActivityTracker(_activityTracker);
@@ -855,9 +876,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         ThemePaletteApplier.Apply(_settings.Ui.PaletteId, _settings.Ui.ThemeMode);
 
-        RuntimeDatabasePath = _settings.Runtime.RememberLastDatabase
-            ? _settings.Runtime.RuntimeDatabasePath
-            : AppRuntimeOptions.Default().RuntimeDatabasePath;
+        DeviceRuntimePreferences runtimePreferences = DeviceSettingsOwner.PresentedRuntimePreferences;
+        RuntimeDatabasePath = runtimePreferences.RememberLastDatabase
+            ? runtimePreferences.RuntimeDatabasePath
+            : DefaultRuntimeDatabasePath;
         _autoStartMcpServer = autoStartMcpServer;
         _enforceRuntimeHostOwnership = enforceRuntimeHostOwnership;
         McpEndpoint = $"http://localhost:{mcpPort}/mcp";
@@ -867,7 +889,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ModalOperations = modalOperations ?? new ModalOperationRunner(Dialogs);
         UpdateFlow = new UpdateFlowService(this);
         Links = CreateLinkNavigator();
-        Logger = logger ?? new SimpleFileLogger(_settings.Runtime.LogDirectory);
+        Logger = logger ?? new SimpleFileLogger(runtimePreferences.LogDirectory);
         Layout = new WorkspaceLayoutViewModel(_uiScheduler);
         Layout.ConfirmNavigationAsync = ConfirmWorkspaceNavigationAsync;
         Workspace = new WorkspaceManager(Layout);
@@ -1033,6 +1055,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     {
                         OwnedLibrarySession session = await OpenLibrarySessionAsync(RuntimeDatabasePath);
                         SetServices(session);
+                        // Only a successfully opened path may become the remembered database; a failed
+                        // open must never poison the next launch.
+                        _lastOpenedDatabasePath = RuntimeDatabasePath;
                     }
                     catch (Exception exception) when (IsLibraryCompatibilityError(exception))
                     {
@@ -1050,12 +1075,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     }
 
                     await RefreshQueryRewriteEnabledAsync(services);
-                    await PersistRuntimeDatabasePathIfEnabledAsync();
+                    SettingsSaveResult? pathSave = await PersistRuntimeDatabasePathIfEnabledAsync();
                     StartupLoadingStatus = "正在恢复 MinerU 凭据…";
                     await LoadPersistedMinerUTokenAsync();
                     StartupLoadingStatus = "正在刷新文件搜索路径…";
                     await RefreshSidebarPathsAsync();
                     Status = $"数据库已就绪：{RuntimeDatabasePath}";
+                    if (pathSave is { IsSuccess: false })
+                    {
+                        // Keep the ready status at its original timing and report the remember-last save
+                        // failure afterwards so it stays visible instead of being overwritten.
+                        ReportError(pathSave.ErrorMessage ?? "无法保存运行数据库路径。");
+                    }
+
                     if (_autoStartMcpServer)
                     {
                         StartupLoadingStatus = "正在启动 MCP 服务器…";
@@ -1362,7 +1394,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             // Issue #15: sweep installer downloads left in temp (kept via
             // "稍后安装" or after a successful install) older than the
             // retention window. Best-effort; never throws.
-            await Task.Run(UpdateDownloader.CleanupStaleDownloads);
+            await Task.Run(HostServices.DeviceUpdateFiles.CleanupStaleDownloads);
             if (_settingsStore.IsDirty)
             {
                 SettingsSaveResult pendingSettings = await _settingsStore.SaveImmediatelyAsync();
@@ -1382,6 +1414,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             OwnedLibrarySession session = await OpenLibrarySessionAsync(databasePath);
             SetServices(session);
+            _lastOpenedDatabasePath = databasePath;
             HostServices services = _services!;
             StartupLoadingStatus = "正在同步元数据查找设置…";
             startupActivity.UpdateDetail(StartupLoadingStatus);
@@ -2895,42 +2928,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         Report("MinerU 模型设置已保存。");
-        return true;
-    }
-
-    public async Task<bool> SaveOcrEngineSettingsAsync(OcrEnginesAppSettings engines)
-    {
-        HostServices services = await ServicesAsync();
-        IReadOnlyList<string> availableEngineIds = services.OcrAdapters.ListCapabilities()
-            .Select(capability => capability.EngineId)
-            .ToList();
-        string[] requested = [engines.DocumentOcrEngine, engines.PageOcrEngine, engines.RegionOcrEngine];
-        foreach (string engineId in requested)
-        {
-            if (string.IsNullOrWhiteSpace(engineId))
-            {
-                ReportError("OCR 引擎选择不能为空。");
-                return false;
-            }
-
-            if (!availableEngineIds.Contains(engineId, StringComparer.Ordinal))
-            {
-                ReportError($"OCR 引擎 '{engineId}' 当前不可用。");
-                return false;
-            }
-        }
-
-        SettingsSaveResult saved = await UpdateAppOptionsAsync(
-            _settings with { OcrEngines = engines }, "OcrEngines");
-        if (!saved.IsSuccess)
-        {
-            ReportError(saved.ErrorMessage ?? "无法保存 OCR 引擎设置。");
-            return false;
-        }
-
-        RefreshOcrPresetMenuChecks();
-        _settingsViewModel?.OcrProviderSettings.LoadPersistedToken(Shell.MinerUToken);
-        Report("OCR 引擎选择已保存。");
         return true;
     }
 

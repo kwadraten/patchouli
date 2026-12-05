@@ -46,15 +46,16 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         _main = main;
         Palettes = Array.AsReadOnly(UiColorPalettes.All.Select(static palette => new PaletteOption(palette))
             .ToArray());
-        _persistedPaletteId = UiColorPalettes.ResolveId(main.AppOptions.Ui.PaletteId);
+        UiPreferences ui = main.DeviceSettingsOwner.PresentedUiPreferences;
+        _persistedPaletteId = UiColorPalettes.ResolveId(ui.PaletteId);
         SelectedPalette = Palettes.First(option => option.PaletteId == _persistedPaletteId);
-        _persistedThemeMode = UiPreferences.NormalizeThemeMode(main.AppOptions.Ui.ThemeMode);
+        _persistedThemeMode = UiPreferences.NormalizeThemeMode(ui.ThemeMode);
         SelectedThemeMode = ThemeModes.FirstOrDefault(option => option.Mode == _persistedThemeMode) ?? ThemeModes[0];
-        _persistedFontFamily = NormalizeFontFamily(main.AppOptions.Ui.ReadingFontFamily);
+        _persistedFontFamily = NormalizeFontFamily(ui.ReadingFontFamily);
         SelectedReadingFontFamily = _persistedFontFamily;
-        _persistedFontSize = ClampReadingFontSize(main.AppOptions.Ui.ReadingFontSize);
+        _persistedFontSize = ClampReadingFontSize(ui.ReadingFontSize);
         ReadingFontSize = _persistedFontSize;
-        _persistedCompareMode = UiPreferences.NormalizeReadingCompareMode(main.AppOptions.Ui.ReadingCompareMode);
+        _persistedCompareMode = UiPreferences.NormalizeReadingCompareMode(ui.ReadingCompareMode);
         SelectedReadingCompareMode = CompareModeToLabel(_persistedCompareMode);
         _isConstructing = false;
     }
@@ -299,16 +300,17 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         _isSyncing = true;
         try
         {
-            _persistedPaletteId = UiColorPalettes.ResolveId(_main.AppOptions.Ui.PaletteId);
+            UiPreferences ui = _main.DeviceSettingsOwner.PresentedUiPreferences;
+            _persistedPaletteId = UiColorPalettes.ResolveId(ui.PaletteId);
             SelectedPalette = Palettes.First(option => option.PaletteId == _persistedPaletteId);
-            _persistedThemeMode = UiPreferences.NormalizeThemeMode(_main.AppOptions.Ui.ThemeMode);
+            _persistedThemeMode = UiPreferences.NormalizeThemeMode(ui.ThemeMode);
             SelectedThemeMode = ThemeModes.FirstOrDefault(option => option.Mode == _persistedThemeMode) ??
                                 ThemeModes[0];
-            _persistedFontFamily = NormalizeFontFamily(_main.AppOptions.Ui.ReadingFontFamily);
+            _persistedFontFamily = NormalizeFontFamily(ui.ReadingFontFamily);
             SelectedReadingFontFamily = _persistedFontFamily;
-            _persistedFontSize = ClampReadingFontSize(_main.AppOptions.Ui.ReadingFontSize);
+            _persistedFontSize = ClampReadingFontSize(ui.ReadingFontSize);
             ReadingFontSize = _persistedFontSize;
-            _persistedCompareMode = UiPreferences.NormalizeReadingCompareMode(_main.AppOptions.Ui.ReadingCompareMode);
+            _persistedCompareMode = UiPreferences.NormalizeReadingCompareMode(ui.ReadingCompareMode);
             SelectedReadingCompareMode = CompareModeToLabel(_persistedCompareMode);
             _isDirty = false;
             Raise(nameof(SelectedPalette));

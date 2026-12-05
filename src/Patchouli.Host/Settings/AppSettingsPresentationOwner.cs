@@ -10,23 +10,43 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
 {
     private readonly IAppSettingsStore _store;
     private readonly Func<PatchouliAppSettings> _readDisk;
-    private readonly Action<LlmAppSettings>? _credentialsChanged;
     private readonly Action? _presentationChanged;
     private PatchouliAppSettings _presented;
 
     public AppSettingsPresentationOwner(IAppSettingsStore store, Func<PatchouliAppSettings>? readDisk = null,
-        Action<LlmAppSettings>? credentialsChanged = null, Action? presentationChanged = null,
-        PatchouliAppSettings? initialPresented = null)
+        Action? presentationChanged = null, PatchouliAppSettings? initialPresented = null)
     {
         _store = store;
         _readDisk = readDisk ?? (() => throw new InvalidOperationException("No persisted read source was supplied."));
-        _credentialsChanged = credentialsChanged;
         _presentationChanged = presentationChanged;
         _presented = initialPresented ?? store.Current;
     }
 
     public PatchouliAppSettings Current => _store.Current;
     public PatchouliAppSettings PresentedSnapshot => _presented;
+    public UiPreferences PresentedUiPreferences => _presented.Ui;
+    public string PresentedDeviceId => _presented.Sync.DeviceId;
+    public IReadOnlyList<string> PresentedFileScanningExclusionPatterns => _presented.FileScanning.ExclusionPatterns;
+
+    public Core.Settings.NetworkAppSettings PresentedNetworkPreferences => _presented.Network;
+
+    public Task<SettingsSaveResult> SaveNetworkPreferencesAsync(Core.Settings.NetworkAppSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return UpdateAndSavePresentedAsync(Current with { Network = settings }, "Network",
+            new DeviceSettingsReadScope(null, 0), null, cancellationToken);
+    }
+
+    public Task<SettingsSaveResult> SaveFileScanningExclusionPatternsAsync(IReadOnlyList<string> patterns,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(patterns);
+        return UpdateAndSavePresentedAsync(
+            Current with { FileScanning = new FileScanningAppSettings(patterns.ToArray()) },
+            "FileScanning", new DeviceSettingsReadScope(null, 0), null, cancellationToken);
+    }
+
     public bool IsDirty => _store.IsDirty;
 
     public event EventHandler<AppSettingsCommittedEventArgs>? SettingsCommitted
@@ -34,6 +54,8 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
         add => _store.SettingsCommitted += value;
         remove => _store.SettingsCommitted -= value;
     }
+
+    public event EventHandler<LlmRuntimeSnapshotChangedEventArgs>? LlmRuntimeSnapshotChanged;
 
     DeviceAppSettingsProjection IDeviceAppSettingsOwner.DeviceSettings => Project(Current);
     DeviceAppSettingsProjection IDeviceAppSettingsOwner.PresentedSettings => Project(_presented);
@@ -60,7 +82,8 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
         return new DeviceAppSettingsProjection(
             JsonSerializer.SerializeToElement(settings.Llm).Deserialize<DeviceLlmSettings>()!,
             settings.MetadataLookup, settings.Agents,
-            new DeviceRenderCachePreferences(settings.RenderCache.DiskLimitBytes, settings.RenderCache.PngQuality));
+            new DeviceRenderCachePreferences(settings.RenderCache.DiskLimitBytes, settings.RenderCache.PngQuality),
+            settings.CitationInterop, settings.Import);
     }
 
     public void RefreshPresentedFromCurrent()
@@ -82,7 +105,9 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
 
     public void NotifyLlmCredentialsChanged()
     {
-        _credentialsChanged?.Invoke(_presented.Llm with { });
+        // Credentials live outside the settings file: publish the presented LLM values as a fresh
+        // instance so cached clients re-resolve credentials, without faking a settings commit.
+        LlmRuntimeSnapshotChanged?.Invoke(this, new LlmRuntimeSnapshotChangedEventArgs(_presented.Llm with { }));
     }
 
     public void Update(Func<PatchouliAppSettings, PatchouliAppSettings> updater, string? fieldCategory = null)
@@ -95,6 +120,12 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     {
         _store.Update(current => DeviceEdit(current, update(current), overlay), category);
         RefreshPresentedFromCurrent();
+    }
+
+    public void UpdateUiPreferencesDeferred(Func<UiPreferences, UiPreferences> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        UpdatePresented(current => current with { Ui = update(current.Ui) }, "Ui");
     }
 
     private static PatchouliAppSettings DeviceEdit(PatchouliAppSettings current, PatchouliAppSettings update,
@@ -143,6 +174,10 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     public DeviceMinerUModelPreferences PresentedMinerUModelPreferences =>
         new(_presented.MinerU.ModelVersion, _presented.MinerU.PollingTimeoutSeconds);
 
+    public DeviceMinerUPresetPreferences PresentedMinerUPresetPreferences =>
+        new(_presented.MinerU.BaseUrl, _presented.MinerU.ModelVersion, _presented.MinerU.IsOcr,
+            _presented.MinerU.EnableTable, _presented.MinerU.EnableFormula, _presented.MinerU.PollingTimeoutSeconds);
+
     public Core.Import.MinerUConfiguration CreateMinerUConfiguration(string token)
     {
         return _presented.MinerU.ToConfiguration(token);
@@ -162,6 +197,48 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
         }, "MinerU", new DeviceSettingsReadScope(null, 0), null, cancellationToken);
     }
 
+    public DeviceRuntimePreferences PresentedRuntimePreferences =>
+        new(_presented.Runtime.RuntimeDatabasePath,
+            _presented.Runtime.DefaultSyncRoot,
+            _presented.Runtime.DefaultStagingRoot,
+            _presented.Runtime.LogDirectory,
+            _presented.Runtime.FileSearchRoot,
+            _presented.Runtime.RememberLastDatabase);
+
+    public string DefaultRuntimeDatabasePath(IAppPaths? appPaths = null)
+    {
+        // Single default-path materialization for the UI; the owner keeps the native location policy.
+        return AppRuntimeOptions.Default(appPaths).RuntimeDatabasePath;
+    }
+
+    public Task<SettingsSaveResult> SaveRuntimeDatabasePathAsync(string runtimeDatabasePath,
+        CancellationToken cancellationToken = default)
+    {
+        // Field-level patch: only the database path changes; a newer Current remember choice and the
+        // sync/staging/log/search roots survive on the same Runtime-category save path.
+        PatchouliAppSettings current = Current;
+        return UpdateAndSavePresentedAsync(current with
+        {
+            Runtime = current.Runtime with { RuntimeDatabasePath = runtimeDatabasePath }
+        }, "Runtime", new DeviceSettingsReadScope(null, 0), null, cancellationToken);
+    }
+
+    public Task<SettingsSaveResult> SaveStartupRuntimePreferencesAsync(bool rememberLastDatabase,
+        string? runtimeDatabasePath = null, CancellationToken cancellationToken = default)
+    {
+        // Field-level patch: the remember-last choice and, when supplied, the verified database path;
+        // newer Current roots and every other category survive.
+        PatchouliAppSettings current = Current;
+        AppRuntimeOptions runtime = current.Runtime with { RememberLastDatabase = rememberLastDatabase };
+        if (runtimeDatabasePath is not null)
+        {
+            runtime = runtime with { RuntimeDatabasePath = runtimeDatabasePath };
+        }
+
+        return UpdateAndSavePresentedAsync(current with { Runtime = runtime }, "Runtime",
+            new DeviceSettingsReadScope(null, 0), null, cancellationToken);
+    }
+
     public string? PresentedTranslationEngineId => _presented.Llm.Translation.EngineId;
 
     public Task<SettingsSaveResult> SaveTranslationEngineAsync(string engineId,
@@ -173,6 +250,21 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
         {
             Llm = current.Llm with { Translation = current.Llm.Translation with { EngineId = engineId } }
         }, "Llm", new DeviceSettingsReadScope(null, 0), null, cancellationToken);
+    }
+
+    public Task<SettingsSaveResult> SaveCitationInteropAsync(bool enabled, int port, bool zoteroConnectorEnabled,
+        CancellationToken cancellationToken = default)
+    {
+        // Field-level Current snapshot: only the fields this page edits change, so newer Current values
+        // and every other category survive on the existing unfiltered CitationInterop save path.
+        PatchouliAppSettings current = Current;
+        return UpdateAndSavePresentedAsync(current with
+        {
+            CitationInterop = current.CitationInterop with
+            {
+                Enabled = enabled, Port = port, ZoteroConnectorEnabled = zoteroConnectorEnabled
+            }
+        }, "CitationInterop", new DeviceSettingsReadScope(null, 0), null, cancellationToken);
     }
 
     public Task<SettingsSaveResult> SaveLlmAsync(DeviceLlmSettings settings,
@@ -284,11 +376,11 @@ public sealed partial class AppSettingsStore
 {
     /// <summary>Host-only path-bearing composition; the public device port never exposes these snapshots or delegates.</summary>
     public static IAppSettingsStore CreatePresentationOwner(string? settingsPath, IAppSettingsStore? suppliedStore,
-        Action<SettingsLoadFailure> failure, Action<LlmAppSettings> credentialsChanged, Action presentationChanged)
+        Action<SettingsLoadFailure> failure, Action presentationChanged)
     {
         PatchouliAppSettings loaded = PatchouliAppSettings.Load(settingsPath, failure);
         AppSettingsPresentationOwner owner = new(suppliedStore ?? new AppSettingsStore(settingsPath, loaded),
-            () => PatchouliAppSettings.Load(settingsPath), credentialsChanged, presentationChanged, loaded);
+            () => PatchouliAppSettings.Load(settingsPath), presentationChanged, loaded);
         return owner;
     }
 }

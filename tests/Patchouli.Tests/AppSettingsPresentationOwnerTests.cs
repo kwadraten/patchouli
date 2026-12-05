@@ -1,7 +1,9 @@
 using System.Text.Json;
 using FluentAssertions;
 using Patchouli.Core.Ids;
+using Patchouli.Core.Settings;
 using Patchouli.Host.Settings;
+using Patchouli.Llm;
 using Patchouli.UI;
 using Patchouli.UI.Device;
 
@@ -9,6 +11,128 @@ namespace Patchouli.Tests;
 
 public sealed class AppSettingsPresentationOwnerTests
 {
+    [Fact]
+    public void Ui_preferences_keep_presented_and_current_separate_until_refresh()
+    {
+        FakeStore store = new();
+        AppSettingsPresentationOwner owner = new(store, () => store.Disk);
+        IDeviceAppSettingsOwner device = owner;
+        double presentedSize = device.PresentedUiPreferences.ReadingFontSize;
+
+        store.Update(current => current with { Ui = current.Ui with { ReadingFontSize = 22 } }, "Ui");
+        device.PresentedUiPreferences.ReadingFontSize.Should().Be(presentedSize);
+        device.RefreshPresentedFromCurrent();
+        device.PresentedUiPreferences.ReadingFontSize.Should().Be(22);
+        device.ReloadPresentedFromDisk();
+        device.PresentedUiPreferences.ReadingFontSize.Should().Be(presentedSize);
+    }
+
+    [Fact]
+    public void Device_identity_is_presented_only_and_never_exposes_the_sync_edit_surface()
+    {
+        FakeStore store = new();
+        AppSettingsPresentationOwner owner = new(store);
+        IDeviceAppSettingsOwner device = owner;
+        string presented = device.PresentedDeviceId;
+        store.Update(current => current with { Sync = current.Sync with { DeviceId = "newer-device" } }, "Sync");
+        device.PresentedDeviceId.Should().Be(presented);
+        device.RefreshPresentedFromCurrent();
+        device.PresentedDeviceId.Should().Be("newer-device");
+    }
+
+    [Fact]
+    public async Task File_scan_exclusions_read_presented_and_save_only_the_validated_list()
+    {
+        FakeStore store = new();
+        AppSettingsPresentationOwner owner = new(store);
+        IDeviceAppSettingsOwner device = owner;
+        IReadOnlyList<string> presented = device.PresentedFileScanningExclusionPatterns;
+        store.Update(current => current with
+        {
+            FileScanning = new FileScanningAppSettings(["newer-current"]),
+            Llm = current.Llm with { ChatModel = "other-dirty" }
+        }, "Llm");
+        device.PresentedFileScanningExclusionPatterns.Should().Equal(presented);
+        store.Trace.Clear();
+
+        (await device.SaveFileScanningExclusionPatternsAsync(["*.tmp", "cache/**"])).IsSuccess.Should().BeTrue();
+
+        store.Trace.Should().Equal("update:FileScanning", "save");
+        store.Current.FileScanning.ExclusionPatterns.Should().Equal("*.tmp", "cache/**");
+        store.Current.Llm.ChatModel.Should().Be("other-dirty");
+        device.PresentedFileScanningExclusionPatterns.Should().Equal("*.tmp", "cache/**");
+    }
+
+    [Fact]
+    public void MinerU_preset_snapshot_captures_all_six_presented_fields_without_a_credential()
+    {
+        FakeStore store = new();
+        AppSettingsPresentationOwner owner = new(store);
+        IDeviceAppSettingsOwner device = owner;
+        MinerUAppSettings original = owner.PresentedSnapshot.MinerU;
+        store.Update(current => current with { MinerU = current.MinerU with { ModelVersion = "pipeline" } }, "MinerU");
+
+        DeviceMinerUPresetPreferences captured = device.PresentedMinerUPresetPreferences;
+        captured.Should().Be(new DeviceMinerUPresetPreferences(original.BaseUrl, original.ModelVersion,
+            original.IsOcr, original.EnableTable, original.EnableFormula, original.PollingTimeoutSeconds));
+        device.RefreshPresentedFromCurrent();
+        device.PresentedMinerUPresetPreferences.ModelVersion.Should().Be("pipeline");
+    }
+
+    [Fact]
+    public async Task Proxy_preferences_read_presented_and_save_without_writing_a_password()
+    {
+        FakeStore store = new();
+        AppSettingsPresentationOwner owner = new(store);
+        IDeviceAppSettingsOwner device = owner;
+        NetworkAppSettings presented = device.PresentedNetworkPreferences;
+        store.Update(current => current with
+        {
+            Network = current.Network with { ProxyMode = NetworkProxyModes.None },
+            Llm = current.Llm with { ChatModel = "other-dirty" }
+        }, "Llm");
+        device.PresentedNetworkPreferences.Should().Be(presented);
+        store.Trace.Clear();
+
+        NetworkAppSettings draft = presented with
+        {
+            ProxyMode = NetworkProxyModes.Manual,
+            ProxyAddress = "http://127.0.0.1:8080", HasProxyPassword = true
+        };
+        (await device.SaveNetworkPreferencesAsync(draft)).IsSuccess.Should().BeTrue();
+
+        store.Trace.Should().Equal("update:Network", "save");
+        store.Current.Network.Should().Be(draft);
+        store.Current.Llm.ChatModel.Should().Be("other-dirty");
+        device.PresentedNetworkPreferences.Should().Be(draft);
+    }
+
+    [Fact]
+    public void Deferred_ui_update_merges_current_only_without_saving_or_changing_other_categories()
+    {
+        FakeStore store = new();
+        int presentations = 0;
+        AppSettingsPresentationOwner owner = new(store, presentationChanged: () => presentations++);
+        IDeviceAppSettingsOwner device = owner;
+        MetadataLookupAppSettings originalLookup = store.Current.MetadataLookup;
+        store.Update(current => current with
+        {
+            Ui = current.Ui with { ReadingFontSize = 22 },
+            Llm = current.Llm with { ChatModel = "newer-model" }
+        }, "Llm");
+        store.Trace.Clear();
+        device.UpdateUiPreferencesDeferred(ui => ui with { ParseVirtualLinksInSearchBar = false });
+
+        store.Trace.Should().Equal("update:Ui");
+        presentations.Should().Be(1);
+        store.Current.Ui.ReadingFontSize.Should().Be(22);
+        store.Current.Ui.ParseVirtualLinksInSearchBar.Should().BeFalse();
+        store.Current.Llm.ChatModel.Should().Be("newer-model");
+        store.Current.MetadataLookup.Should().Be(originalLookup);
+        store.Disk.Ui.ParseVirtualLinksInSearchBar.Should().BeTrue();
+        device.PresentedUiPreferences.ParseVirtualLinksInSearchBar.Should().BeFalse();
+    }
+
     [Fact]
     public async Task Fake_store_Current_is_authoritative_and_reload_view_diverges_until_explicit_refresh()
     {
@@ -53,8 +177,9 @@ public sealed class AppSettingsPresentationOwnerTests
     {
         FakeStore store = new();
         AppSettingsPresentationOwner owner = new(store, () => store.Disk,
-            settings => store.Trace.Add("credential-notify:" + settings.ChatModel),
             () => store.Trace.Add("presented-refresh"));
+        owner.LlmRuntimeSnapshotChanged += (_, change) =>
+            store.Trace.Add("credential-notify:" + change.Snapshot.ChatModel);
         IDeviceAppSettingsOwner device = owner;
         string shown = device.PresentedSettings.Llm.ChatModel;
         store.Update(current => current with { Llm = current.Llm with { ChatModel = "hidden" } }, "Llm");
@@ -64,6 +189,39 @@ public sealed class AppSettingsPresentationOwnerTests
         await device.SaveLlmAsync(device.DeviceSettings.Llm with { ChatModel = "save-after-credential" });
         store.Trace.Should().Equal("credential-stored-by-id", "credential-notify:" + shown, "update:Llm", "save",
             "presented-refresh");
+    }
+
+    [Fact]
+    public async Task Credential_notification_publishes_one_fresh_equal_snapshot_and_never_echoes_a_commit()
+    {
+        FakeStore store = new();
+        AppSettingsPresentationOwner owner = new(store);
+        IDeviceAppSettingsOwner device = owner;
+        List<LlmAppSettings> published = [];
+        int commits = 0;
+        owner.LlmRuntimeSnapshotChanged += (_, change) => published.Add(change.Snapshot);
+        owner.SettingsCommitted += (_, _) => commits++;
+        LlmAppSettings presented = owner.PresentedSnapshot.Llm;
+
+        // A dirty/committed Current never replaces the presented values this notification carries.
+        store.Update(current => current with { Llm = current.Llm with { ChatModel = "newer-current" } }, "Llm");
+        device.NotifyLlmCredentialsChanged();
+
+        published.Should().ContainSingle();
+        published[0].Should().NotBeSameAs(presented,
+            "cached clients re-resolve credentials when the snapshot instance changes");
+        published[0].Should().Be(presented);
+        commits.Should().Be(0, "a credential change is not a settings commit");
+
+        device.NotifyLlmCredentialsChanged();
+        published.Should().HaveCount(2);
+        ReferenceEquals(published[0], published[1]).Should().BeFalse(
+            "each notification publishes a fresh instance");
+        commits.Should().Be(0);
+
+        await device.SaveLlmAsync(device.DeviceSettings.Llm with { ChatModel = "saved" });
+        commits.Should().Be(1);
+        published.Should().HaveCount(2, "a settings commit must not re-publish the credential snapshot");
     }
 
     [Fact]
@@ -103,6 +261,10 @@ public sealed class AppSettingsPresentationOwnerTests
         (await File.ReadAllTextAsync(file.Path)).Should().NotContain(marker,
             "a legacy deferred closure may capture an effective view but must not turn its overlay into a device edit");
         store.Current.MetadataLookup.Sources.Should().NotContain(source => source.SourceId == marker);
+        device.UpdateUiPreferencesDeferred(ui => ui with { ExpandFullTextSearchResults = false });
+        (await owner.FlushAsync()).IsSuccess.Should().BeTrue();
+        (await File.ReadAllTextAsync(file.Path)).Should().NotContain(marker,
+            "a Ui-only deferred write must never capture the Library metadata overlay");
     }
 
     [Fact]

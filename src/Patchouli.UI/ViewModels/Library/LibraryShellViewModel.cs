@@ -273,10 +273,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         // Sorting is a UI-layer concern: the persisted key selects one of the grid columns (empty
         // means "database order", i.e. created_at descending), and unknown/stale keys are dropped.
-        SortColumnKey = IsSortableColumnKey(_main.AppOptions.Ui.LibraryGridSortColumn)
-            ? _main.AppOptions.Ui.LibraryGridSortColumn
+        UiPreferences ui = _main.DeviceSettingsOwner.PresentedUiPreferences;
+        SortColumnKey = IsSortableColumnKey(ui.LibraryGridSortColumn)
+            ? ui.LibraryGridSortColumn
             : "";
-        SortDescending = SortColumnKey.Length > 0 && _main.AppOptions.Ui.LibraryGridSortDescending;
+        SortDescending = SortColumnKey.Length > 0 && ui.LibraryGridSortDescending;
     }
 
     private void RegisterSequentialSidebarEvent<TEventArgs>(
@@ -740,7 +741,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     private bool GetColumnVisibility(string key, bool defaultValue)
     {
-        if (_main.AppOptions.Ui.LibraryGridVisibleColumns.TryGetValue(key, out bool visible))
+        if (_main.DeviceSettingsOwner.PresentedUiPreferences.LibraryGridVisibleColumns.TryGetValue(key,
+                out bool visible))
         {
             return visible;
         }
@@ -750,24 +752,23 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     private void SetColumnVisibility(string key, bool value)
     {
-        Dictionary<string, bool> columns = new(_main.AppOptions.Ui.LibraryGridVisibleColumns,
-            StringComparer.Ordinal);
-        columns[key] = value;
-        _main.UpdateAppOptionsDeferred(_main.AppOptions with
+        _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui =>
         {
-            Ui = _main.AppOptions.Ui with { LibraryGridVisibleColumns = columns }
-        }, "Ui");
+            Dictionary<string, bool> columns = new(ui.LibraryGridVisibleColumns, StringComparer.Ordinal);
+            columns[key] = value;
+            return ui with { LibraryGridVisibleColumns = columns };
+        });
         Raise($"Show{key}Column");
     }
 
     public bool TryGetColumnWidth(string key, out double width)
     {
-        return _main.AppOptions.Ui.LibraryGridColumnWidths.TryGetValue(key, out width);
+        return _main.DeviceSettingsOwner.PresentedUiPreferences.LibraryGridColumnWidths.TryGetValue(key, out width);
     }
 
     public bool TryGetColumnOrder(string key, out int order)
     {
-        return _main.AppOptions.Ui.LibraryGridColumnOrder.TryGetValue(key, out order);
+        return _main.DeviceSettingsOwner.PresentedUiPreferences.LibraryGridColumnOrder.TryGetValue(key, out order);
     }
 
     public void SetColumnWidth(string key, double width)
@@ -777,13 +778,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             return;
         }
 
-        Dictionary<string, double> widths = new(_main.AppOptions.Ui.LibraryGridColumnWidths,
-            StringComparer.Ordinal);
-        widths[key] = width;
-        _main.UpdateAppOptionsDeferred(_main.AppOptions with
+        _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui =>
         {
-            Ui = _main.AppOptions.Ui with { LibraryGridColumnWidths = widths }
-        }, "Ui");
+            Dictionary<string, double> widths = new(ui.LibraryGridColumnWidths, StringComparer.Ordinal);
+            widths[key] = width;
+            return ui with { LibraryGridColumnWidths = widths };
+        });
     }
 
     public void SetColumnOrder(string key, int order)
@@ -793,13 +793,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             return;
         }
 
-        Dictionary<string, int> orders = new(_main.AppOptions.Ui.LibraryGridColumnOrder,
-            StringComparer.Ordinal);
-        orders[key] = order;
-        _main.UpdateAppOptionsDeferred(_main.AppOptions with
+        _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui =>
         {
-            Ui = _main.AppOptions.Ui with { LibraryGridColumnOrder = orders }
-        }, "Ui");
+            Dictionary<string, int> orders = new(ui.LibraryGridColumnOrder, StringComparer.Ordinal);
+            orders[key] = order;
+            return ui with { LibraryGridColumnOrder = orders };
+        });
     }
 
     // ---------- Grid sorting (UI layer only; the database query keeps ordering by created_at) ----------
@@ -856,14 +855,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     private void PersistSortState()
     {
-        _main.UpdateAppOptionsDeferred(_main.AppOptions with
+        _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui => ui with
         {
-            Ui = _main.AppOptions.Ui with
-            {
-                LibraryGridSortColumn = SortColumnKey,
-                LibraryGridSortDescending = SortDescending
-            }
-        }, "Ui");
+            LibraryGridSortColumn = SortColumnKey,
+            LibraryGridSortDescending = SortDescending
+        });
     }
 
     private bool HasActiveSort => SortColumnKey.Length > 0;
@@ -1630,7 +1626,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         await services.LibrarySettingCoordinator.SaveEnabledAsync(
             LibrarySettingKeys.PinnedTags,
             settings,
-            _main.AppOptions.Sync.DeviceId,
+            _main.DeviceSettingsOwner.PresentedDeviceId,
             _ => Task.FromResult(SettingsSaveResult.Success));
     }
 
@@ -2722,18 +2718,17 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             OcrEnqueueItem[] enqueueItems = selected
                 .Select(item => new OcrEnqueueItem(item.Title, item.DocumentInstanceId, item.SourcePath, item.ItemId))
                 .ToArray();
-            string documentEngine = _main.AppOptions.OcrEngines.EngineFor(OcrScope.Document);
-            HostServices services = await _main.ServicesAsync();
+            ILibraryUseCases useCases = await _main.UseCasesAsync();
             int generation = _main.LibraryGeneration;
             LibraryImportOrchestrator orchestrator = await _main.ImportOrchestratorAsync();
             // Issue #43: the per-library document-scope preset choice wins; without one the
-            // legacy engine default is ensured. Stored ids are validated library-safely, so a
-            // preset UUID from another library errors instead of enqueueing silently. Selection
-            // and enqueue both hit SQLite/file IO — off the dispatcher, applied below.
-            Result<OcrPresetId> preset = await Task.Run(() => services.OcrSelections
-                .ResolveForScopeAsync(OcrScope.Document,
-                    ct => services.OcrDefaults.EnsurePresetAsync(documentEngine, ct)));
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            // Library-owning Host ensures the implicit default from its own engine configuration.
+            // Stored ids are validated library-safely, so a preset UUID from another library
+            // errors instead of enqueueing silently. The use-case entry owns its worker boundary;
+            // results are applied below on the UI context.
+            Result<OcrPresetId> preset = await useCases.OcrPresets.ResolvePresetForScopeAsync(
+                MainWindowViewModel.LibraryOcrPresetScope(OcrScope.Document));
+            if (!_main.IsCurrentSnapshotUseCases(useCases, generation))
             {
                 return;
             }
@@ -2751,7 +2746,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                     priority,
                     minerUToken,
                     CancellationToken.None));
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            if (!_main.IsCurrentSnapshotUseCases(useCases, generation))
             {
                 return;
             }

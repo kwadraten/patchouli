@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Patchouli.Llm;
 using Patchouli.UI;
 
 namespace Patchouli.Host.Settings;
@@ -56,6 +57,19 @@ public interface IAppSettingsStore : IAsyncDisposable
     }
 
     event EventHandler<AppSettingsCommittedEventArgs>? SettingsCommitted;
+
+    /// <summary>
+    /// Published after a credential-only change. The payload is a fresh LLM settings instance with
+    /// the same values, so cached runtime clients re-resolve credentials without rewriting
+    /// configuration and without a synthetic settings commit. A composition without that
+    /// notification keeps this no-op implementation.
+    /// </summary>
+    event EventHandler<LlmRuntimeSnapshotChangedEventArgs>? LlmRuntimeSnapshotChanged
+    {
+        add { }
+        remove { }
+    }
+
     void Update(Func<PatchouliAppSettings, PatchouliAppSettings> updater, string? fieldCategory = null);
 
     Task<SettingsSaveResult> UpdateSyncBindingAsync(
@@ -91,4 +105,13 @@ public sealed class AppSettingsCommittedEventArgs(
     public IReadOnlyCollection<string> Categories { get; } = categories;
     public IReadOnlyDictionary<string, long> CategoryRevisions { get; } = categoryRevisions;
     public long CommitSequence { get; } = commitSequence;
+}
+
+/// <summary>
+/// A fresh, value-equal LLM runtime snapshot published for a credential-only change. Consumers
+/// replace their cached snapshot instance but keep the same committed values and sequences.
+/// </summary>
+public sealed class LlmRuntimeSnapshotChangedEventArgs(LlmAppSettings snapshot) : EventArgs
+{
+    public LlmAppSettings Snapshot { get; } = snapshot;
 }

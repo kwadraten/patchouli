@@ -423,7 +423,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         }
 
         int libraryGeneration = _main.LibraryGeneration;
-        LlmAppSettings legacyOcrSettings = _main.AppOptions.Llm;
+        Device.DeviceLlmSettings legacyOcrSettings = _main.DeviceSettingsOwner.PresentedSettings.Llm;
         (ExtensionPackageSnapshot source, ExtensionConfigSnapshot config,
             ExtensionConfigurationDescription description) = await Task.Run(async () =>
         {
@@ -431,7 +431,8 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 services.TranslationExtensions.BundledPackageSnapshots, item.Id, cancellationToken);
             ExtensionConfigSnapshot configured = await manager.ReadConfigAsync(item.Id, cancellationToken);
             configured = await OcrMultimodalLegacySeed.EnsureSeededAsync(manager, item.Id, configured,
-                legacyOcrSettings, cancellationToken);
+                legacyOcrSettings, () => _main.DeviceSettingsOwner.LlmOcrSelection(legacyOcrSettings),
+                cancellationToken);
             ExtensionConfigurationDescription described =
                 await services.TranslationExtensions.GetConfigurationDescriptionAsync(item.Id, cancellationToken);
             return (loaded, configured, described);
@@ -542,6 +543,15 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     private void ApplyFields(IReadOnlyList<ConfigFieldDescriptor> descriptors,
         IReadOnlyDictionary<string, string> values, bool keepOnlyValidValues = false)
     {
+        Device.DeviceLlmSettings llm = _main.DeviceSettingsOwner.PresentedSettings.Llm;
+        string[] providerIds = llm.Providers.Select(provider => provider.ProviderId).ToArray();
+        Dictionary<string, IReadOnlyList<string>> providerModels = llm.Providers
+            .GroupBy(provider => provider.ProviderId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key,
+                group => (IReadOnlyList<string>)group.Select(provider => provider.Model)
+                    .Where(model => !string.IsNullOrWhiteSpace(model)).Distinct(StringComparer.Ordinal)
+                    .ToArray(),
+                StringComparer.Ordinal);
         Fields.Clear();
         foreach (ConfigFieldDescriptor field in descriptors)
         {
@@ -556,15 +566,8 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 value = field.DefaultValue ?? "";
             }
 
-            Fields.Add(new ExtensionConfigFieldViewModel(field, value,
-                _main.AppOptions.Llm.Providers.Select(provider => provider.ProviderId).ToArray(),
-                _credentialReferences,
-                _main.AppOptions.Llm.Providers.GroupBy(provider => provider.ProviderId, StringComparer.Ordinal)
-                    .ToDictionary(group => group.Key,
-                        group => (IReadOnlyList<string>)group.Select(provider => provider.Model)
-                            .Where(model => !string.IsNullOrWhiteSpace(model)).Distinct(StringComparer.Ordinal)
-                            .ToArray(),
-                        StringComparer.Ordinal)));
+            Fields.Add(new ExtensionConfigFieldViewModel(field, value, providerIds, _credentialReferences,
+                providerModels));
         }
     }
 
@@ -843,7 +846,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         HostServices services = await _main.ServicesAsync();
         string id = SelectedExtension.Id;
         string text = SampleText;
-        string language = _main.AppOptions.Llm.Translation.TargetLanguage;
+        string language = _main.DeviceSettingsOwner.PresentedSettings.Llm.Translation.TargetLanguage;
         long selectionVersion = _selectionVersion;
         TranslationPageResult result =
             await Task.Run(() => services.TranslationExtensions.TestAsync(id, text, language));
@@ -887,7 +890,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             _configRevision);
         ExtensionPackageSnapshot draft = Draft();
         string text = SampleText;
-        string language = _main.AppOptions.Llm.Translation.TargetLanguage;
+        string language = _main.DeviceSettingsOwner.PresentedSettings.Llm.Translation.TargetLanguage;
         long selectionVersion = _selectionVersion;
         TranslationPageResult result = await Task.Run(() => services.TranslationExtensions.TestDraftAsync(draft, config,
             text, language));

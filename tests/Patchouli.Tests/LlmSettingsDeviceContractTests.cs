@@ -45,7 +45,8 @@ public sealed class LlmSettingsDeviceContractTests
     {
         FakeStore store = new();
         int notifications = 0;
-        AppSettingsPresentationOwner owner = new(store, credentialsChanged: _ => notifications++);
+        AppSettingsPresentationOwner owner = new(store);
+        owner.LlmRuntimeSnapshotChanged += (_, _) => notifications++;
         Credentials credentials = new();
         credentials.Values["openai"] = "old-secret";
         System.Runtime.CompilerServices.StrongBox<int> generation = new(5);
@@ -148,6 +149,11 @@ public sealed class LlmSettingsDeviceContractTests
         public IReadOnlyList<string> GetModelIds(string id)
         {
             return ["gpt-4o-mini"];
+        }
+
+        public Task RefreshModelsInBackgroundAsync(string cacheDirectory)
+        {
+            throw new InvalidOperationException("Settings tests must not refresh the model cache.");
         }
     }
 
