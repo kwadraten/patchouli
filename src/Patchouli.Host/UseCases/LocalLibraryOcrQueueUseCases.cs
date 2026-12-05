@@ -1,6 +1,9 @@
 using Patchouli.Core.Ids;
+using Patchouli.Core.Layout;
 using Patchouli.Core.Results;
+using Patchouli.Host.Composition;
 using Patchouli.Ocr;
+using Patchouli.UI;
 using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.Host.UseCases;
@@ -9,7 +12,14 @@ internal sealed class LocalLibraryOcrQueueUseCases : ILibraryOcrQueueUseCases
 {
     private readonly IOcrQueueScheduler _queue;
     private readonly Func<CancellationToken, Task<Result<IOcrQueueRowService>>> _rows;
+    private readonly HostServices? _services;
     private readonly LocalUseCaseExecution _execution = new();
+
+    internal LocalLibraryOcrQueueUseCases(HostServices services)
+        : this(((QueuedOcrRunCoordinator)services.Ocr).Queue, services.GetOcrQueueRowsAsync)
+    {
+        _services = services;
+    }
 
     internal LocalLibraryOcrQueueUseCases(IOcrQueueScheduler queue,
         Func<CancellationToken, Task<Result<IOcrQueueRowService>>> rows)
@@ -99,6 +109,106 @@ internal sealed class LocalLibraryOcrQueueUseCases : ILibraryOcrQueueUseCases
         return TaskCommand(
             () => _queue.EnqueueTestPagesAsync(documentId, presetId, pageIds, priority, cancellationToken),
             cancellationToken);
+    }
+
+    public Task<Result<DocumentOcrEnqueueResult>> EnqueueDocumentOcrAsync(DocumentOcrEnqueueRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return _execution.RunAsync(() => EnqueueDocumentCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<Result<DocumentOcrEnqueueResult>> EnqueueDocumentCoreAsync(DocumentOcrEnqueueRequest request,
+        CancellationToken token)
+    {
+        if (request is null || request.DocumentId.Value == Guid.Empty ||
+            (request.PresetId is { } requestedPreset && requestedPreset.Value == Guid.Empty))
+        {
+            return Result<DocumentOcrEnqueueResult>.Failure(AppErrorCodes.InvalidArgument,
+                "A document ID and a valid explicit OCR preset ID, if supplied, are required.");
+        }
+
+        string? priority = request.Priority switch
+        {
+            DocumentOcrPriority.UserStartedDocument => OcrQueuePriority.UserStartedDocument,
+            DocumentOcrPriority.BatchCollection => OcrQueuePriority.BatchCollection,
+            _ => null
+        };
+        DocumentOcrPageRange? range = request.PageRange;
+        if (priority is null || (range is not null &&
+                                 (range.FirstPageIndex < 0 || range.LastPageIndex < range.FirstPageIndex)))
+        {
+            return Result<DocumentOcrEnqueueResult>.Failure(AppErrorCodes.InvalidArgument,
+                "The document OCR priority or physical page range is invalid.");
+        }
+
+        if (_services is not { } services)
+        {
+            return await UnavailableOcrQueue.Instance.EnqueueDocumentOcrAsync(request, token);
+        }
+
+        Result<IReadOnlyList<Page>> pages = await services.Pages.ListPagesAsync(request.DocumentId, token);
+        if (pages.IsFailure)
+        {
+            return Result<DocumentOcrEnqueueResult>.Failure(pages.ErrorCode!, pages.ErrorMessage!, pages.Conflicts,
+                pages.Details);
+        }
+
+        PageId[] pageIds = pages.Value.Where(page => range is null ||
+                                                     (page.PageIndex >= range.FirstPageIndex &&
+                                                      page.PageIndex <= range.LastPageIndex))
+            .Select(page => page.PageId).ToArray();
+        if (pageIds.Length == 0 || (range is not null &&
+                                    pageIds.Length != (long)range.LastPageIndex - range.FirstPageIndex + 1))
+        {
+            return Result<DocumentOcrEnqueueResult>.Failure(AppErrorCodes.ValidationFailed,
+                range is null ? "Document instance has no pages to OCR." : "The physical page range is unavailable.");
+        }
+
+        OcrPresetId presetId;
+        if (request.PresetId is { } explicitId)
+        {
+            Result<OcrPreset> selected = await services.OcrPresets.ResolveSelectionAsync(explicitId, token);
+            if (selected.IsFailure)
+            {
+                return Result<DocumentOcrEnqueueResult>.Failure(selected.ErrorCode!, selected.ErrorMessage!,
+                    selected.Conflicts, selected.Details);
+            }
+
+            presetId = selected.Value.PresetId;
+        }
+        else
+        {
+            Result<OcrPresetId> selected = await services.OcrSelections.ResolveForScopeAsync(OcrScope.Document,
+                ct => services.OcrDefaults.EnsurePresetAsync(services.OcrEngineSettings.EngineFor(OcrScope.Document),
+                    ct),
+                token);
+            if (selected.IsFailure)
+            {
+                return Result<DocumentOcrEnqueueResult>.Failure(selected.ErrorCode!, selected.ErrorMessage!,
+                    selected.Conflicts, selected.Details);
+            }
+
+            presetId = selected.Value;
+        }
+
+        Result<OcrPresetVersion> version = await services.OcrPresets.GetCurrentVersionAsync(presetId, token);
+        if (version.IsFailure)
+        {
+            return Result<DocumentOcrEnqueueResult>.Failure(version.ErrorCode!, version.ErrorMessage!,
+                version.Conflicts, version.Details);
+        }
+
+        string adapterKind = services.OcrDefaults.QueueRoutingFor(version.Value.EngineId).AdapterKind;
+        // Submission also starts the Library scheduler. Its lifetime belongs to the Host after acceptance.
+        // The coordinator derives the provider from the frozen version and the Host's runtime catalog.
+        token.ThrowIfCancellationRequested();
+        Result<OcrQueueTask> queued = await services.Ocr.QueueDocumentOcrAsync(request.DocumentId, presetId, pageIds,
+            version.Value.EngineId, adapterKind, null, priority, CancellationToken.None);
+        return queued.IsSuccess
+            ? Result<DocumentOcrEnqueueResult>.Success(new DocumentOcrEnqueueResult(queued.Value.TaskId,
+                queued.Value.DocumentInstanceId, queued.Value.PresetId, queued.Value.PageIds.Count))
+            : Result<DocumentOcrEnqueueResult>.Failure(queued.ErrorCode!, queued.ErrorMessage!, queued.Conflicts,
+                queued.Details);
     }
 
     public Task<Result<QueueTaskData>> RetryTaskAsync(OcrQueueTaskId taskId,

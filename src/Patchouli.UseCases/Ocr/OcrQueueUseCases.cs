@@ -81,6 +81,28 @@ public sealed record QueueReadData(
 
 public sealed record QueueChangedData(QueueTaskData? Task, string ChangeKind);
 
+public enum DocumentOcrPriority
+{
+    UserStartedDocument,
+    BatchCollection
+}
+
+/// <summary>Inclusive, zero-based physical page indices in the Library document.</summary>
+public sealed record DocumentOcrPageRange(int FirstPageIndex, int LastPageIndex);
+
+/// <summary>A null preset uses the Library's document selection or its Host's implicit default.</summary>
+public sealed record DocumentOcrEnqueueRequest(
+    DocumentInstanceId DocumentId,
+    OcrPresetId? PresetId = null,
+    DocumentOcrPriority Priority = DocumentOcrPriority.UserStartedDocument,
+    DocumentOcrPageRange? PageRange = null);
+
+public sealed record DocumentOcrEnqueueResult(
+    OcrQueueTaskId TaskId,
+    DocumentInstanceId DocumentId,
+    OcrPresetId PresetId,
+    int PageCount);
+
 /// <summary>OCR lane only. No engine/model configuration, file path, download, translation or metadata-run transport.</summary>
 public interface ILibraryOcrQueueUseCases
 {
@@ -90,6 +112,13 @@ public interface ILibraryOcrQueueUseCases
 
     Task<Result<QueueTaskData>> EnqueueTestPagesAsync(DocumentInstanceId documentId, OcrPresetId presetId,
         IReadOnlyList<PageId> pageIds, string priority, CancellationToken cancellationToken = default);
+
+    /// <summary>Queues the whole document when <c>PageRange</c> is null.</summary>
+    Task<Result<DocumentOcrEnqueueResult>> EnqueueDocumentOcrAsync(DocumentOcrEnqueueRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return UnavailableOcrQueue.Instance.EnqueueDocumentOcrAsync(request, cancellationToken);
+    }
 
     Task<Result> StartAsync(CancellationToken cancellationToken = default);
     Task<Result> StopAsync(CancellationToken cancellationToken = default);
@@ -136,6 +165,12 @@ public sealed class UnavailableOcrQueue : ILibraryOcrQueueUseCases
         IReadOnlyList<PageId> pageIds, string priority, CancellationToken cancellationToken = default)
     {
         return Fail<QueueTaskData>();
+    }
+
+    public Task<Result<DocumentOcrEnqueueResult>> EnqueueDocumentOcrAsync(DocumentOcrEnqueueRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return Fail<DocumentOcrEnqueueResult>();
     }
 
     public Task<Result> StartAsync(CancellationToken cancellationToken = default)
