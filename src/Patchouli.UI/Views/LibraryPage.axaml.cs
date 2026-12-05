@@ -52,12 +52,20 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
             return;
         }
 
-        if (DataContext is LibraryShellViewModel { Sidebar.IsTrashSelected: true })
+        if (DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true, Sidebar.IsActiveSelected: true })
         {
             return;
         }
 
         await UnexpectedExceptionBoundary.RunAsync(ViewSelectedPdfAsync, "view-selected-pdf");
+    }
+
+    private void OnDataGridContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (_shell is { CanUseLocalLibrary: false })
+        {
+            e.Handled = true;
+        }
     }
 
     private async Task ViewSelectedPdfAsync()
@@ -123,6 +131,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
 
         _isActive = true;
         SyncSelectionFromViewModel();
+        RefreshRemoteCatalogOnActivation();
     }
 
     public void OnTabDeactivated()
@@ -185,6 +194,15 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
         _shell.SelectedItems.CollectionChanged -= OnSelectedItemsChanged;
         _shell.SelectedItems.CollectionChanged += OnSelectedItemsChanged;
         SyncSelectionFromViewModel();
+        RefreshRemoteCatalogOnActivation();
+    }
+
+    private void RefreshRemoteCatalogOnActivation()
+    {
+        if (_isAttached && _isActive && _shell is { CanUseLocalLibrary: false, IsRefreshingItems: false } shell)
+        {
+            shell.RefreshItemsAsync().Observe("library-page", "refresh-remote-catalog");
+        }
     }
 
     private void UnsubscribeFromShell()
@@ -404,7 +422,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private void OnTagDragOver(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not TagListItemViewModel tag ||
-            DataContext is not LibraryShellViewModel shell)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true })
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
@@ -434,7 +452,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private async void OnTagDrop(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not TagListItemViewModel tag ||
-            DataContext is not LibraryShellViewModel shell)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true } shell)
         {
             return;
         }
@@ -475,7 +493,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private void OnCollectionDragOver(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not CollectionListItemViewModel ||
-            DataContext is not LibraryShellViewModel)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true })
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
@@ -489,7 +507,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private async void OnCollectionDrop(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not CollectionListItemViewModel collection ||
-            DataContext is not LibraryShellViewModel shell)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true } shell)
         {
             return;
         }
@@ -547,7 +565,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
         }
 
         DataGridRow? row = source.FindAncestorOfType<DataGridRow>();
-        if (row?.DataContext is not LibraryItemViewModel item)
+        if (!shell.CanUseLocalLibrary || row?.DataContext is not LibraryItemViewModel item)
         {
             return;
         }
@@ -566,7 +584,8 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
 
     private async void OnDataGridPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (_dragItem is null || _dragItemStartArgs is null || DataContext is not LibraryShellViewModel shell)
+        if (_dragItem is null || _dragItemStartArgs is null ||
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true } shell)
         {
             return;
         }

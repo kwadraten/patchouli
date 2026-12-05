@@ -31,12 +31,15 @@ using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
 using Patchouli.UseCases;
 using Patchouli.UseCases.Catalog;
+using Patchouli.UseCases.ItemRead;
+using Patchouli.UseCases.Resources;
 
 namespace Patchouli.UI.ViewModels;
 
 public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposable
 {
     internal const int LibraryPageSize = 100;
+    private const string LocalLibraryOnlyMessage = "此操作仅在本机书库中可用。";
     private static readonly TimeSpan FilterSelectionThrottle = TimeSpan.FromMilliseconds(30);
 
     private static readonly TimeSpan SidebarEventThrottle = TimeSpan.Zero;
@@ -50,6 +53,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     private readonly Subject<Unit> _tagReconcileRequests = new();
     private readonly Subject<Unit> _collectionReconcileRequests = new();
     private readonly Subject<Unit> _collectionMembershipRefreshRequests = new();
+    private readonly List<AsyncCommand> _localCommands = [];
+    private readonly AsyncCommand _unavailableLocalCommand;
 
     private CancellationTokenSource _pagingSession = new();
     private TaskCompletionSource _refreshCompletion = NewRefreshCompletion(true);
@@ -61,6 +66,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     private int _cursorVersion;
     private int _filterSelectionGeneration;
     private bool _sidebarCatalogLoaded;
+    private bool _resettingSidebarSession;
     private ItemId? _pendingInspectorItemId;
     private bool _sessionChangesEnabled;
     private CancellationTokenSource? _purgeCancellation;
@@ -70,6 +76,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public LibraryShellViewModel(MainWindowViewModel main)
     {
         _main = main;
+        _unavailableLocalCommand = new AsyncCommand(() =>
+        {
+            _main.Report(LocalLibraryOnlyMessage);
+            return Task.CompletedTask;
+        }, () => false);
         _uiScheduler = SynchronizationContext.Current is { } synchronizationContext
             ? new SynchronizationContextScheduler(synchronizationContext)
             : CurrentThreadScheduler.Instance;
@@ -107,6 +118,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Register(ReactiveUiFlow.SubscribeLatest(
             Observable.FromEventPattern(handler => Sidebar.ScopeChanged += handler,
                     handler => Sidebar.ScopeChanged -= handler)
+                .Where(_ => !_resettingSidebarSession)
                 .Select(_ => Unit.Default),
             SidebarEventThrottle,
             _timingScheduler,
@@ -124,7 +136,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 handler => Sidebar.CollectionSelectionChanged -= handler)
             .Select(_ => Unit.Default);
         Register(ReactiveUiFlow.SubscribeLatest(
-            tagSelectionChanges.Merge(collectionSelectionChanges).Do(_ =>
+            tagSelectionChanges.Merge(collectionSelectionChanges).Where(_ => !_resettingSidebarSession).Do(_ =>
             {
                 Interlocked.Increment(ref _filterSelectionGeneration);
                 Interlocked.Increment(ref _pagingGeneration);
@@ -252,24 +264,25 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             _operationLifetime));
 
         RemoveSelectedItemsFromCurrentCollectionCommand =
-            new AsyncCommand(RemoveSelectedItemsFromCurrentCollectionAsync);
-        CreateCollectionCommand = new AsyncCommand(CreateCollectionAsync);
+            CreateLocalCommand(RemoveSelectedItemsFromCurrentCollectionAsync);
+        CreateCollectionCommand = CreateLocalCommand(CreateCollectionAsync);
         RefreshCommand = new AsyncCommand(async () =>
         {
             await _main.RestartSessionChangesAsync();
             await RefreshItemsAsync();
         });
+        SearchRemoteCatalogCommand = new AsyncCommand(SearchRemoteCatalogAsync);
         ShowRecentItemsCommand = new AsyncCommand(ShowRecentItemsAsync);
-        SwitchToReadingModeCommand = new AsyncCommand(SwitchToReadingModeAsync);
-        LookupMetadataBatchCommand = new AsyncCommand(LookupMetadataBatchAsync);
+        SwitchToReadingModeCommand = CreateLocalCommand(SwitchToReadingModeAsync);
+        LookupMetadataBatchCommand = CreateLocalCommand(LookupMetadataBatchAsync);
         CancelMetadataBatchCommand = new AsyncCommand(CancelMetadataBatchAsync);
-        DetectDuplicatesCommand = new AsyncCommand(DetectDuplicatesAsync);
-        MergeSelectedItemsCommand = new AsyncCommand(MergeSelectedItemsAsync);
-        DeleteSelectedItemsCommand = new AsyncCommand(DeleteSelectedItemsAsync);
-        RestoreSelectedItemsCommand = new AsyncCommand(RestoreSelectedItemsAsync);
-        PurgeSelectedItemsCommand = new AsyncCommand(PurgeSelectedItemsAsync);
-        PurgeSelectedItemsWithLocalFilesCommand = new AsyncCommand(PurgeSelectedItemsWithLocalFilesAsync);
-        QuickFillOcrCommand = new AsyncCommand(RunQuickFillOcrAsync);
+        DetectDuplicatesCommand = CreateLocalCommand(DetectDuplicatesAsync);
+        MergeSelectedItemsCommand = CreateLocalCommand(MergeSelectedItemsAsync);
+        DeleteSelectedItemsCommand = CreateLocalCommand(DeleteSelectedItemsAsync);
+        RestoreSelectedItemsCommand = CreateLocalCommand(RestoreSelectedItemsAsync);
+        PurgeSelectedItemsCommand = CreateLocalCommand(PurgeSelectedItemsAsync);
+        PurgeSelectedItemsWithLocalFilesCommand = CreateLocalCommand(PurgeSelectedItemsWithLocalFilesAsync);
+        QuickFillOcrCommand = CreateLocalCommand(RunQuickFillOcrAsync);
 
         // Sorting is a UI-layer concern: the persisted key selects one of the grid columns (empty
         // means "database order", i.e. created_at descending), and unknown/stale keys are dropped.
@@ -278,6 +291,29 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             ? ui.LibraryGridSortColumn
             : "";
         SortDescending = SortColumnKey.Length > 0 && ui.LibraryGridSortDescending;
+    }
+
+    private AsyncCommand CreateLocalCommand(Func<Task> operation)
+    {
+        AsyncCommand command = new(() => RunLocalActionAsync(operation), () => CanUseLocalLibrary);
+        _localCommands.Add(command);
+        return command;
+    }
+
+    private Task RunLocalActionAsync(Func<Task> operation)
+    {
+        return RequireLocalLibrary() ? operation() : Task.CompletedTask;
+    }
+
+    private bool RequireLocalLibrary()
+    {
+        if (CanUseLocalLibrary)
+        {
+            return true;
+        }
+
+        _main.Report(LocalLibraryOnlyMessage);
+        return false;
     }
 
     private void RegisterSequentialSidebarEvent<TEventArgs>(
@@ -293,14 +329,14 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             .Subscribe());
     }
 
-    private static async Task RunSidebarEventSafelyAsync<TEventArgs>(
+    private async Task RunSidebarEventSafelyAsync<TEventArgs>(
         TEventArgs eventArgs,
         Func<TEventArgs, CancellationToken, Task> operation,
         CancellationToken cancellationToken)
     {
         try
         {
-            await operation(eventArgs, cancellationToken);
+            await RunLocalActionAsync(() => operation(eventArgs, cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -391,8 +427,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         _sidebarCatalogLoaded = false;
         await RefreshItemsCoreAsync(cancellationToken);
-        await ReconcileTagsAfterCommittedChangeAsync(cancellationToken);
-        await ReconcileCollectionsAfterCommittedChangeAsync(cancellationToken);
+        if (CanUseLocalLibrary)
+        {
+            await ReconcileTagsAfterCommittedChangeAsync(cancellationToken);
+            await ReconcileCollectionsAfterCommittedChangeAsync(cancellationToken);
+        }
     }
 
     internal static LibraryChangeSet MergeChangeSets(IReadOnlyList<LibraryChangeSet> changeSets)
@@ -420,6 +459,18 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     internal void NotifyRemoteContextChanged()
     {
         Raise(nameof(CanUseLocalLibrary));
+        Raise(nameof(CanModifyLibraryItems));
+        Raise(nameof(RescanFileSearchRootsCommand));
+        Raise(nameof(EditSelectedItemCommand));
+        Raise(nameof(CreateItemMenuCommand));
+        Raise(nameof(OpenCslStyleManagerCommand));
+        Raise(nameof(ShowReadingCommand));
+        Raise(nameof(RunSelectedItemOcrCommand));
+        Raise(nameof(StartFullTranslationCommand));
+        foreach (AsyncCommand command in _localCommands)
+        {
+            command.NotifyCanExecuteChanged();
+        }
     }
 
     internal void ClearForRemoteSession()
@@ -428,10 +479,38 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         _pagingSession.Cancel();
         _pageQuery = null;
         _nextPageCursor = null;
+        _metadataSearch = null;
+        _sidebarCatalogLoaded = false;
+        IsRefreshingItems = false;
+        Interlocked.Exchange(ref _refreshCompletion, NewRefreshCompletion(true)).TrySetResult();
+        Interlocked.Increment(ref _cursorVersion);
         HasMoreItems = false;
+        _resettingSidebarSession = true;
+        try
+        {
+            Sidebar.SelectedSection = Sidebar.Sections[0];
+            Sidebar.ClearTagSelection();
+            Sidebar.LoadTags([], 0, []);
+            Sidebar.LoadCollections([]);
+        }
+        finally
+        {
+            _resettingSidebarSession = false;
+        }
+
+        _librarySelectionPrimaryId = null;
+        _librarySelectionIds = null;
+        IsSearchSelectionActive = false;
         Items.Clear();
         SelectedItems.Clear();
         SelectedItem = null;
+        RecentItems.Clear();
+        RecentDocuments.Clear();
+        Raise(nameof(LoadedItemCount));
+        Raise(nameof(HasSelectedCollectionFilter));
+        Raise(nameof(SelectedCollectionFilterName));
+        RemoteSearchText = "";
+        RemoteTagFilter = "";
         LibraryName = "远程书库";
     }
 
@@ -452,6 +531,14 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ObservableProperty] public partial bool IsLoadingMoreItems { get; private set; }
     [ObservableProperty] public partial bool IsRefreshingItems { get; private set; }
+
+    [ObservableProperty] public partial string RemoteSearchText { get; set; } = "";
+    [ObservableProperty] public partial string RemoteTagFilter { get; set; } = "";
+
+    [ObservableProperty]
+    public partial IReadOnlyList<InspectorFieldViewModel> RemoteItemFields { get; private set; } = [];
+
+    [ObservableProperty] public partial string RemoteInspectorStatus { get; private set; } = "";
 
     [ExcludeFromDerivedGeneration] public int LoadedItemCount => Items.Count;
 
@@ -501,6 +588,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         // derived-property generator; the inspector load goes through the latest-wins pipeline
         // registered in the constructor so rapid selection changes cancel the superseded fetch.
         _pendingInspectorItemId = ParseItemIdOrNull(value?.ItemId);
+        RemoteItemFields = [];
+        RemoteInspectorStatus = "";
         _selectionChangedRequests.OnNext(Unit.Default);
     }
 
@@ -525,13 +614,20 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     [ExcludeFromDerivedGeneration] public bool NoFileSearchRoots => _main.NoFileSearchRoots;
 
     [ExcludeFromDerivedGeneration]
-    public AsyncCommand RescanFileSearchRootsCommand => _main.RescanFileSearchRootsCommand;
+    public AsyncCommand RescanFileSearchRootsCommand =>
+        CanUseLocalLibrary ? _main.RescanFileSearchRootsCommand : _unavailableLocalCommand;
 
-    [ExcludeFromDerivedGeneration] public AsyncCommand EditSelectedItemCommand => _main.EditSelectedItemCommand;
+    [ExcludeFromDerivedGeneration]
+    public AsyncCommand EditSelectedItemCommand =>
+        CanUseLocalLibrary ? _main.EditSelectedItemCommand : _unavailableLocalCommand;
 
-    [ExcludeFromDerivedGeneration] public AsyncCommand CreateItemMenuCommand => _main.CreateItemMenuCommand;
+    [ExcludeFromDerivedGeneration]
+    public AsyncCommand CreateItemMenuCommand =>
+        CanUseLocalLibrary ? _main.CreateItemMenuCommand : _unavailableLocalCommand;
 
-    [ExcludeFromDerivedGeneration] public AsyncCommand OpenCslStyleManagerCommand => _main.OpenCslStyleManagerCommand;
+    [ExcludeFromDerivedGeneration]
+    public AsyncCommand OpenCslStyleManagerCommand =>
+        CanUseLocalLibrary ? _main.OpenCslStyleManagerCommand : _unavailableLocalCommand;
 
     [ExcludeFromDerivedGeneration]
     public UiCommandDescriptor ImportBiblatexBatchDescriptor => _main.ImportBiblatexBatchDescriptor;
@@ -541,13 +637,18 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ExcludeFromDerivedGeneration] public UiCommandDescriptor CopyBiblatexDescriptor => _main.CopyBiblatexDescriptor;
 
-    [ExcludeFromDerivedGeneration] public AsyncCommand ShowReadingCommand => _main.ShowReadingCommand;
+    [ExcludeFromDerivedGeneration]
+    public AsyncCommand ShowReadingCommand =>
+        CanUseLocalLibrary ? _main.ShowReadingCommand : _unavailableLocalCommand;
 
-    [ExcludeFromDerivedGeneration] public AsyncCommand RunSelectedItemOcrCommand => _main.RunSelectedItemOcrCommand;
+    [ExcludeFromDerivedGeneration]
+    public AsyncCommand RunSelectedItemOcrCommand =>
+        CanUseLocalLibrary ? _main.RunSelectedItemOcrCommand : _unavailableLocalCommand;
 
     /// <summary>Full-document translation for the selected item's main document (issue #20).</summary>
     [ExcludeFromDerivedGeneration]
-    public AsyncCommand StartFullTranslationCommand => _main.StartFullTranslationCommand;
+    public AsyncCommand StartFullTranslationCommand =>
+        CanUseLocalLibrary ? _main.StartFullTranslationCommand : _unavailableLocalCommand;
 
     [ExcludeFromDerivedGeneration]
     public UiCommandDescriptor CopyCslBibliographyDescriptor => _main.CopyCslBibliographyDescriptor;
@@ -563,6 +664,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public string InspectorStatus => SelectedItem?.OcrStatus ?? "未选择文档";
     public string InspectorPath => SelectedItem?.SourcePath ?? "";
     public AsyncCommand RefreshCommand { get; }
+    public AsyncCommand SearchRemoteCatalogCommand { get; }
     public AsyncCommand ShowRecentItemsCommand { get; }
     public AsyncCommand SwitchToReadingModeCommand { get; }
     public AsyncCommand LookupMetadataBatchCommand { get; }
@@ -592,7 +694,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// search selection; search hits are always active items, whatever scope the sidebar shows.
     /// </summary>
     [ExcludeFromDerivedGeneration]
-    public bool CanModifyLibraryItems => IsSearchSelectionActive || Sidebar.IsActiveSelected;
+    public bool CanModifyLibraryItems => CanUseLocalLibrary && (IsSearchSelectionActive || Sidebar.IsActiveSelected);
 
     /// <summary>True while the full-text search tab owns <see cref="SelectedItems"/>.</summary>
     [ObservableProperty]
@@ -1009,7 +1111,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     private async Task RefreshCollectionMembershipAsync(CancellationToken cancellationToken)
     {
         ObservableCollection<CollectionListItemViewModel> collections = Sidebar.Collections;
-        if (collections.Count == 0)
+        if (!CanUseLocalLibrary || collections.Count == 0)
         {
             return;
         }
@@ -1053,6 +1155,18 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return RefreshItemsCoreAsync(CancellationToken.None);
     }
 
+    private Task SearchRemoteCatalogAsync()
+    {
+        if (CanUseLocalLibrary)
+        {
+            return Task.CompletedTask;
+        }
+
+        string? tag = TagNormalizer.Normalize(RemoteTagFilter);
+        return ApplyMetadataSearchAsync(new BibliographicItemSearch(RemoteSearchText?.Trim(),
+            tag is null ? [] : [new BibliographicSearchFilter(BibliographicSearchFilterKeys.Tag, tag)]));
+    }
+
     internal Task ApplyMetadataSearchAsync(BibliographicItemSearch search)
     {
         _metadataSearch = string.IsNullOrWhiteSpace(search.Query) && search.Filters.Count == 0 ? null : search;
@@ -1092,28 +1206,26 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             HashSet<string> selectedItemIds = IsSearchSelectionActive
                 ? new HashSet<string>(_librarySelectionIds ?? [], StringComparer.Ordinal)
                 : SelectedItems.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
-            HostServices services = await _main.ServicesAsync();
+            int libraryGeneration = _main.LibraryGeneration;
+            ILibraryUseCases useCases = await _main.UseCasesAsync();
+            bool isLocal = useCases.Kind == LibrarySessionKind.Local;
             await _main.AwaitLibraryChangeBaselineAsync(refreshToken);
             refreshToken.ThrowIfCancellationRequested();
-            // Microsoft.Data.Sqlite executes synchronously under the async facade, so the database
-            // reads run on a thread-pool thread to keep scope switching responsive.
-            Result<LibraryMetadata> library = await Task.Run(
-                () => services.Library.GetCurrentLibraryAsync(refreshToken),
-                refreshToken);
+            Result<LibraryCatalogIdentity> library = await useCases.Catalog.GetIdentityAsync(refreshToken);
             refreshToken.ThrowIfCancellationRequested();
 
-            bool isTrashScope = Sidebar.SelectedScope == LibrarySidebarScope.Trash;
-            bool loadCatalog = !isTrashScope && (reloadSidebar || !_sidebarCatalogLoaded);
+            bool isTrashScope = isLocal && Sidebar.IsTrashSelected;
+            bool loadSidebar = isLocal && !isTrashScope && (reloadSidebar || !_sidebarCatalogLoaded);
             IReadOnlyList<string> requiredTags = isTrashScope ? [] : Sidebar.GetSelectedTagNames();
             CollectionId? requiredCollectionId = isTrashScope ? null : Sidebar.SelectedCollection?.CollectionId;
             IReadOnlyList<Collection> refreshedCollections = [];
             IReadOnlyList<string> pinnedTags = [];
             IReadOnlyList<TagInfo> refreshedTags = [];
             int refreshedUntaggedCount = 0;
-            if (loadCatalog)
+            if (loadSidebar)
             {
                 Result<IReadOnlyList<Collection>> collections =
-                    await Task.Run(() => services.Collections.ListCollectionsAsync(refreshToken), refreshToken);
+                    await LoadCollectionCatalogAsync(useCases, refreshToken);
                 if (collections.IsFailure)
                 {
                     throw new InvalidOperationException(collections.ErrorMessage);
@@ -1127,6 +1239,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                     requiredCollectionId = null;
                 }
 
+                HostServices services = await _main.ServicesAsync();
                 pinnedTags = await Task.Run(
                     () => LoadPinnedTagsAsync(services, refreshToken),
                     refreshToken);
@@ -1151,14 +1264,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 requiredTags.ToArray(),
                 requiredCollectionId,
                 _metadataSearch,
-                _main.LibraryGeneration,
+                libraryGeneration,
                 pagingGeneration);
-            // The active list has one code path: the session's catalog use case (ADR 0058) —
-            // in-process for a local session, pass-through for a future remote one. The trash
-            // scope keeps the legacy read-model query until its own migration slice.
-            ILibraryUseCases useCases = await _main.UseCasesAsync();
-            LibraryVisiblePage page = await Task.Run(
-                () => FetchVisiblePageAsync(services, useCases, pageQuery, null, refreshToken), refreshToken);
+            Result<LibraryVisiblePage> fetched = await FetchVisiblePageAsync(useCases, pageQuery, null, refreshToken);
 
             refreshToken.ThrowIfCancellationRequested();
             if (pagingGeneration != Volatile.Read(ref _pagingGeneration) ||
@@ -1168,13 +1276,28 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 return;
             }
 
+            if (fetched.IsFailure)
+            {
+                if (!isLocal)
+                {
+                    _pageQuery = null;
+                    _nextPageCursor = null;
+                    Interlocked.Increment(ref _cursorVersion);
+                    HasMoreItems = false;
+                }
+
+                HandleBrowseFailure(fetched, isLocal);
+                return;
+            }
+
+            LibraryVisiblePage page = fetched.Value;
             if (library.IsSuccess && LibraryName != library.Value.DisplayName)
             {
                 LibraryName = library.Value.DisplayName;
                 _main.RaiseLibraryTitleChanged();
             }
 
-            if (loadCatalog)
+            if (loadSidebar)
             {
                 Sidebar.LoadCollections(refreshedCollections);
                 Raise(nameof(HasCollections));
@@ -1229,8 +1352,23 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             // A borrowed search selection keeps ownership; the Library selection returns when it ends.
             if (!IsSearchSelectionActive)
             {
-                SelectedItem = Items.FirstOrDefault(item => item.ItemId == primaryItemId) ?? Items.FirstOrDefault();
-                SetSelectedItems(Items.Where(item => selectedItemIds.Contains(item.ItemId)));
+                LibraryItemViewModel? selected =
+                    Items.FirstOrDefault(item => item.ItemId == primaryItemId) ?? Items.FirstOrDefault();
+                List<LibraryItemViewModel> restoredSelection =
+                    Items.Where(item => selectedItemIds.Contains(item.ItemId)).ToList();
+                if (!isLocal && selected is not null && restoredSelection.Count == 0)
+                {
+                    // The grid synchronizes its batch selection with this list, including on the first page.
+                    restoredSelection.Add(selected);
+                }
+
+                if (!isLocal && selected is not null && ReferenceEquals(SelectedItem, selected))
+                {
+                    _selectionChangedRequests.OnNext(Unit.Default);
+                }
+
+                SelectedItem = selected;
+                SetSelectedItems(restoredSelection);
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
@@ -1321,12 +1459,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         CancellationToken pageToken = linked.Token;
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            // The active list keeps its single code path: the session's catalog use case owns the
-            // worker boundary, so the shell only captures inputs, awaits and applies.
             ILibraryUseCases useCases = await _main.UseCasesAsync();
-            LibraryVisiblePage page = await Task.Run(
-                () => FetchVisiblePageAsync(services, useCases, query, cursor, pageToken), pageToken);
+            pageToken.ThrowIfCancellationRequested();
+            Result<LibraryVisiblePage> fetched = await FetchVisiblePageAsync(useCases, query, cursor, pageToken);
             pageToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(query, _pageQuery) ||
                 query.PagingGeneration != Volatile.Read(ref _pagingGeneration) ||
@@ -1335,6 +1470,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 return;
             }
 
+            if (fetched.IsFailure)
+            {
+                HandleBrowseFailure(fetched, useCases.Kind == LibrarySessionKind.Local);
+                return;
+            }
+
+            LibraryVisiblePage page = fetched.Value;
             HashSet<string> presentIds = Items.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
             AppendVisiblePage(page, presentIds);
 
@@ -1358,13 +1500,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     /// <summary>
     /// Fetches one visible page. The active scope goes through the session's catalog use case
-    /// (issue #84: in-process for a local session, pass-through for a future remote one); the
+    /// (issue #84: in-process for a local session, pass-through for a remote one); the
     /// trash scope keeps the legacy read-model query. When the File column is visible, the
     /// page's ids also resolve through the device-local file location lookup — with the default
     /// columns no such extra query is made, and the active list never has a second paging path.
     /// </summary>
-    private async Task<LibraryVisiblePage> FetchVisiblePageAsync(
-        HostServices services,
+    private async Task<Result<LibraryVisiblePage>> FetchVisiblePageAsync(
         ILibraryUseCases useCases,
         LibraryPageQuery query,
         LibraryItemCursor? after,
@@ -1372,15 +1513,17 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     {
         if (query.IsTrashScope)
         {
-            Result<LibraryItemPage> trashed =
-                await services.LibraryItems.ListTrashedRowsAsync(LibraryPageSize, after, cancellationToken);
+            HostServices services = await _main.ServicesAsync();
+            Result<LibraryItemPage> trashed = await Task.Run(
+                () => services.LibraryItems.ListTrashedRowsAsync(LibraryPageSize, after, cancellationToken),
+                cancellationToken);
             if (trashed.IsFailure)
             {
-                throw new InvalidOperationException(trashed.ErrorMessage);
+                return Result<LibraryVisiblePage>.Failure(trashed.ErrorCode!, trashed.ErrorMessage!);
             }
 
-            return new LibraryVisiblePage(trashed.Value.Rows, null, trashed.Value.NextCursor,
-                trashed.Value.HasMore, null);
+            return Result<LibraryVisiblePage>.Success(new LibraryVisiblePage(
+                trashed.Value.Rows, null, trashed.Value.NextCursor, trashed.Value.HasMore, null));
         }
 
         Result<LibraryCatalogPage> browsed = await useCases.Catalog.BrowseItemsAsync(
@@ -1394,21 +1537,35 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             cancellationToken);
         if (browsed.IsFailure)
         {
-            throw new InvalidOperationException(browsed.ErrorMessage);
+            return Result<LibraryVisiblePage>.Failure(browsed.ErrorCode!, browsed.ErrorMessage!);
         }
 
         LibraryCatalogPage page = browsed.Value;
         IReadOnlyDictionary<ItemId, LocalFileLocation>? localFiles = null;
-        if (ShowFileColumn && page.Items.Count > 0)
+        if (useCases.Kind == LibrarySessionKind.Local && ShowFileColumn && page.Items.Count > 0)
         {
-            Result<IReadOnlyDictionary<ItemId, LocalFileLocation>> located = await services.LocalFileLocations
-                .LocateAsync(page.Items.Select(static item => item.ItemId).ToArray(), cancellationToken);
+            HostServices services = await _main.ServicesAsync();
+            Result<IReadOnlyDictionary<ItemId, LocalFileLocation>> located = await Task.Run(
+                () => services.LocalFileLocations.LocateAsync(
+                    page.Items.Select(static item => item.ItemId).ToArray(), cancellationToken),
+                cancellationToken);
             // A failed auxiliary lookup leaves the column blank rather than failing the page:
             // the catalog rows themselves are complete.
             localFiles = located.IsSuccess ? located.Value : null;
         }
 
-        return new LibraryVisiblePage(null, page.Items, page.NextCursor, page.HasMore, localFiles);
+        return Result<LibraryVisiblePage>.Success(
+            new LibraryVisiblePage(null, page.Items, page.NextCursor, page.HasMore, localFiles));
+    }
+
+    private void HandleBrowseFailure(Result<LibraryVisiblePage> failure, bool isLocal)
+    {
+        if (isLocal)
+        {
+            throw new InvalidOperationException(failure.ErrorMessage);
+        }
+
+        _main.ReportError($"无法加载远程书库题录：{failure.ErrorMessage}");
     }
 
     /// <summary>Appends a fetched page's rows, keeping the active sort order and the recent lists.</summary>
@@ -1512,14 +1669,73 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     private async Task LoadInspectorWithLocationAsync(ItemId? itemId, CancellationToken cancellationToken)
     {
+        if (!CanUseLocalLibrary)
+        {
+            await LoadRemoteItemDetailsAsync(itemId, cancellationToken);
+            return;
+        }
+
         await Inspector.LoadAsync(itemId, cancellationToken);
         await ResolveSelectedFileLocationAsync(cancellationToken);
+    }
+
+    private async Task LoadRemoteItemDetailsAsync(ItemId? itemId, CancellationToken cancellationToken)
+    {
+        if (itemId is not { } selectedId)
+        {
+            return;
+        }
+
+        int generation = _main.LibraryGeneration;
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
+        if (useCases.Kind != LibrarySessionKind.Remote || _pendingInspectorItemId != selectedId ||
+            !_main.IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (!LibraryDataDelivery.ItemRead(useCases))
+        {
+            RemoteInspectorStatus = "远程书库未提供题录详情。";
+            return;
+        }
+
+        Result<LibraryItemReadResult> result =
+            await useCases.ItemRead.ReadAsync(new LibraryItemReadRequest(selectedId), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_pendingInspectorItemId != selectedId || !_main.IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (result.IsFailure || result.Value is not { State: LibraryItemReadState.Active, Metadata: { } metadata })
+        {
+            RemoteItemFields = [];
+            RemoteInspectorStatus = result.IsFailure ? $"无法加载题录详情：{result.ErrorMessage}" : "题录已不可用。";
+            return;
+        }
+
+        RemoteInspectorStatus = "";
+        RemoteItemFields = new (string Label, string? Value)[]
+            {
+                ("题录类型", CslItemTypeDisplayNames.For(metadata.ItemType)),
+                ("副标题", metadata.Subtitle),
+                ("作者", string.Join("、", metadata.Creators.Select(creator => creator.DisplayName))),
+                ("日期", metadata.Date),
+                ("来源",
+                    ItemSourceTextResolver.Resolve(metadata.ItemType, metadata.PublicationTitle, metadata.Publisher)),
+                ("引用键", metadata.CitationKey),
+                ("摘要", metadata.Abstract)
+            }
+            .Where(field => !string.IsNullOrWhiteSpace(field.Value))
+            .Select(field => new InspectorFieldViewModel(field.Label, field.Value!, true))
+            .ToArray();
     }
 
     private async Task ResolveSelectedFileLocationAsync(CancellationToken cancellationToken)
     {
         LibraryItemViewModel? selected = SelectedItem;
-        if (selected is null || !string.IsNullOrWhiteSpace(selected.SourcePath) ||
+        if (!CanUseLocalLibrary || selected is null || !string.IsNullOrWhiteSpace(selected.SourcePath) ||
             ParseItemIdOrNull(selected.ItemId) is not { } selectedId)
         {
             return;
@@ -1611,6 +1827,32 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
 
         return TagNormalizer.NormalizeMany(result.Value.Tags);
+    }
+
+    private async Task<Result<IReadOnlyList<Collection>>> LoadCollectionCatalogAsync(
+        ILibraryUseCases useCases, CancellationToken cancellationToken)
+    {
+        if (!useCases.Capabilities.LibraryAggregateRead)
+        {
+            HostServices services = await _main.ServicesAsync();
+            return await Task.Run(() => services.Collections.ListCollectionsAsync(cancellationToken),
+                cancellationToken);
+        }
+
+        Result<LibraryAggregateReadResult> loaded =
+            await useCases.LibraryAggregateRead.ReadAsync(false, true, cancellationToken);
+        if (loaded.IsFailure)
+        {
+            return Result<IReadOnlyList<Collection>>.Failure(loaded.ErrorCode!, loaded.ErrorMessage!);
+        }
+
+        LibraryId libraryId = LibraryId.Parse(loaded.Value.LibraryId);
+        // Sidebar navigation consumes only collection ids, names and counts.
+        Collection[] collections = (loaded.Value.Collections ?? [])
+            .Select(collection => new Collection(CollectionId.Parse(collection.CollectionId), libraryId,
+                collection.Name, collection.ItemCount, default, default))
+            .ToArray();
+        return Result<IReadOnlyList<Collection>>.Success(collections);
     }
 
     private async Task SavePinnedTagsAsync(IReadOnlyList<string> pinnedTags)
@@ -1795,7 +2037,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     public async Task DropItemsOnTagAsync(IReadOnlyList<LibraryItemViewModel> items, string tagName)
     {
-        if (items.Count == 0)
+        if (!RequireLocalLibrary() || items.Count == 0)
         {
             return;
         }
@@ -1893,7 +2135,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     public async Task DropItemsOnNoTagAsync(IReadOnlyList<LibraryItemViewModel> items)
     {
-        if (items.Count == 0)
+        if (!RequireLocalLibrary() || items.Count == 0)
         {
             return;
         }
@@ -1929,6 +2171,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     public async Task DropTagOnTagAsync(string sourceTag, string targetTag)
     {
+        if (!RequireLocalLibrary())
+        {
+            return;
+        }
+
         string? normalizedSource = TagNormalizer.Normalize(sourceTag);
         string? normalizedTarget = TagNormalizer.Normalize(targetTag);
         if (normalizedSource is null || normalizedTarget is null ||
@@ -2106,7 +2353,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public async Task DropItemsOnCollectionAsync(IReadOnlyList<LibraryItemViewModel> items,
         CollectionId collectionId)
     {
-        if (items.Count == 0)
+        if (!RequireLocalLibrary() || items.Count == 0)
         {
             return;
         }
@@ -2134,6 +2381,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     public async Task DetectDuplicatesAsync()
     {
+        if (!RequireLocalLibrary())
+        {
+            return;
+        }
+
         HostServices services = await _main.ServicesAsync();
         int generation = _main.LibraryGeneration;
         (IReadOnlyList<DuplicateItemPair> pairs, Dictionary<ItemId, string> titles) = await Task.Run(async () =>
@@ -2247,7 +2499,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         bool hasActiveFilter = _metadataSearch is not null || Sidebar.HasSelectedCollection ||
                                Sidebar.IsNoTagSelected ||
                                Sidebar.GetSelectedTagNames().Count > 0;
-        if (Sidebar.SelectedScope == LibrarySidebarScope.Trash || hasActiveFilter)
+        if (!CanUseLocalLibrary || Sidebar.SelectedScope == LibrarySidebarScope.Trash || hasActiveFilter)
         {
             // Incremental row lookup returns active items by ID without applying the current
             // current filters. Re-run the filtered query to keep membership correct after edits and imports.
@@ -2363,6 +2615,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public async Task ApplyChangeSetAsync(LibraryChangeSet changeSet, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!CanUseLocalLibrary)
+        {
+            await DispatcherTasks.RunAsync(() => RefreshItemsCoreAsync(cancellationToken), cancellationToken);
+            return;
+        }
+
         bool hasTagFilter = Sidebar.IsNoTagSelected || Sidebar.GetSelectedTagNames().Count > 0;
         if (!hasTagFilter)
         {
@@ -2408,6 +2666,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             return;
         }
 
+        if (!CanUseLocalLibrary)
+        {
+            await DispatcherTasks.RunAsync(() => RefreshItemsCoreAsync(cancellationToken), cancellationToken);
+            return;
+        }
+
         HostServices services = await _main.ServicesAsync();
         Result<IReadOnlyList<ItemId>> itemIds = await Task.Run(() =>
                 services.LibraryItems.GetItemIdsByDocumentInstanceIdsAsync(documentInstanceIds, cancellationToken),
@@ -2429,7 +2693,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     private async Task ReconcileTagsAfterCommittedChangeAsync(CancellationToken cancellationToken)
     {
-        if (Sidebar.SelectedScope == LibrarySidebarScope.Trash)
+        if (!CanUseLocalLibrary || Sidebar.SelectedScope == LibrarySidebarScope.Trash)
         {
             // The trash path routes through RefreshItemsAsync, which already reloads tags.
             return;
@@ -2470,14 +2734,14 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     /// </summary>
     private async Task ReconcileCollectionsAfterCommittedChangeAsync(CancellationToken cancellationToken)
     {
-        if (Sidebar.SelectedScope == LibrarySidebarScope.Trash)
+        if (!CanUseLocalLibrary || Sidebar.SelectedScope == LibrarySidebarScope.Trash)
         {
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
         Result<IReadOnlyList<Collection>> collections =
-            await Task.Run(() => services.Collections.ListCollectionsAsync(), cancellationToken);
+            await LoadCollectionCatalogAsync(useCases, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (collections.IsFailure)
         {
@@ -2582,6 +2846,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     public async Task<LibraryItemViewModel?> ResolveDocumentItemAsync(string documentInstanceId)
     {
+        if (!CanUseLocalLibrary)
+        {
+            return null;
+        }
+
         HostServices services = await _main.ServicesAsync();
         int generation = _main.LibraryGeneration;
         DocumentInstanceId documentId = DocumentInstanceId.Parse(documentInstanceId);
@@ -2696,6 +2965,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     private async Task RunOcrForItemsAsync(IReadOnlyList<LibraryItemViewModel> items, string priority, string operation)
     {
+        if (!RequireLocalLibrary())
+        {
+            return;
+        }
+
         if (items.Count == 0)
         {
             _main.Report("请先选择题录。");
@@ -2956,13 +3230,18 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     public Task EditMetadataForItemAsync(LibraryItemViewModel item)
     {
+        if (!RequireLocalLibrary())
+        {
+            return Task.CompletedTask;
+        }
+
         SelectedItem = item;
         return _main.EditSelectedItemCommand.ExecuteAsync();
     }
 
     public Task ViewPdfForItemAsync(LibraryItemViewModel item)
     {
-        return _main.ShowReadingAsync(item);
+        return RunLocalActionAsync(() => _main.ShowReadingAsync(item));
     }
 
     private async Task DeleteSelectedItemsAsync()
