@@ -70,6 +70,11 @@ Library must become switchable beneath them.
   extensions, engines and administration are changed on the peer itself (SSH, RDP or similar).
   The remote protocol carries no administration surface; the local settings UI shows peer-owned
   settings as unavailable rather than editable.
+- OCR managed defaults continue to materialize from the **Library-owning Host's device engine
+  configuration**, rather than exclusively from already stored Library presets. In a remote
+  session that device is the peer, never the local Host. This product decision does not grant the
+  local Host access to peer settings or change the existing validation, materialization and
+  stored-selection precedence; the corresponding UI boundary extraction remains a separate slice.
 - Local files enter a remote Library only through an explicit, bounded, cancellable, verified
   upload, distinct from importing a path the Host already owns. MCP `add` of a local path, UI
   drag-and-drop and #59 M3 Connector attachments share this one upload path in remote sessions.
@@ -212,6 +217,22 @@ credential reload and credential notification to the owner; it holds no separate
 The owner can be tested with a fake IAppSettingsStore (Current/Update/Save/Flush/events), a fake disk
 read delegate and recording callbacks, without HostServices, a Library session or database.
 
+Runtime startup preferences, including the database path and sync/staging/log/search roots, are
+device-local paths; they do not cross a Library or peer contract. The existing device settings owner
+materializes the default database path from the injected device paths and presents the stored runtime
+preferences. Startup's remember-last choice and a successfully opened database path are narrow
+Runtime-category writes against authoritative Current, preserving newer edits to the other roots.
+A failed open never becomes the next-launch remembered path; a failed path save leaves the opened
+Library usable but reports the persistence error rather than overwriting it with a ready message.
+
+A completed credential-only change is not a settings commit. The presentation owner publishes a
+typed settings-store notification carrying a fresh, value-equal LLM snapshot of the presented read
+view, so MainWindow passes no LLM callback through the settings composition. The Host's settings
+observation subscribes once per observed store, replaces the runtime snapshot instance once per
+notification so cached clients re-resolve credentials, and unsubscribes when the observed store is
+replaced or the host shuts down. Committed Llm categories keep their existing commit-sequence path;
+a credential notification never fakes a commit, replaces Current and never rewrites configuration.
+
 ## LLM configuration page boundary (checkpoint 9c-5)
 
 The LLM page uses the device owner's typed Llm/provider/translation configuration DTOs: initial
@@ -243,6 +264,17 @@ is path-free. The owner never obtains a Library session or returns HostServices.
 and persistence still call the existing OcrPresetSelectionService: every chosen id is validated before
 one canonical shared-file gated mutation of the existing settings-path.ocr-presets.json file and its
 Libraries/LibraryId keys. The app-settings Current snapshot is not another OCR-selection store.
+
+The processing-menu and enqueue path uses a separate Library-owned OCR preset use-case lane. Menu
+refresh **writes** managed defaults before reading raw stored selections and active preset names;
+the reads retain independent failures, and the menu's validating one-scope save does not wake the
+queue. A stored selection remains authoritative, including an invalid or unavailable one that must
+fail visibly. With no stored selection, the Library-owning Host resolves and materializes the
+default from its own **live** device engine configuration (including in-memory unsaved edits), not
+its startup snapshot or an engine id supplied by the client. Remote sessions advertise this lane
+as unavailable until the peer operation is delivered; the local Host never uses local engine
+settings to resolve a peer Library's preset. These contracts carry identities and names, not
+model paths, frozen preset versions or peer configuration.
 
 Unavailable stored choices remain omitted from unrelated writes. A successful mutation updates the
 page's persisted baseline before queue wake; failed validation changes no selection/app-settings keys
