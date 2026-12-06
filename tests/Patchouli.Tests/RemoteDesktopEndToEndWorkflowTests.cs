@@ -69,18 +69,18 @@ public sealed class RemoteDesktopEndToEndWorkflowTests(AvaloniaSharedSessionFixt
         LibraryFileImportOutcome imported, string originalTitle)
     {
         using TemporaryAppSettingsFile settings = new();
-        await using MainWindowViewModel main = new(settingsPath: settings.Path, autoStartMcpServer: false)
+        await using MainWindowViewModel main = new(dialogs: new ConnectRemoteLibraryDialog(profile),
+            settingsPath: settings.Path, autoStartMcpServer: false)
         {
             RuntimeDatabasePath = settings.CreateDatabasePath("remote-desktop"),
             IsFirstRunVisible = true
         };
-        await main.OpenRemoteLibraryAsync(profile);
+        await main.OpenRemoteLibraryCommand.ExecuteAsync();
         main.IsRemoteSession.Should().BeTrue();
         main.IsSearchEnabled.Should().BeTrue();
-        await main.ShowLibraryCommand.ExecuteAsync();
+        main.ActiveTab?.Kind.Should().Be(WorkspaceTabKind.Library);
 
         LibraryShellViewModel shell = main.Shell;
-        await shell.RefreshItemsAsync();
         string itemId = imported.ItemId.ToString();
         LibraryItemViewModel item = shell.Items.Should().ContainSingle(row => row.ItemId == itemId).Which;
         item.Title.Should().Be(originalTitle);
@@ -126,13 +126,19 @@ public sealed class RemoteDesktopEndToEndWorkflowTests(AvaloniaSharedSessionFixt
         await shell.ViewPdfForItemAsync(shell.SelectedItem!);
         main.ActiveTab?.Content.Should().BeSameAs(pdf);
 
-        shell.RemoteSearchText = "nomatchingdesktopitem";
-        await shell.SearchRemoteCatalogCommand.ExecuteAsync();
+        main.SelectToolbarSearchModeCommand.Execute(SearchPageAwareness.ModeOptions[0]);
+        main.ToolbarSearchQuery = "nomatchingdesktopitem";
+        await main.RunToolbarSearchCommand.ExecuteAsync();
+        main.ActiveTab?.Kind.Should().Be(WorkspaceTabKind.Library);
         shell.Items.Should().BeEmpty();
         await snippet.JumpCommand.ExecuteAsync();
         main.ActiveTab?.Content.Should().BeSameAs(pdf);
         pdf.PageIndex.Should().Be(1);
         pdf.HasImage.Should().BeTrue(pdf.Status);
+
+        main.ToolbarSearchQuery = "";
+        await main.RunToolbarSearchCommand.ExecuteAsync();
+        shell.Items.Should().ContainSingle(row => row.ItemId == itemId && row.Title == UpdatedTitle);
         File.Exists(main.RuntimeDatabasePath).Should().BeFalse();
         return true;
     }
@@ -179,5 +185,22 @@ public sealed class RemoteDesktopEndToEndWorkflowTests(AvaloniaSharedSessionFixt
     {
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         return result.Value;
+    }
+
+    private sealed class ConnectRemoteLibraryDialog(RemoteLibraryConnectionProfile profile) : IDialogService
+    {
+        public Task ShowDialogAsync(object viewModel)
+        {
+            throw new NotSupportedException();
+        }
+
+        public async Task<TResult?> ShowDialogAsync<TResult>(object viewModel)
+        {
+            RemoteLibraryViewModel remote = Assert.IsType<RemoteLibraryViewModel>(viewModel);
+            remote.Endpoint = profile.Endpoint;
+            remote.Credential = profile.Credential;
+            await remote.ConnectCommand.ExecuteAsync();
+            return (TResult)(object)remote.IsConnectedRemote;
+        }
     }
 }

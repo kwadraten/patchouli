@@ -83,16 +83,6 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
         }
     }
 
-    private void OnSearchRemoteItemTitleClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is LibraryShellViewModel { CanUseLocalLibrary: false, SelectedItem: { } item } shell &&
-            !string.IsNullOrWhiteSpace(item.Title) && shell.SearchRemoteCatalogCommand.CanExecute(null))
-        {
-            shell.RemoteSearchText = item.Title;
-            shell.SearchRemoteCatalogCommand.Execute(null);
-        }
-    }
-
     private void OnDataGridSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_isActive && !_isClosed && !_syncingSelection && sender is DataGrid grid &&

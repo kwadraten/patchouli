@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using FluentAssertions;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Library;
@@ -25,6 +26,7 @@ public sealed class LibraryShellRemoteSessionTests(AvaloniaSharedSessionFixture 
                 RuntimeDatabasePath = settings.CreateDatabasePath("remote-shell-browse")
             };
             await main.OpenRemoteLibraryAsync(new RemoteLibraryConnectionProfile(peer.Server.Endpoint!, peer.Token));
+            await main.ShowLibraryCommand.ExecuteAsync();
             LibraryShellViewModel shell = main.Shell;
             shell.ShowFileColumn = true;
             LibraryPage page = new() { DataContext = shell };
@@ -39,12 +41,26 @@ public sealed class LibraryShellRemoteSessionTests(AvaloniaSharedSessionFixture 
                 shell.Items.Select(item => item.Title).Should().BeEquivalentTo("Alpha", "Beta", "Gamma", "Delta");
                 shell.Items.Should().OnlyContain(item => string.IsNullOrEmpty(item.SourcePath));
 
-                shell.RemoteTagFilter = "red";
-                await shell.SearchRemoteCatalogCommand.ExecuteAsync();
-                shell.Items.Select(item => item.Title).Should().BeEquivalentTo("Beta", "Gamma");
+                ListBox navigation = page.GetVisualDescendants().OfType<ListBox>()
+                    .Single(list => ReferenceEquals(list.ItemsSource, shell.Sidebar.NavigationItems));
+                navigation.IsEffectivelyVisible.Should().BeTrue();
+                navigation.SelectedItem.Should().BeSameAs(shell.Sidebar.Sections[0]);
+                TextBlock[] sidebarText = page.GetVisualDescendants().OfType<TextBlock>().ToArray();
+                sidebarText.Should().Contain(block => block.Text == "标签" && block.IsEffectivelyVisible);
+                sidebarText.Should().NotContain(block => block.IsEffectivelyVisible &&
+                                                         (block.Text == "数据库路径" || block.Text == "同步根目录" ||
+                                                          block.Text == "文件搜索根"));
 
-                shell.RemoteSearchText = "Gamma";
-                await shell.SearchRemoteCatalogCommand.ExecuteAsync();
+                main.SelectToolbarSearchModeCommand.Execute(SearchPageAwareness.ModeOptions[0]);
+                SearchFilterRowViewModel tagFilter = main.SearchFilters.FilterRows.Single();
+                tagFilter.Key = SearchFilterKeyOption.For(BibliographicSearchFilterKeys.Tag);
+                tagFilter.Value = "red";
+                await main.RunToolbarSearchCommand.ExecuteAsync();
+                shell.Items.Select(item => item.Title).Should().BeEquivalentTo("Beta", "Gamma");
+                tagFilter.Value = "";
+
+                main.ToolbarSearchQuery = "Gamma";
+                await main.RunToolbarSearchCommand.ExecuteAsync();
                 LibraryItemViewModel gamma = shell.Items.Should().ContainSingle().Which;
                 gamma.Title.Should().Be("Gamma");
                 shell.SelectedItem.Should().BeSameAs(gamma);
@@ -52,8 +68,28 @@ public sealed class LibraryShellRemoteSessionTests(AvaloniaSharedSessionFixture 
                     (await peer.Session.UseCases.ItemRead.ReadAsync(
                         new LibraryItemReadRequest(ItemId.Parse(gamma.ItemId)), timeout.Token)).Value;
                 string citationKey = expected.Metadata!.CitationKey;
-                await WaitUntilAsync(() => shell.RemoteItemFields.Any(field =>
-                    field.Label == "引用键" && field.Value == citationKey), timeout.Token);
+                ItemInspectorViewModel inspector = shell.Inspector;
+                await WaitUntilAsync(() => inspector.Sections.OfType<InspectorGroupViewModel>().Any(group =>
+                    group.Fields.Any(field => field.Label == "引文键" && field.Value == citationKey)), timeout.Token);
+                ItemInspectorView inspectorView = page.GetVisualDescendants().OfType<ItemInspectorView>()
+                    .Should().ContainSingle().Which;
+                inspectorView.IsEffectivelyVisible.Should().BeTrue();
+                inspectorView.DataContext.Should().BeSameAs(inspector);
+                shell.InspectorTitle.Should().Be("Gamma");
+                inspector.Title.Should().Be(shell.InspectorTitle);
+                inspector.Sections.OfType<InspectorGroupViewModel>().First().Title.Should().Be("基本信息");
+                inspector.Sections.OfType<InspectorTagsSectionViewModel>().Should().ContainSingle();
+                inspector.Sections.OfType<InspectorCollectionsSectionViewModel>().Should().ContainSingle();
+                inspector.Tags.Select(tag => tag.Name).Should().Equal("blue", "red");
+                inspector.Collections.Select(collection => collection.Name).Should().Equal(peer.Group.ToString());
+                inspector.IsTagEditorOpen.Should().BeFalse();
+                inspector.ToggleTagEditorCommand.CanExecute(null).Should().BeFalse();
+                inspector.AddTagCommand.CanExecute(null).Should().BeFalse();
+                inspector.Tags.Should().OnlyContain(tag => !tag.RemoveCommand.CanExecute(null));
+
+                main.ToolbarSearchQuery = "";
+                await main.RunToolbarSearchCommand.ExecuteAsync();
+                shell.Items.Should().HaveCount(4);
 
                 await shell.ApplyMetadataSearchAsync(new BibliographicItemSearch(null,
                 [

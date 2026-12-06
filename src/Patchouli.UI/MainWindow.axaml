@@ -309,7 +309,7 @@
           </MenuItem>
         </Menu>
         <StackPanel x:Name="ToolbarSearchPanel" Grid.Column="1" Orientation="Horizontal"
-                    IsEnabled="{Binding !IsRemoteSession}"
+                    IsEnabled="{Binding IsSearchEnabled}"
                     Spacing="0" VerticalAlignment="Center">
           <Menu Classes="toolbar" Height="24" Background="Transparent" FontSize="12">
             <MenuItem ToolTip.Tip="{Binding ToolbarSearchMode.Hint}">

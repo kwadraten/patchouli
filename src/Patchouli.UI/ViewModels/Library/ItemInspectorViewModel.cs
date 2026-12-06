@@ -12,6 +12,8 @@ using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.UI.ViewModels.Core;
 using Patchouli.UI.ViewModels.Editor;
+using Patchouli.UseCases.ItemRead;
+using TagEditorCommand = CommunityToolkit.Mvvm.Input.RelayCommand;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -52,8 +54,10 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         CollectionsSection = new InspectorCollectionsSectionViewModel(this);
         Register(TagsSection);
         Register(CollectionsSection);
-        AddTagCommand = new AsyncCommand(AddTagAsync);
-        ToggleTagEditorCommand = new RelayCommand(_ => IsTagEditorOpen = !IsTagEditorOpen);
+        AddTagCommand = new AsyncCommand(AddTagAsync, () => _currentItemId.HasValue);
+        ToggleTagEditorCommand = new TagEditorCommand(
+            () => IsTagEditorOpen = _currentItemId.HasValue && !IsTagEditorOpen,
+            () => _currentItemId.HasValue);
         IScheduler uiScheduler = SynchronizationContext.Current is { } synchronizationContext
             ? new SynchronizationContextScheduler(synchronizationContext)
             : CurrentThreadScheduler.Instance;
@@ -71,6 +75,8 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
     [ObservableProperty] public partial string Subtitle { get; private set; } = "";
 
     [ObservableProperty] public partial bool IsEmpty { get; private set; } = true;
+
+    [ObservableProperty] public partial string UnavailableStatus { get; private set; } = "";
 
     public bool HasContent => !IsEmpty;
     public ObservableCollection<InspectorGroupViewModel> Groups { get; }
@@ -92,11 +98,11 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
     [ObservableProperty] public partial bool IsTagEditorOpen { get; private set; }
 
     public AsyncCommand AddTagCommand { get; }
-    public RelayCommand ToggleTagEditorCommand { get; }
+    public TagEditorCommand ToggleTagEditorCommand { get; }
 
     private async Task AddTagAsync()
     {
-        if (_currentItemId is null)
+        if (_currentItemId is not { } itemId)
         {
             return;
         }
@@ -108,39 +114,49 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         }
 
         IItemTagService tagService = await _tagServiceFactory();
-        Result result = await tagService.AddTagsToItemsAsync([_currentItemId.Value], [normalized]);
-        if (result.IsSuccess)
+        if (_currentItemId != itemId)
+        {
+            return;
+        }
+
+        Result result = await tagService.AddTagsToItemsAsync([itemId], [normalized]);
+        if (result.IsSuccess && _currentItemId == itemId)
         {
             NewTagName = "";
-            await LoadAsync(_currentItemId.Value);
+            await LoadAsync(itemId);
         }
     }
 
     private async Task RemoveTagAsync(InspectorTagViewModel tag)
     {
-        if (_currentItemId is null)
+        if (_currentItemId is not { } itemId)
         {
             return;
         }
 
         IItemTagService tagService = await _tagServiceFactory();
-        Result result = await tagService.RemoveTagFromItemsAsync([_currentItemId.Value], tag.Name);
-        if (result.IsSuccess)
+        if (_currentItemId != itemId)
         {
-            await LoadAsync(_currentItemId.Value);
+            return;
+        }
+
+        Result result = await tagService.RemoveTagFromItemsAsync([itemId], tag.Name);
+        if (result.IsSuccess && _currentItemId == itemId)
+        {
+            await LoadAsync(itemId);
         }
     }
 
-    private async Task LoadCollectionsAsync(ItemId itemId, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> LoadCollectionNamesAsync(ItemId itemId,
+        CancellationToken cancellationToken)
     {
-        Collections.Clear();
         ICollectionService collectionService = await Task.Run(_collectionServiceFactory, cancellationToken);
         Result<IReadOnlyList<CollectionId>> membership =
             await Task.Run(() => collectionService.GetItemCollectionIdsAsync(itemId, cancellationToken),
                 cancellationToken);
         if (membership.IsFailure || membership.Value.Count == 0)
         {
-            return;
+            return [];
         }
 
         Result<IReadOnlyList<Collection>> catalog =
@@ -148,14 +164,13 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         cancellationToken.ThrowIfCancellationRequested();
         if (catalog.IsFailure)
         {
-            return;
+            return [];
         }
 
         HashSet<CollectionId> memberOf = membership.Value.ToHashSet();
-        foreach (Collection collection in catalog.Value.Where(c => memberOf.Contains(c.CollectionId)))
-        {
-            Collections.Add(new InspectorCollectionViewModel(collection.Name));
-        }
+        return catalog.Value.Where(collection => memberOf.Contains(collection.CollectionId))
+            .Select(collection => collection.Name)
+            .ToArray();
     }
 
     /// <summary>
@@ -198,7 +213,7 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
         try
         {
-            await LoadCoreAsync(_latestLoadId, cancellationToken);
+            await LoadCoreAsync(_latestLoadId, completion, cancellationToken);
         }
         finally
         {
@@ -206,7 +221,8 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         }
     }
 
-    private async Task LoadCoreAsync(ItemId? itemId, CancellationToken cancellationToken)
+    private async Task LoadCoreAsync(ItemId? itemId, TaskCompletionSource completion,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (itemId is null)
@@ -223,6 +239,10 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             Result<ItemMetadata> result =
                 await Task.Run(() => itemService.GetItemAsync(itemId.Value), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_latestLoadCompletion, completion))
+            {
+                return;
+            }
 
             if (result.IsFailure || result.Value is null)
             {
@@ -230,7 +250,23 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
                 return;
             }
 
-            await ProjectAsync(result.Value, cancellationToken);
+            ItemMetadata metadata = result.Value;
+            IReadOnlyList<string> collections = await LoadCollectionNamesAsync(metadata.ItemId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_latestLoadCompletion, completion))
+            {
+                return;
+            }
+
+            ICslItemTypeProfileService profileService = await Task.Run(_profileServiceFactory, cancellationToken);
+            Result<CslItemTypeProfile> profile = await Task.Run(
+                () => profileService.GetProfileAsync(metadata.ItemType), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ReferenceEquals(_latestLoadCompletion, completion))
+            {
+                Project(metadata, collections, profile.IsSuccess ? profile.Value.FieldLabels : EmptyFieldLabels,
+                    metadata.ItemId);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -257,45 +293,90 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         await _loadLifetime.DisposeAsync();
     }
 
-    private void Clear()
+    public void Clear()
     {
+        CancelLocalProjection();
+        UnavailableStatus = "";
         Title = "";
         Subtitle = "";
         IsEmpty = true;
-        IsTagEditorOpen = false;
+        SetEditableItem(null);
         Groups.Clear();
         Tags.Clear();
         Collections.Clear();
         Sections.Clear();
-        _currentItemId = null;
         Raise(nameof(Tags));
         Raise(nameof(Collections));
         Raise(nameof(Sections));
     }
 
-    private async Task ProjectAsync(ItemMetadata metadata, CancellationToken cancellationToken)
+    public void ShowUnavailableStatus(string message)
     {
+        Clear();
+        UnavailableStatus = message;
+    }
+
+    public void LoadFromRemoteMetadata(LibraryId libraryId, LibraryItemMetadata item,
+        IReadOnlyList<string> collections)
+    {
+        CancelLocalProjection();
+        ItemMetadata metadata = new(item.ItemId, libraryId, item.ItemType, item.CitationKey, item.Title,
+            item.Subtitle, item.TitleShort, item.CreatorsJson,
+            item.Creators.Select(creator => new ItemCreator("", item.ItemId, creator.Role, creator.Family,
+                creator.Given, creator.Literal, creator.Suffix, creator.Particles, creator.SequenceIndex,
+                item.UpdatedAt)).ToArray(),
+            item.Date,
+            item.Dates.Select(date => new ItemDate("", item.ItemId, date.Role, date.DatePartsJson, date.Circa,
+                date.Season, date.Literal, item.UpdatedAt)).ToArray(),
+            item.Identifiers.Select(identifier => new ItemIdentifier(default, item.ItemId, identifier.Scheme,
+                identifier.Value, identifier.Note, item.UpdatedAt)).ToArray(),
+            item.PublicationTitle, item.ContainerTitleShort, item.CollectionTitle, item.Publisher, item.Place,
+            item.Edition, item.Genre, item.Number, item.ChapterNumber, item.Volume, item.Version, item.Issue,
+            item.Pages, item.Language, item.Status, item.Note, item.Abstract, item.TagsJson, item.CollectionsJson,
+            item.CustomFieldsJson, item.UpdatedAt, item.UpdatedAt);
+        Project(metadata, collections, EmptyFieldLabels, null);
+    }
+
+    private void CancelLocalProjection()
+    {
+        _latestLoadCompletion?.TrySetResult();
+        _latestLoadCompletion = null;
+    }
+
+    private void SetEditableItem(ItemId? itemId)
+    {
+        _currentItemId = itemId;
+        if (itemId is null)
+        {
+            IsTagEditorOpen = false;
+            NewTagName = "";
+        }
+
+        AddTagCommand.NotifyCanExecuteChanged();
+        ToggleTagEditorCommand.NotifyCanExecuteChanged();
+    }
+
+    private void Project(ItemMetadata metadata, IReadOnlyList<string> collections,
+        IReadOnlyDictionary<string, string> fieldLabels, ItemId? editableItemId)
+    {
+        UnavailableStatus = "";
         Title = metadata.Title;
         Subtitle = metadata.ItemType;
         IsEmpty = false;
-        _currentItemId = metadata.ItemId;
+        SetEditableItem(editableItemId);
 
         Tags.Clear();
+        Func<InspectorTagViewModel, Task>? removeTag = editableItemId.HasValue ? RemoveTagAsync : null;
         foreach (string tag in ParseTags(metadata.TagsJson).OrderBy(static t => t, StringComparer.Ordinal))
         {
-            Tags.Add(new InspectorTagViewModel(tag, RemoveTagAsync));
+            Tags.Add(new InspectorTagViewModel(tag, removeTag));
         }
 
-        await LoadCollectionsAsync(metadata.ItemId, cancellationToken);
-
-        ICslItemTypeProfileService profileService = await Task.Run(_profileServiceFactory, cancellationToken);
-        Result<CslItemTypeProfile> profileResult =
-            await Task.Run(() => profileService.GetProfileAsync(metadata.ItemType), cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        IReadOnlyDictionary<string, string> fieldLabels = profileResult.IsSuccess
-            ? profileResult.Value.FieldLabels
-            : EmptyFieldLabels;
+        Collections.Clear();
+        foreach (string collection in collections)
+        {
+            Collections.Add(new InspectorCollectionViewModel(collection));
+        }
 
         Groups.Clear();
 
@@ -585,7 +666,7 @@ public sealed class InspectorTagsSectionViewModel : ViewModelBase
 
     public bool IsTagEditorOpen => _parent.IsTagEditorOpen;
     public AsyncCommand AddTagCommand => _parent.AddTagCommand;
-    public RelayCommand ToggleTagEditorCommand => _parent.ToggleTagEditorCommand;
+    public TagEditorCommand ToggleTagEditorCommand => _parent.ToggleTagEditorCommand;
 }
 
 /// <summary>
@@ -617,10 +698,10 @@ public sealed class InspectorCollectionsSectionViewModel : ViewModelBase
 /// </summary>
 public sealed class InspectorTagViewModel : ViewModelBase
 {
-    public InspectorTagViewModel(string name, Func<InspectorTagViewModel, Task> remove)
+    public InspectorTagViewModel(string name, Func<InspectorTagViewModel, Task>? remove)
     {
         Name = name;
-        RemoveCommand = new AsyncCommand(() => remove(this));
+        RemoveCommand = new AsyncCommand(() => remove?.Invoke(this) ?? Task.CompletedTask, () => remove is not null);
     }
 
     public string Name { get; }

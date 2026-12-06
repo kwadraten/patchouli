@@ -3240,6 +3240,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (connected)
         {
             await ShowLibraryCommand.ExecuteAsync();
+            await Shell.RefreshItemsAsync();
         }
     }
 

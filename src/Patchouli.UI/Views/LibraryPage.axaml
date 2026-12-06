@@ -39,13 +39,8 @@
     </Style>
   </UserControl.Styles>
   <Grid ColumnDefinitions="Auto,*,Auto" Background="{DynamicResource SurfaceBrush}">
-    <Border Grid.Column="0" Width="260" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0">
-      <Border.IsVisible>
-        <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
-          <Binding Path="IsLibraryLeftSidebarVisible" />
-          <Binding Path="CanUseLocalLibrary" />
-        </MultiBinding>
-      </Border.IsVisible>
+    <Border Grid.Column="0" Width="260" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0"
+            IsVisible="{Binding IsLibraryLeftSidebarVisible}">
       <Grid>
         <!-- 1. Library Sidebar (Visible when library is visible) -->
         <Border Background="{DynamicResource SurfaceContainerLowBrush}"
@@ -59,6 +54,7 @@
                     <TextBlock Classes="SidebarSectionHeader" Text="集合" VerticalAlignment="Center" />
                     <Button Grid.Column="1" Content="新建"
                             Command="{Binding Sidebar.CreateCollectionCommand}"
+                            IsEnabled="{Binding CanUseLocalLibrary}"
                             FontSize="11" Padding="8,2" />
                   </Grid>
                   <ListBox Classes="SidebarListBox"
@@ -103,10 +99,11 @@
                   </ListBox>
                 </StackPanel>
 
-                <Separator Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="16,0" />
+                <Separator Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="16,0"
+                           IsVisible="{Binding CanUseLocalLibrary}" />
 
                 <!-- 数据库路径 -->
-                <StackPanel Classes="SidebarItemContainer">
+                <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <TextBlock Classes="SidebarSectionHeader" Text="数据库路径" />
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -122,7 +119,7 @@
                 </StackPanel>
 
                 <!-- 同步根目录 -->
-                <StackPanel Classes="SidebarItemContainer">
+                <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <TextBlock Classes="SidebarSectionHeader" Text="同步根目录" />
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -138,7 +135,7 @@
                 </StackPanel>
 
                 <!-- FileSearchRoot -->
-                <StackPanel Classes="SidebarItemContainer">
+                <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <TextBlock Classes="SidebarSectionHeader" Text="文件搜索根" />
                     <Button Grid.Column="1" Content="重新扫描"
@@ -231,38 +228,8 @@
         </Border>
       </Grid>
     </Border>
-    <Border Grid.Column="0" Width="260" Background="{DynamicResource SurfaceContainerLowBrush}"
-            BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0">
-      <Border.IsVisible>
-        <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
-          <Binding Path="IsLibraryLeftSidebarVisible" />
-          <Binding Path="!CanUseLocalLibrary" />
-        </MultiBinding>
-      </Border.IsVisible>
-      <StackPanel Margin="16,12" Spacing="8">
-        <TextBlock Classes="SidebarSectionHeader" Text="标签" />
-        <TextBox Text="{Binding RemoteTagFilter}" PlaceholderText="按标签筛选" MaxLength="256"
-                 AutomationProperties.Name="按标签筛选">
-          <TextBox.KeyBindings>
-            <KeyBinding Gesture="Enter" Command="{Binding SearchRemoteCatalogCommand}" />
-          </TextBox.KeyBindings>
-        </TextBox>
-        <Button Content="筛选" Command="{Binding SearchRemoteCatalogCommand}" />
-      </StackPanel>
-    </Border>
-    <Grid Grid.Column="1" RowDefinitions="Auto,*">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="10,8"
-            IsVisible="{Binding !CanUseLocalLibrary}">
-        <TextBox Text="{Binding RemoteSearchText}" PlaceholderText="搜索题录" MaxLength="1024"
-                 AutomationProperties.Name="搜索题录">
-          <TextBox.KeyBindings>
-            <KeyBinding Gesture="Enter" Command="{Binding SearchRemoteCatalogCommand}" />
-          </TextBox.KeyBindings>
-        </TextBox>
-        <Button Grid.Column="1" Content="搜索" Command="{Binding SearchRemoteCatalogCommand}" />
-        <Button Grid.Column="2" Content="刷新" Command="{Binding RefreshCommand}" />
-      </Grid>
-      <DataGrid Grid.Row="1" x:Name="LibraryGrid" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}"
+    <Grid Grid.Column="1">
+      <DataGrid x:Name="LibraryGrid" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}"
                 IsEnabled="{Binding !IsRefreshingItems}" Classes.refreshing="{Binding IsRefreshingItems}"
                 SelectionMode="Extended" SelectionChanged="OnDataGridSelectionChanged"
                 CanUserReorderColumns="True" CanUserResizeColumns="True" CanUserSortColumns="False"
@@ -278,8 +245,6 @@
             <MenuItem Header="打开文档" Command="{Binding ShowReadingCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="复制题录链接" Click="OnCopyRemoteItemLinkClick"
-                      IsVisible="{Binding !CanUseLocalLibrary}" IsEnabled="{Binding HasSelectedItem}" />
-            <MenuItem Header="按所选标题搜索题录" Click="OnSearchRemoteItemTitleClick"
                       IsVisible="{Binding !CanUseLocalLibrary}" IsEnabled="{Binding HasSelectedItem}" />
             <MenuItem Header="合并题录" Command="{Binding MergeSelectedItemsCommand}"
                       IsEnabled="{Binding CanMergeSelectedItems}"
@@ -421,7 +386,7 @@
           </DataGridTextColumn>
         </DataGrid.Columns>
       </DataGrid>
-      <Border Grid.Row="1" x:Name="LibraryLoadingOverlay" IsVisible="{Binding IsRefreshingItems}"
+      <Border x:Name="LibraryLoadingOverlay" IsVisible="{Binding IsRefreshingItems}"
               Background="#30808080" Cursor="Wait" ZIndex="2">
         <Grid Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center"
               AutomationProperties.Name="正在加载书库列表">
@@ -435,7 +400,7 @@
           </Path>
         </Grid>
       </Border>
-      <Border Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="12,6"
+      <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="12,6"
               CornerRadius="6" Background="{DynamicResource SurfaceContainerHighBrush}"
               IsVisible="{Binding IsLoadingMoreItems}">
         <TextBlock Text="正在加载更多题录…" FontSize="12"
@@ -467,30 +432,9 @@
                 <TextBlock Text="{Binding InspectorTitle}" FontSize="18" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
 
-                <!-- Inspector -->
-                <ContentControl IsVisible="{Binding CanUseLocalLibrary}">
-                  <views:ItemInspectorView DataContext="{Binding Inspector}" />
-                </ContentControl>
-                <StackPanel IsVisible="{Binding !CanUseLocalLibrary}" Spacing="10">
-                  <TextBlock Text="{Binding RemoteInspectorStatus}" TextWrapping="Wrap"
-                             IsVisible="{Binding RemoteInspectorStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                  <ItemsControl ItemsSource="{Binding RemoteItemFields}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <StackPanel Spacing="8" />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:InspectorFieldViewModel">
-                        <StackPanel Spacing="2">
-                          <TextBlock Text="{Binding Label}" FontSize="12"
-                                     Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                          <TextBlock Text="{Binding Value}" TextWrapping="Wrap" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </StackPanel>
+                <TextBlock Text="{Binding Inspector.UnavailableStatus}" TextWrapping="Wrap"
+                           IsVisible="{Binding Inspector.UnavailableStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <views:ItemInspectorView DataContext="{Binding Inspector}" />
               </StackPanel>
             </ScrollViewer>
           </Grid>

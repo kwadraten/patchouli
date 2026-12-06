@@ -272,7 +272,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             await _main.RestartSessionChangesAsync();
             await RefreshItemsAsync();
         });
-        SearchRemoteCatalogCommand = new AsyncCommand(SearchRemoteCatalogAsync);
         ShowRecentItemsCommand = new AsyncCommand(ShowRecentItemsAsync);
         SwitchToReadingModeCommand = CreateLocalCommand(SwitchToReadingModeAsync);
         LookupMetadataBatchCommand = CreateLocalCommand(LookupMetadataBatchAsync);
@@ -503,13 +502,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Items.Clear();
         SelectedItems.Clear();
         SelectedItem = null;
+        Inspector.Clear();
         RecentItems.Clear();
         RecentDocuments.Clear();
         Raise(nameof(LoadedItemCount));
         Raise(nameof(HasSelectedCollectionFilter));
         Raise(nameof(SelectedCollectionFilterName));
-        RemoteSearchText = "";
-        RemoteTagFilter = "";
         LibraryName = "远程书库";
     }
 
@@ -530,14 +528,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ObservableProperty] public partial bool IsLoadingMoreItems { get; private set; }
     [ObservableProperty] public partial bool IsRefreshingItems { get; private set; }
-
-    [ObservableProperty] public partial string RemoteSearchText { get; set; } = "";
-    [ObservableProperty] public partial string RemoteTagFilter { get; set; } = "";
-
-    [ObservableProperty]
-    public partial IReadOnlyList<InspectorFieldViewModel> RemoteItemFields { get; private set; } = [];
-
-    [ObservableProperty] public partial string RemoteInspectorStatus { get; private set; } = "";
 
     [ExcludeFromDerivedGeneration] public int LoadedItemCount => Items.Count;
 
@@ -587,8 +577,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         // derived-property generator; the inspector load goes through the latest-wins pipeline
         // registered in the constructor so rapid selection changes cancel the superseded fetch.
         _pendingInspectorItemId = ParseItemIdOrNull(value?.ItemId);
-        RemoteItemFields = [];
-        RemoteInspectorStatus = "";
+        if (!CanUseLocalLibrary)
+        {
+            Inspector.Clear();
+        }
+
         _selectionChangedRequests.OnNext(Unit.Default);
     }
 
@@ -659,7 +652,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public string InspectorStatus => SelectedItem?.OcrStatus ?? "未选择文档";
     public string InspectorPath => SelectedItem?.SourcePath ?? "";
     public AsyncCommand RefreshCommand { get; }
-    public AsyncCommand SearchRemoteCatalogCommand { get; }
     public AsyncCommand ShowRecentItemsCommand { get; }
     public AsyncCommand SwitchToReadingModeCommand { get; }
     public AsyncCommand LookupMetadataBatchCommand { get; }
@@ -1150,18 +1142,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return RefreshItemsCoreAsync(CancellationToken.None);
     }
 
-    private Task SearchRemoteCatalogAsync()
-    {
-        if (CanUseLocalLibrary)
-        {
-            return Task.CompletedTask;
-        }
-
-        string? tag = TagNormalizer.Normalize(RemoteTagFilter);
-        return ApplyMetadataSearchAsync(new BibliographicItemSearch(RemoteSearchText?.Trim(),
-            tag is null ? [] : [new BibliographicSearchFilter(BibliographicSearchFilterKeys.Tag, tag)]));
-    }
-
     internal Task ApplyMetadataSearchAsync(BibliographicItemSearch search)
     {
         _metadataSearch = string.IsNullOrWhiteSpace(search.Query) && search.Filters.Count == 0 ? null : search;
@@ -1206,6 +1186,21 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             bool isLocal = useCases.Kind == LibrarySessionKind.Local;
             await _main.AwaitLibraryChangeBaselineAsync(refreshToken);
             refreshToken.ThrowIfCancellationRequested();
+            if (!isLocal && Sidebar.IsTrashSelected)
+            {
+                // Remote catalog paging only supplies the active Library scope.
+                _main.Report("当前远程书库未提供回收站。");
+                _resettingSidebarSession = true;
+                try
+                {
+                    Sidebar.SelectedSection = Sidebar.Sections[0];
+                }
+                finally
+                {
+                    _resettingSidebarSession = false;
+                }
+            }
+
             Result<LibraryCatalogIdentity> library = await useCases.Catalog.GetIdentityAsync(refreshToken);
             refreshToken.ThrowIfCancellationRequested();
 
@@ -1359,6 +1354,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
                 if (!isLocal && selected is not null && ReferenceEquals(SelectedItem, selected))
                 {
+                    Raise(nameof(InspectorTitle));
                     _selectionChangedRequests.OnNext(Unit.Default);
                 }
 
@@ -1683,6 +1679,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         int generation = _main.LibraryGeneration;
         ILibraryUseCases useCases = await _main.UseCasesAsync();
+        cancellationToken.ThrowIfCancellationRequested();
         if (useCases.Kind != LibrarySessionKind.Remote || _pendingInspectorItemId != selectedId ||
             !_main.IsCurrentSnapshotUseCases(useCases, generation))
         {
@@ -1691,7 +1688,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!LibraryDataDelivery.ItemRead(useCases))
         {
-            RemoteInspectorStatus = "远程书库未提供题录详情。";
+            Inspector.ShowUnavailableStatus("远程书库未提供题录详情。");
             return;
         }
 
@@ -1705,26 +1702,14 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (result.IsFailure || result.Value is not { State: LibraryItemReadState.Active, Metadata: { } metadata })
         {
-            RemoteItemFields = [];
-            RemoteInspectorStatus = result.IsFailure ? $"无法加载题录详情：{result.ErrorMessage}" : "题录已不可用。";
+            Inspector.ShowUnavailableStatus(result.IsFailure
+                ? $"无法加载题录详情：{result.ErrorMessage}"
+                : "题录已不可用。");
             return;
         }
 
-        RemoteInspectorStatus = "";
-        RemoteItemFields = new (string Label, string? Value)[]
-            {
-                ("题录类型", CslItemTypeDisplayNames.For(metadata.ItemType)),
-                ("副标题", metadata.Subtitle),
-                ("作者", string.Join("、", metadata.Creators.Select(creator => creator.DisplayName))),
-                ("日期", metadata.Date),
-                ("来源",
-                    ItemSourceTextResolver.Resolve(metadata.ItemType, metadata.PublicationTitle, metadata.Publisher)),
-                ("引用键", metadata.CitationKey),
-                ("摘要", metadata.Abstract)
-            }
-            .Where(field => !string.IsNullOrWhiteSpace(field.Value))
-            .Select(field => new InspectorFieldViewModel(field.Label, field.Value!, true))
-            .ToArray();
+        string[] collections = result.Value.Collections.Select(collection => collection.ToString()).ToArray();
+        Inspector.LoadFromRemoteMetadata(result.Value.Watermark.LibraryId, metadata, collections);
     }
 
     private async Task ResolveSelectedFileLocationAsync(CancellationToken cancellationToken)

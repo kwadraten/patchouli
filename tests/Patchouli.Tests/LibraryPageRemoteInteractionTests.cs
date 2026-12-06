@@ -24,7 +24,7 @@ namespace Patchouli.Tests;
 public sealed class LibraryPageRemoteInteractionTests(AvaloniaSharedSessionFixture headless)
 {
     [Fact]
-    public void Library_page_xaml_uses_the_current_placeholder_and_grid_interaction_bindings()
+    public void Library_page_xaml_has_one_sidebar_on_each_side_and_no_search_box()
     {
         XDocument document = XDocument.Load(
             TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "LibraryPage.axaml"));
@@ -38,18 +38,21 @@ public sealed class LibraryPageRemoteInteractionTests(AvaloniaSharedSessionFixtu
         Assert.Equal("OnDataGridDoubleTapped", (string?)grid.Attribute("DoubleTapped"));
         Assert.Null(grid.Attribute("ContextRequested"));
         Assert.Null(menu.Attribute("IsEnabled"));
-        foreach (string filter in new[] { "RemoteSearchText", "RemoteTagFilter" })
-        {
-            XElement textBox = document.Descendants(avalonia + "TextBox")
-                .Single(element => (string?)element.Attribute("Text") == $"{{Binding {filter}}}");
-            Assert.False(string.IsNullOrWhiteSpace((string?)textBox.Attribute("PlaceholderText")));
-            Assert.Contains(textBox.Descendants(avalonia + "KeyBinding"), binding =>
-                (string?)binding.Attribute("Gesture") == "Enter" &&
-                (string?)binding.Attribute("Command") == "{Binding SearchRemoteCatalogCommand}");
-        }
+        Assert.Empty(document.Descendants(avalonia + "TextBox"));
 
-        Assert.DoesNotContain(document.Descendants().Attributes(),
-            attribute => attribute.Name.LocalName == "Watermark");
+        XElement layout = document.Root!.Element(avalonia + "Grid")!;
+        XElement left = Assert.Single(layout.Elements(), element => (string?)element.Attribute("Grid.Column") == "0");
+        Assert.Equal("{Binding IsLibraryLeftSidebarVisible}", (string?)left.Attribute("IsVisible"));
+        Assert.Null(left.Element(avalonia + "Border.IsVisible"));
+
+        XElement right = Assert.Single(layout.Elements(), element => (string?)element.Attribute("Grid.Column") == "2");
+        XNamespace views = "using:Patchouli.UI.Views";
+        XElement inspector = Assert.Single(document.Descendants(views + "ItemInspectorView"));
+        Assert.Contains(right, inspector.Ancestors());
+        Assert.Equal("{Binding Inspector}", (string?)inspector.Attribute("DataContext"));
+        Assert.DoesNotContain(inspector.AncestorsAndSelf(), element =>
+            ((string?)element.Attribute("IsVisible"))?.Contains("CanUseLocalLibrary", StringComparison.Ordinal) ==
+            true);
     }
 
     [Fact]
@@ -108,21 +111,12 @@ public sealed class LibraryPageRemoteInteractionTests(AvaloniaSharedSessionFixtu
                 Assert.Equal(McpResourceUris.ItemUri(ItemId.Parse(gamma.ItemId)),
                     await window.Clipboard!.TryGetTextAsync());
 
-                MenuItem search = MenuEntry(menu, "按所选标题搜索题录");
-                Assert.True(search.IsEffectivelyEnabled);
-                search.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                await Assert.IsAssignableFrom<Task>(shell.SearchRemoteCatalogCommand.ExecutionTask);
-                Assert.Equal("Gamma", shell.RemoteSearchText);
-                gamma = Assert.Single(shell.Items);
                 menu.Close();
 
                 DoubleClick(window, RowCenter(window, grid, gamma));
                 await WaitUntilAsync(() => main.ActiveTab?.Content is ItemEditorViewModel editor &&
                                            editor.ItemIdText == gamma.ItemId, timeout.Token);
 
-                shell.RemoteSearchText = "";
-                await shell.SearchRemoteCatalogCommand.ExecuteAsync();
-                pdf = shell.Items.Single(item => item.ItemId == pdfItemId);
                 Click(window, RowCenter(window, grid, pdf), MouseButton.Right);
                 Dispatcher.UIThread.RunJobs();
                 Assert.True(menu.IsOpen);
