@@ -35,9 +35,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     private Func<Task<ICredentialStore>> _credentialStoreFactory;
 
-    // Returns the service plus the per-operation HttpClient it borrows (null when injected); the
-    // caller disposes the client once the operation finishes.
-    private Func<Task<(ILlmSubscriptionService Service, IDisposable? Owner)>> _subscriptionServiceFactory;
+    // The caller disposes the transport when the operation finishes. Injected services are caller-owned.
+    private Func<Task<(IDeviceLlmSubscription Service, IDisposable? Owner)>> _subscriptionServiceFactory;
 
     private Action<Uri> _openSubscriptionBrowser = uri =>
     {
@@ -527,27 +526,24 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         _credentialStoreFactory = () => Task.FromResult(credentialStore);
     }
 
-    /// <summary>
-    /// Default subscription service: credentials from the configured store, transport from the
-    /// Library host's proxy-aware Subscription client (redirects stay disabled by the host).
-    /// </summary>
     private MainWindowViewModel RequireLegacyContext()
     {
         return _main ?? throw new NotSupportedException(
             "Subscription transport, extension-source discovery and navigation require the existing device UI context.");
     }
 
-    private async Task<(ILlmSubscriptionService Service, IDisposable? Owner)> CreateSubscriptionServiceAsync()
+    private async Task<(IDeviceLlmSubscription Service, IDisposable? Owner)> CreateSubscriptionServiceAsync()
     {
         ICredentialStore store = await _credentialStoreFactory();
-        HostServices services = await RequireLegacyContext().ServicesAsync();
-        HttpClient client = services.CreateHttpClient(HostHttpPurpose.Subscription);
-        return (new LlmSubscriptionService(store, client), client);
+        IDeviceLlmConnectivity connectivity = await RequireLegacyContext().ServicesAsync();
+        return connectivity.OpenSubscription(store);
     }
 
     internal void UseSubscriptionService(ILlmSubscriptionService service, Action<Uri> openBrowser)
     {
-        _subscriptionServiceFactory = () => Task.FromResult<(ILlmSubscriptionService, IDisposable?)>((service, null));
+        IDeviceLlmSubscription subscription = HostServices.AdaptDeviceLlmSubscription(service);
+        _subscriptionServiceFactory =
+            () => Task.FromResult<(IDeviceLlmSubscription, IDisposable?)>((subscription, null));
         _openSubscriptionBrowser = openBrowser;
     }
 
@@ -770,7 +766,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         IDisposable? serviceOwner = null;
         try
         {
-            (ILlmSubscriptionService service, serviceOwner) = await _subscriptionServiceFactory();
+            (IDeviceLlmSubscription service, serviceOwner) = await _subscriptionServiceFactory();
             row.SubscriptionStatusText = action == "login" ? "请在浏览器中完成订阅登录…" : "正在读取订阅状态…";
             if (action == "login")
             {
@@ -800,7 +796,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
                 return;
             }
 
-            LlmSubscriptionAccount? account =
+            DeviceLlmSubscriptionAccount? account =
                 await Task.Run(() => service.GetAccountAsync(providerId, cancellationToken), cancellationToken);
             if (_generation() != generation)
             {
@@ -813,7 +809,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
                 return;
             }
 
-            IReadOnlyList<LlmSubscriptionModel> models =
+            IReadOnlyList<DeviceLlmSubscriptionModel> models =
                 await Task.Run(() => service.ListModelsAsync(providerId, cancellationToken), cancellationToken);
             if (_generation() != generation)
             {

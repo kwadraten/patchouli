@@ -10,6 +10,7 @@ using Patchouli.Core.Settings;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Network;
 using Patchouli.Host.Settings;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
@@ -56,8 +57,8 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
     private int _testGeneration;
     private CancellationTokenSource? _testCancellation;
 
-    private Func<HostServices, CancellationToken, Task<NetworkConnectionTestResult>> _connectionTester =
-        (services, cancellationToken) => services.NetworkConnectionTest.TestAsync(null, cancellationToken);
+    private Func<HostServices, CancellationToken, Task<DeviceNetworkConnectionResult>> _connectionTester =
+        (services, cancellationToken) => ((IDeviceNetworkProxy)services).TestConnectionAsync(cancellationToken);
 
     public NetworkProxySettingsViewModel(MainWindowViewModel main)
     {
@@ -184,12 +185,13 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         Status = "正在保存...";
         string password = ProxyPasswordInput;
         bool storePassword = !string.IsNullOrWhiteSpace(password);
-        HostServices? services = null;
+        IDeviceNetworkProxy? proxy = null;
         try
         {
             if (storePassword)
             {
-                services = await _main.ServicesAsync();
+                HostServices services = await _main.ServicesAsync();
+                proxy = services;
                 Result<ProviderCredentialMetadata> stored = await Task.Run(() =>
                     services.Credentials.SaveAsync(ProviderIds.NetworkProxy, CredentialDisplayName, password));
                 if (stored.IsFailure)
@@ -226,7 +228,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         if (storePassword)
         {
             SetWithoutDirtyTracking(() => ProxyPasswordInput = "");
-            services?.HttpTransportPolicy.InvalidateCredentials();
+            proxy?.InvalidateCredentials();
         }
 
         RefreshDirtyState();
@@ -261,24 +263,25 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         Func<HostServices, CancellationToken, Task<NetworkConnectionTestResult>> tester)
     {
         ArgumentNullException.ThrowIfNull(tester);
-        _connectionTester = tester;
+        _connectionTester = async (services, cancellationToken) =>
+            HostServices.ProjectDeviceNetworkConnectionResult(await tester(services, cancellationToken));
     }
 
-    internal static string DescribeTestResult(NetworkConnectionTestResult result)
+    internal static string DescribeTestResult(DeviceNetworkConnectionResult result)
     {
         string status = result.HttpStatus is { } code ? $"（HTTP {code}）" : "";
         return result.Kind switch
         {
-            NetworkConnectionTestKinds.Ok => "连接成功",
-            NetworkConnectionTestKinds.ProxyTunnel => $"代理拒绝建立连接{status}",
-            NetworkConnectionTestKinds.Tls => "TLS 握手失败。若代理会解密 HTTPS，请在系统钥匙串或证书库中信任其 CA 证书",
-            NetworkConnectionTestKinds.Dns => "无法解析域名",
-            NetworkConnectionTestKinds.Connection => "无法建立连接",
-            NetworkConnectionTestKinds.Authentication => $"认证失败，请检查用户名和密码{status}",
-            NetworkConnectionTestKinds.Timeout => "连接超时",
-            NetworkConnectionTestKinds.Http => $"服务器返回错误{status}",
-            NetworkConnectionTestKinds.InvalidConfiguration => "代理设置无效",
-            NetworkConnectionTestKinds.Canceled => "已取消",
+            DeviceNetworkConnectionKind.Ok => "连接成功",
+            DeviceNetworkConnectionKind.ProxyTunnel => $"代理拒绝建立连接{status}",
+            DeviceNetworkConnectionKind.Tls => "TLS 握手失败。若代理会解密 HTTPS，请在系统钥匙串或证书库中信任其 CA 证书",
+            DeviceNetworkConnectionKind.Dns => "无法解析域名",
+            DeviceNetworkConnectionKind.Connection => "无法建立连接",
+            DeviceNetworkConnectionKind.Authentication => $"认证失败，请检查用户名和密码{status}",
+            DeviceNetworkConnectionKind.Timeout => "连接超时",
+            DeviceNetworkConnectionKind.Http => $"服务器返回错误{status}",
+            DeviceNetworkConnectionKind.InvalidConfiguration => "代理设置无效",
+            DeviceNetworkConnectionKind.Canceled => "已取消",
             _ => "连接测试失败"
         };
     }
@@ -329,10 +332,10 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
             HostServices services = await _main.ServicesAsync();
             int libraryGeneration = _main.LibraryGeneration;
-            NetworkAppSettings applied = _persisted;
-            services.UpdateNetworkSettings(applied);
-            Func<HostServices, CancellationToken, Task<NetworkConnectionTestResult>> tester = _connectionTester;
-            NetworkConnectionTestResult result = await Task.Run(
+            IDeviceNetworkProxy proxy = services;
+            proxy.ApplySettings(_persisted);
+            Func<HostServices, CancellationToken, Task<DeviceNetworkConnectionResult>> tester = _connectionTester;
+            DeviceNetworkConnectionResult result = await Task.Run(
                 () => tester(services, cancellationToken), CancellationToken.None);
             if (token != _testGeneration)
             {
@@ -397,7 +400,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
             SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveNetworkPreferencesAsync(next);
             if (_main.IsCurrentLibraryContext(services, libraryGeneration))
             {
-                services.HttpTransportPolicy.InvalidateCredentials();
+                ((IDeviceNetworkProxy)services).InvalidateCredentials();
             }
 
             if (!saved.IsSuccess)
