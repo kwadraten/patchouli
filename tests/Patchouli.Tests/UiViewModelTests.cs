@@ -3754,7 +3754,7 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
                     vm.ShowSidebar.Should().BeFalse();
                     vm.IsInspectorVisible.Should().BeFalse();
                     vm.PdfWorkspace.Image.Should().NotBeNull(vm.PdfWorkspace.Status);
-                    vm.PdfWorkspace.Status.Should().Contain($"pdfium-{PdfiumDocumentEngine.Version}-dpi120");
+                    vm.PdfWorkspace.Status.Should().Contain("Previewable").And.Contain("第 1/1 页");
                     Directory.EnumerateFiles(root, "*.png").Should().BeEmpty();
                     await services.PageRenders.ReleaseDocumentSessionAsync(
                         DocumentInstanceId.Parse(import.CreatedDocumentInstanceId!));

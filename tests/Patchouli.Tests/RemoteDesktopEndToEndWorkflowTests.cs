@@ -91,7 +91,7 @@ public sealed class RemoteDesktopEndToEndWorkflowTests(AvaloniaSharedSessionFixt
         shell.EditSelectedItemCommand.CanExecute(null).Should().BeTrue();
         await shell.EditSelectedItemCommand.ExecuteAsync();
         ItemEditorViewModel editor = Assert.IsType<ItemEditorViewModel>(main.ActiveTab?.Content);
-        editor.ItemIdText.Should().Be(itemId);
+        editor.ItemIdText.Should().Be(itemId, $"editor.Status='{editor.Status}', main.Status='{main.Status}'");
         editor.Title.Should().Be(originalTitle);
         editor.Title = UpdatedTitle;
         await editor.SaveCommand.ExecuteAsync();

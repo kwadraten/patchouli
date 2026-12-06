@@ -106,8 +106,7 @@ public sealed partial class HostServices : IDeviceNetworkProxy, IDeviceLlmConnec
         {
             try
             {
-                ExtensionPackageSnapshot working = await TranslationExtensions.Manager.ReadSourceAsync(id)
-                    .ConfigureAwait(false);
+                ExtensionPackageSnapshot working = await TranslationExtensions.Manager.ReadSourceAsync(id);
                 // Config/state overlays have no package payload and must not shadow the bundled manifest.
                 if (working.Sources.Count > 0 || working.BinaryFiles.Count > 0)
                 {
