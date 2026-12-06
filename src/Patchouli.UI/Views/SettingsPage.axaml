@@ -235,6 +235,72 @@
                 </StackPanel>
               </controls:SettingsCard>
 
+              <ContentControl Content="{Binding RemoteSharing}" HorizontalContentAlignment="Stretch">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="vm:CatalogSharingViewModel">
+                    <controls:SettingsCard Title="远程访问（共享本机书库）" AnchorId="library_remote_access"
+                                           Status="{Binding StatusText}">
+                      <StackPanel Spacing="12" IsEnabled="{Binding !Busy}">
+                        <WrapPanel>
+                          <CheckBox Content="启用远程访问" IsChecked="{Binding Enabled, Mode=OneWay}"
+                                    Command="{Binding ToggleCommand}" Margin="0,0,12,0" />
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="监听端口" VerticalAlignment="Center" />
+                            <NumericUpDown Width="120" Minimum="1" Maximum="65535" Value="{Binding Port, Mode=TwoWay}"
+                                           IsEnabled="{Binding !IsListening}" AutomationProperties.Name="监听端口" />
+                            <Button Content="刷新" Command="{Binding RefreshCommand}" />
+                          </StackPanel>
+                        </WrapPanel>
+
+                        <StackPanel Spacing="6">
+                          <TextBlock Text="长期可轮换凭据" FontWeight="SemiBold" />
+                          <TextBox Text="{Binding PersistentToken, Mode=TwoWay}" MaxLength="128"
+                                   PlaceholderText="输入或生成长期凭据" AutomationProperties.Name="长期凭据"
+                                   Classes="Monospace" />
+                          <WrapPanel>
+                            <CheckBox Content="仅只读" IsChecked="{Binding PersistentReadOnly, Mode=TwoWay}"
+                                      AutomationProperties.Name="长期凭据仅只读" Margin="0,0,12,0" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <Button Content="应用" Command="{Binding ApplyPersistentTokenCommand}" />
+                              <Button Content="生成/轮换" Command="{Binding GeneratePersistentTokenCommand}" />
+                              <Button Content="复制" Command="{Binding CopyPersistentTokenCommand}" />
+                              <Button Content="清除" Command="{Binding ClearPersistentTokenCommand}" />
+                            </StackPanel>
+                          </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                          <TextBlock Text="短期凭据签发" FontWeight="SemiBold" />
+                          <WrapPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,12,0">
+                              <TextBlock Text="有效期（分钟）" VerticalAlignment="Center" />
+                              <NumericUpDown Width="100" Minimum="1" Maximum="525600"
+                                             Value="{Binding ShortLivedTtlMinutes, Mode=TwoWay}"
+                                             AutomationProperties.Name="有效期（分钟）" />
+                              <Button Content="15 分" Command="{Binding SetShortLivedTtl15Command}" />
+                              <Button Content="60 分" Command="{Binding SetShortLivedTtl60Command}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <CheckBox Content="仅只读" IsChecked="{Binding ShortLivedReadOnly, Mode=TwoWay}"
+                                        AutomationProperties.Name="短期凭据仅只读" />
+                              <Button Content="签发" Command="{Binding IssueCommand}" />
+                              <Button Content="撤销" Command="{Binding RevokeCommand}" />
+                            </StackPanel>
+                          </WrapPanel>
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasSecret}">
+                            <TextBox Text="{Binding IssuedSecret, Mode=OneWay}" IsReadOnly="True"
+                                     AutomationProperties.Name="已签发的短期凭据" Classes="Monospace" />
+                            <Button Grid.Column="1" Content="复制" Command="{Binding CopyCommand}" />
+                          </Grid>
+                          <TextBlock Text="{Binding ExpiresLabel}" Classes="SettingsStatus"
+                                     IsVisible="{Binding ExpiresLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </controls:SettingsCard>
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+
               <controls:SettingsCard Title="排除规则" AnchorId="library_exclusions" Status="{Binding Status}">
                 <StackPanel Spacing="8">
                   <TextBox Text="{Binding ExclusionPatternsText}"

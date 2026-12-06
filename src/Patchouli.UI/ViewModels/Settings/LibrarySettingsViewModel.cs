@@ -32,6 +32,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
     {
         _isConstructing = true;
         _main = main;
+        RemoteSharing = main.RemoteLibrary.Sharing;
         _draftStore = new SettingsDraftStore(main.SettingsFilePath);
         AddFileSearchRootCommand = new AsyncCommand(AddFileSearchRootAsync);
         RescanFileSearchRootsCommand = new AsyncCommand(RescanFileSearchRootsAsync);
@@ -44,6 +45,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
 
     public override async Task LoadAsync(CancellationToken cancellationToken = default)
     {
+        RemoteSharing.RefreshStatus();
         long revision = _editRevision;
         LibraryDraft? draft = await _draftStore.ReadAsync<LibraryDraft>("library", cancellationToken);
         if (!IsDirty && revision == _editRevision && draft is not null)
@@ -92,6 +94,8 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
     [ExcludeFromDerivedGeneration] public string RuntimeDatabasePath => _main.RuntimeDatabasePath;
 
     [ExcludeFromDerivedGeneration] public string DefaultSyncRootPath => _main.DefaultSyncRootPath;
+
+    public CatalogSharingViewModel RemoteSharing { get; }
 
     public void NotifyRuntimeDatabasePathChanged()
     {

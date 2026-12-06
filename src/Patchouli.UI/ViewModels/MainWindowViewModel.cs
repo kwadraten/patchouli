@@ -2,8 +2,10 @@ using Patchouli.UI.Device;
 using System.ComponentModel;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows.Input;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -97,6 +99,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private ILibrarySessionHandle? _remoteSession;
 
     private RemoteLibraryViewModel? _remoteLibrary;
+    private const string RemotePeerSettingsCategory = nameof(PatchouliAppSettings.RemotePeer);
+
+    private static readonly PropertyInfo RemotePeerSettingsProperty =
+        typeof(PatchouliAppSettings).GetProperty(RemotePeerSettingsCategory)!;
 
     // Runtime ownership and lazy view construction use explicit lifecycle notifications.
     [ExcludeFromDerivedGeneration] public bool IsRemoteSession => _remoteSession is not null;
@@ -108,11 +114,52 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     internal bool CanOpenDocument => _remoteSession is not { } remote || remote.UseCases.Capabilities.DocumentMedia;
 
     [ExcludeFromDerivedGeneration]
-    public RemoteLibraryViewModel RemoteLibrary => _remoteLibrary ??= new RemoteLibraryViewModel(
-        OpenRemoteLibraryAsync, () => (_deviceRuntime as ILibraryRequestSource)?.TryAcquire(),
-        new CatalogSharingViewModel(() => _deviceRuntime as ICatalogPeerControl,
-            () => HasOpenRuntimeDatabase, text => Clipboard.SetTextAsync(text)), RestartSessionChangesAsync,
-        AwaitLibraryChangeBaselineAsync);
+    public RemoteLibraryViewModel RemoteLibrary => _remoteLibrary ??= CreateRemoteLibrary();
+
+    private RemoteLibraryViewModel CreateRemoteLibrary()
+    {
+        CatalogSharingViewModel sharing = new(() => _deviceRuntime as ICatalogPeerControl,
+            () => HasOpenRuntimeDatabase && !IsRemoteSession, text => Clipboard.SetTextAsync(text),
+            SaveRemotePeerSettingsAsync);
+        JsonObject peer = ReadRemotePeerSettings(_settings);
+        sharing.LoadSettings(peer["Enabled"]?.GetValue<bool>() ?? false, peer["Port"]?.GetValue<int>() ?? 4537,
+            peer["PersistentToken"]?.GetValue<string>() ?? "", peer["PersistentScope"]?.GetValue<string>() == "read",
+            peer["ShortLivedTtlMinutes"]?.GetValue<int>() ?? 15);
+
+        return new RemoteLibraryViewModel(OpenRemoteLibraryAsync,
+            () => (_deviceRuntime as ILibraryRequestSource)?.TryAcquire(), sharing, RestartSessionChangesAsync,
+            AwaitLibraryChangeBaselineAsync);
+    }
+
+    // Project just the peer section so the UI uses the existing settings snapshot and scalar values.
+    private static JsonObject ReadRemotePeerSettings(PatchouliAppSettings settings)
+    {
+        return JsonSerializer.SerializeToNode(RemotePeerSettingsProperty.GetValue(settings)) as JsonObject ??
+               new JsonObject();
+    }
+
+    private async Task SaveRemotePeerSettingsAsync(bool enabled, int port, string token, bool readOnly, int ttlMinutes)
+    {
+        UpdateAppOptionsDeferred(current =>
+        {
+            JsonObject peer = ReadRemotePeerSettings(current);
+            peer["Enabled"] = enabled;
+            peer["Port"] = port;
+            peer["PersistentToken"] = token;
+            peer["PersistentScope"] = readOnly ? "read" : "full";
+            peer["ShortLivedTtlMinutes"] = ttlMinutes;
+
+            PatchouliAppSettings updated = current with { };
+            RemotePeerSettingsProperty.SetValue(updated, peer.Deserialize(RemotePeerSettingsProperty.PropertyType));
+            return updated;
+        }, RemotePeerSettingsCategory);
+        SettingsSaveResult result = await _settingsStore.SaveCategoriesImmediatelyAsync(
+            new HashSet<string>(StringComparer.Ordinal) { RemotePeerSettingsCategory });
+        if (!result.IsSuccess)
+        {
+            throw new IOException($"Could not save remote access settings ({result.ErrorCode}).");
+        }
+    }
 
     private readonly AsyncLocal<RescanCompletionCapture?> _activeRescanCapture = new();
     private readonly bool _autoStartMcpServer;
@@ -1645,9 +1692,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         // Manual Raise: HasOpenRuntimeDatabase derives from private HostServices field _services (not an ObservableObject).
         Raise(nameof(HasOpenRuntimeDatabase));
         _remoteLibrary?.Sharing.RefreshStatus();
+        StartConfiguredCatalogPeerAsync().Observe("catalog-peer", "start-configured-sharing");
         DetectDuplicateItemsCommand?.NotifyCanExecuteChanged();
         RebuildSearchIndexCommand?.NotifyCanExecuteChanged();
         RescanFileSearchRootsCommand?.NotifyCanExecuteChanged();
+    }
+
+    private async Task StartConfiguredCatalogPeerAsync()
+    {
+        await _libraryLifecycleGate.WaitAsync();
+        try
+        {
+            if (_shutdownTask is null && HasOpenRuntimeDatabase && !IsRemoteSession &&
+                ReadRemotePeerSettings(_settings)["Enabled"]?.GetValue<bool>() == true)
+            {
+                await RemoteLibrary.Sharing.StartConfiguredSharingAsync();
+            }
+        }
+        finally
+        {
+            _libraryLifecycleGate.Release();
+        }
     }
 
     /// <summary>
@@ -3171,17 +3236,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task OpenRemoteLibraryDialogAsync()
     {
-        RemoteLibrary.Sharing.RefreshStatus();
-        bool connected = false;
-        try
-        {
-            connected = await Dialogs.ShowDialogAsync<bool>(RemoteLibrary);
-        }
-        finally
-        {
-            RemoteLibrary.Sharing.ClearSecret();
-        }
-
+        bool connected = await Dialogs.ShowDialogAsync<bool>(RemoteLibrary);
         if (connected)
         {
             await ShowLibraryCommand.ExecuteAsync();
