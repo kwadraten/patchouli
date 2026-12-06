@@ -20,7 +20,7 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
     private readonly Action<Exception, string, string?> _report;
     private readonly CatalogPeerCredentials _credentials;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
-    private readonly SemaphoreSlim _slots = new(4, 4);
+    private readonly SemaphoreSlim _slots = new(16, 16);
     private readonly SemaphoreSlim _streamSlots = new(2, 2);
     private CancellationTokenSource _streamShutdown = new();
     private readonly object _rateGate = new();
