@@ -1,4 +1,3 @@
-using Patchouli.UI.Device;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -8,24 +7,17 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
-using Patchouli.Host;
 using Patchouli.Host.Composition;
-using Patchouli.Ocr;
-using Patchouli.UI.ViewModels;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
 /// <summary>
 ///     "OCR 预设编排" settings tab: per-scope preset selection (document/page/region)
 ///     plus the inline composition table. Rows combine registry components — an image OCR engine
-///     and an independent text-layer provider — and save through
-///     <see cref="IOcrPresetService.SaveCompositionAsync" /> so metadata + the new immutable
-///     version move atomically. A component change freezes the components' current resolved
-///     configuration via <see cref="OcrPresetCompositionService" />; a rename-only save never
-///     touches the frozen snapshot. Engine/provider choices come from
-///     <see cref="OcrExtensionEngineRuntime" /> registry metadata — never <c>OcrAdapters</c>,
-///     which only represents the MinerU compatibility path now. Component configuration stays in
-///     the component catalog dialogs; there is no preset modal.
+///     and an independent text-layer provider. The settings scope saves metadata and any new
+///     immutable version atomically. A rename keeps the frozen version. Component configuration
+///     stays in the component catalog dialogs.
 /// </summary>
 public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewModelBase
 {
@@ -90,18 +82,27 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         _isConstructing = false;
     }
 
-    private MainWindowViewModel RequireLegacyContext()
+    private async Task<CompositionContext> GetCompositionContextAsync()
     {
-        return _main ?? throw new NotSupportedException(
+        MainWindowViewModel main = _main ?? throw new NotSupportedException(
             "OCR composition rows require the existing immutable-version and model-location context.");
+        HostServices services = await main.ServicesAsync();
+        int generation = _generation();
+        return new CompositionContext(services.DeviceOcrSettings,
+            () => main.IsCurrentLibraryContext(services, generation));
+    }
+
+    // Used by the compatibility constructor that accepts a stored OCR version.
+    internal static string? ReadLegacyMissingTextPolicy(string parametersJson)
+    {
+        return HostServices.ReadDeviceOcrMissingTextPolicy(parametersJson);
     }
 
     private async Task RefreshConfigurationAsync()
     {
         if (_main is not null)
         {
-            HostServices services = await RequireLegacyContext().ServicesAsync();
-            await RefreshPresetRowsAsync(services, CancellationToken.None);
+            await RefreshPresetRowsAsync(await GetCompositionContextAsync(), CancellationToken.None);
         }
         else
         {
@@ -180,8 +181,8 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         long revision = _editRevision;
         try
         {
-            HostServices? services = _main is null ? null : await RequireLegacyContext().ServicesAsync();
-            IDeviceOcrConfigurationScope scope = services?.DeviceOcrConfiguration ?? await _scopeFactory();
+            CompositionContext? context = _main is null ? null : await GetCompositionContextAsync();
+            IDeviceOcrConfigurationScope scope = context?.Settings.Configuration ?? await _scopeFactory();
             int generation = _generation();
             DeviceOcrRegistryMetadata registry = _owner.ReadOcrRegistry(scope);
             _engineOptions = registry.Engines.Select(option => new OcrEngineOption(option.Id, option.DisplayName))
@@ -192,9 +193,9 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                 ..registry.TextLayerProviders.Select(option =>
                     new OcrTextLayerProviderOption(option.Id, option.DisplayName))
             ];
-            if (services is not null)
+            if (context is not null)
             {
-                await RefreshPresetRowsAsync(services, generation, cancellationToken);
+                await RefreshPresetRowsAsync(context, cancellationToken);
             }
             else
             {
@@ -202,9 +203,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             }
 
             if (cancellationToken.IsCancellationRequested ||
-                (services is not null
-                    ? !RequireLegacyContext().IsCurrentLibraryContext(services, generation)
-                    : generation != _generation()) || revision != _editRevision)
+                !(context?.IsCurrent() ?? generation == _generation()) || revision != _editRevision)
             {
                 return;
             }
@@ -319,7 +318,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
     ///     Saves one composition row. A name-only change persists metadata and keeps the frozen
     ///     version; an engine/provider change captures the components' current resolved
     ///     configuration into a new immutable version via the composition service, then commits
-    ///     metadata + version pointer atomically through <see cref="IOcrPresetService.SaveCompositionAsync" />.
+    ///     metadata + version pointer atomically through the settings scope.
     /// </summary>
     internal async Task SavePresetRowAsync(OcrPresetCompositionRowViewModel row)
     {
@@ -361,15 +360,13 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return;
         }
 
-        HostServices services = await RequireLegacyContext().ServicesAsync();
-        int generation = _generation();
+        CompositionContext context = await GetCompositionContextAsync();
         int rowRevision = row.EditRevision;
         // Capture UI state + app-level MinerU options on the dispatcher before background IO.
         DeviceMinerUPresetPreferences minerU = _owner.PresentedMinerUPresetPreferences;
         string name = row.Name.Trim();
         string engineId = row.SelectedEngineId;
         string? providerId = row.SelectedProviderId;
-        OcrPresetVersion? baseline = row.BaselineVersion;
         bool applyOnSuccess = row.IsNew || row.PersistedApplyOnSuccess;
         string missingTextPolicy = row.SelectedMissingTextPolicy;
         bool componentsChanged = row.IsNew || forceNewVersion ||
@@ -382,55 +379,28 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                                      StringComparison.Ordinal) ||
                                  !string.Equals(missingTextPolicy,
                                      row.PersistedMissingTextPolicy, StringComparison.Ordinal);
+        DeviceOcrPresetEdit edit = new(row.PresetId, row.BaselineVersionId, name, row.PersistedDescription,
+            engineId, providerId, applyOnSuccess, missingTextPolicy, componentsChanged);
 
         row.IsBusy = true;
         try
         {
-            OcrPresetCompositionService composition = services.CreateOcrPresetCompositionService(minerU);
-            OcrPresetVersionWrite? write = null;
-            if (componentsChanged)
-            {
-                Result<OcrPresetVersionWrite> captured = await Task.Run(() => composition.CaptureVersionAsync(engineId,
-                    providerId, baseline,
-                    applyOnSuccess, missingTextPolicy));
-                if (captured.IsFailure)
-                {
-                    if (rowRevision == row.EditRevision)
-                    {
-                        row.MarkFailed($"组件配置捕获失败:{captured.ErrorMessage}");
-                    }
-
-                    return;
-                }
-
-                write = captured.Value;
-            }
-
-            Result<OcrPreset> saved;
-            if (row.IsNew)
-            {
-                // First save creates the preset with the already-frozen version payload.
-                saved = await Task.Run(() => services.OcrPresets.CreatePresetAsync(name, null,
-                    write!.EngineId, write.ModelId, write.ModelPath, write.ParametersJson,
-                    write.ApplyOnSuccess));
-            }
-            else
-            {
-                saved = await Task.Run(() => services.OcrPresets.SaveCompositionAsync(
-                    row.PresetId!.Value, name, row.PersistedDescription,
-                    row.BaselineVersionId, write));
-            }
-
-            if (!RequireLegacyContext().IsCurrentLibraryContext(services, generation))
+            DeviceOcrPresetSaveResult save = await Task.Run(() => context.Settings.SavePresetRowAsync(edit, minerU));
+            if (!context.IsCurrent())
             {
                 return;
             }
 
+            Result<DeviceOcrPresetRow> saved = save.Result;
             if (saved.IsFailure)
             {
                 if (rowRevision == row.EditRevision)
                 {
-                    if (saved.ErrorCode == AppErrorCodes.Conflict)
+                    if (save.CaptureFailed)
+                    {
+                        row.MarkFailed($"组件配置捕获失败:{saved.ErrorMessage}");
+                    }
+                    else if (saved.ErrorCode == AppErrorCodes.Conflict)
                     {
                         row.MarkConflict(
                             $"预设在编辑期间已被更新:{saved.ErrorMessage}（请刷新后重试）");
@@ -444,28 +414,18 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                 return;
             }
 
-            // Re-read the persisted state so the row's baseline matches the committed row —
-            // including the version the atomic save just pointed the preset at.
-            Result<OcrPresetVersion> version = saved.Value.CurrentVersionId is { } versionId
-                ? await Task.Run(() => services.OcrPresets.GetPresetVersionAsync(versionId))
-                : Result<OcrPresetVersion>.Failure(AppErrorCodes.NotFound, "Preset has no version.");
-            Result<OcrPresetComposition> readback = version.IsSuccess
-                ? await Task.Run(() => composition.ReadCompositionAsync(version.Value))
-                : Result<OcrPresetComposition>.Failure(AppErrorCodes.NotFound, "No version.");
             if (rowRevision != row.EditRevision)
             {
                 // The user kept editing while the save was in flight: the persisted baseline
                 // still moves forward, but the row stays dirty with the newer edits visible.
-                row.ApplyPersisted(saved.Value, version.IsSuccess ? version.Value : row.BaselineVersion,
-                    readback.IsSuccess ? readback.Value : null, _engineOptions, _providerOptions,
-                    "已保存（行内容随后又被修改）");
+                row.ApplyPersisted(saved.Value, _engineOptions, _providerOptions,
+                    "已保存（行内容随后又被修改）", true);
                 return;
             }
 
-            row.ApplyPersisted(saved.Value, version.IsSuccess ? version.Value : null,
-                readback.IsSuccess ? readback.Value : null, _engineOptions, _providerOptions);
+            row.ApplyPersisted(saved.Value, _engineOptions, _providerOptions);
             PresetStatus = $"已保存预设「{saved.Value.Name}」。";
-            await RefreshScopeSelectionsAsync(services, CancellationToken.None);
+            await RefreshPresetRowsAsync(context, CancellationToken.None);
         }
         finally
         {
@@ -482,14 +442,13 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return;
         }
 
-        HostServices services = await RequireLegacyContext().ServicesAsync();
-        int generation = _generation();
+        CompositionContext context = await GetCompositionContextAsync();
+        OcrPresetId presetId = row.PresetId!.Value;
         row.IsBusy = true;
         try
         {
-            Result archived = await Task.Run(() =>
-                services.OcrPresets.ArchivePresetAsync(row.PresetId!.Value));
-            if (!RequireLegacyContext().IsCurrentLibraryContext(services, generation))
+            Result archived = await Task.Run(() => context.Settings.ArchivePresetAsync(presetId));
+            if (!context.IsCurrent())
             {
                 return;
             }
@@ -502,7 +461,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
 
             row.MarkArchived();
             PresetStatus = "已归档;历史版本保留。";
-            await RefreshScopeSelectionsAsync(services, CancellationToken.None);
+            await RefreshPresetRowsAsync(context, CancellationToken.None);
         }
         finally
         {
@@ -534,15 +493,15 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
     ///     place; dirty/new rows are never rewritten; presets that vanished stay visible through
     ///     <see cref="OcrPresetCompositionRowViewModel.MarkRemoved" />.
     /// </summary>
-    private async Task RefreshPresetRowsAsync(HostServices services, int generation,
+    private async Task RefreshPresetRowsAsync(CompositionContext context,
         CancellationToken cancellationToken)
     {
-        DeviceMinerUPresetPreferences minerU = _owner.PresentedMinerUPresetPreferences;
+        IDeviceOcrConfigurationScope scope = context.Settings.Configuration;
         // Presets are the only selectable unit: materialize each registered engine's managed
         // default before listing so an unused engine (e.g. RapidOCR) stays reachable here.
         try
         {
-            await Task.Run(() => _owner.EnsureOcrDefaultsAsync(services.DeviceOcrConfiguration, cancellationToken),
+            await Task.Run(() => _owner.EnsureOcrDefaultsAsync(scope, cancellationToken),
                 cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -550,8 +509,8 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             PresetStatus = $"预设默认值初始化失败:{exception.Message}";
         }
 
-        Result<IReadOnlyList<OcrPreset>> presets = await Task.Run(
-            () => services.OcrPresets.ListPresetsAsync(true, cancellationToken),
+        Result<DeviceOcrPresetListing> presets = await Task.Run(
+            () => context.Settings.ReadPresetRowsAsync(cancellationToken),
             cancellationToken);
         if (presets.IsFailure)
         {
@@ -559,60 +518,17 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             return;
         }
 
-        // Resolve each preset's pinned version + composition readback off the dispatcher; a
-        // preset whose version is unreadable still lists and reports its failure on the row.
-        OcrPresetCompositionService composition = services.CreateOcrPresetCompositionService(minerU);
-        RowSnapshot[] snapshots = await Task.Run(async () =>
-        {
-            RowSnapshot[] resolved = new RowSnapshot[presets.Value.Count];
-            for (int i = 0; i < presets.Value.Count; i++)
-            {
-                OcrPreset preset = presets.Value[i];
-                OcrPresetVersion? version = null;
-                OcrPresetComposition? readback = null;
-                string? statusOverride = null;
-                if (preset.CurrentVersionId is { } versionId)
-                {
-                    Result<OcrPresetVersion> current =
-                        await services.OcrPresets.GetPresetVersionAsync(versionId, cancellationToken);
-                    if (current.IsSuccess)
-                    {
-                        version = current.Value;
-                        Result<OcrPresetComposition> compositionReadback =
-                            await composition.ReadCompositionAsync(version, cancellationToken);
-                        if (compositionReadback.IsSuccess)
-                        {
-                            readback = compositionReadback.Value;
-                        }
-                    }
-                    else
-                    {
-                        statusOverride = $"版本读取失败:{current.ErrorMessage}";
-                    }
-                }
-                else
-                {
-                    statusOverride = "无可执行版本";
-                }
-
-                resolved[i] = new RowSnapshot(preset, version, readback, statusOverride);
-            }
-
-            return resolved;
-        }, cancellationToken);
-
         Result<DeviceOcrSelections> stored = await Task.Run(
-            () => _owner.ReadOcrSelectionsAsync(services.DeviceOcrConfiguration, cancellationToken),
+            () => _owner.ReadOcrSelectionsAsync(scope, cancellationToken),
             cancellationToken);
-        if (cancellationToken.IsCancellationRequested ||
-            !RequireLegacyContext().IsCurrentLibraryContext(services, generation))
+        if (cancellationToken.IsCancellationRequested || !context.IsCurrent())
         {
             return;
         }
 
-        ApplyPresetSnapshots(snapshots);
+        ApplyPresetSnapshots(presets.Value.Rows);
         ApplyConfigurationSelections(stored,
-            services.ProjectOcrPresetOptions(snapshots.Select(snapshot => (snapshot.Preset, snapshot.Version)))
+            presets.Value.Options
                 .Select(option => new OcrPresetOption(option.PresetId, option.Label, option.EngineId)).ToList());
     }
 
@@ -644,33 +560,31 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         UpdateDirtyState();
     }
 
-    private async Task RefreshPresetRowsAsync(HostServices services, CancellationToken cancellationToken)
-    {
-        await RefreshPresetRowsAsync(services, _generation(), cancellationToken);
-    }
-
     /// <summary>
     ///     Merge pass: clean rows update in place, dirty/unsaved rows are untouched, and rows
     ///     whose preset disappeared are marked removed rather than silently dropped.
     /// </summary>
-    private void ApplyPresetSnapshots(RowSnapshot[] snapshots)
+    private void ApplyPresetSnapshots(IReadOnlyList<DeviceOcrPresetRow> snapshots)
     {
         HashSet<OcrPresetId> seen = [];
-        foreach (RowSnapshot snapshot in snapshots)
+        foreach (DeviceOcrPresetRow snapshot in snapshots)
         {
-            seen.Add(snapshot.Preset.PresetId);
+            seen.Add(snapshot.PresetId);
+            string? statusOverride = snapshot.VersionReadError is { } error
+                ? $"版本读取失败:{error}"
+                : snapshot.Version is null
+                    ? "无可执行版本"
+                    : null;
             OcrPresetCompositionRowViewModel? row = PresetRows.FirstOrDefault(candidate =>
-                candidate.PresetId == snapshot.Preset.PresetId);
+                candidate.PresetId == snapshot.PresetId);
             if (row is null)
             {
                 PresetRows.Add(new OcrPresetCompositionRowViewModel(this, _engineOptions,
-                    _providerOptions, snapshot.Preset, snapshot.Version, snapshot.Composition,
-                    snapshot.StatusOverride));
+                    _providerOptions, snapshot, statusOverride));
             }
             else if (!row.IsDirty && !row.IsNew)
             {
-                row.ApplyPersisted(snapshot.Preset, snapshot.Version, snapshot.Composition,
-                    _engineOptions, _providerOptions, snapshot.StatusOverride);
+                row.ApplyPersisted(snapshot, _engineOptions, _providerOptions, statusOverride);
             }
         }
 
@@ -681,16 +595,6 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                 row.MarkRemoved();
             }
         }
-    }
-
-    /// <summary>
-    ///     After a row save/archive the scope pickers may need the new/updated preset option;
-    ///     selections are re-read, never guessed.
-    /// </summary>
-    private async Task RefreshScopeSelectionsAsync(HostServices services,
-        CancellationToken cancellationToken)
-    {
-        await RefreshPresetRowsAsync(services, cancellationToken);
     }
 
     private static string? SelectedPresetId(OcrPresetScopePickerViewModel picker)
@@ -722,10 +626,5 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         Status = message;
     }
 
-    /// <summary>One resolved row payload used by the off-dispatcher refresh pass.</summary>
-    private sealed record RowSnapshot(
-        OcrPreset Preset,
-        OcrPresetVersion? Version,
-        OcrPresetComposition? Composition,
-        string? StatusOverride);
+    private sealed record CompositionContext(IDeviceOcrSettings Settings, Func<bool> IsCurrent);
 }
