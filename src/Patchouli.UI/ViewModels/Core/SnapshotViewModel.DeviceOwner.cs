@@ -3,7 +3,6 @@ using Patchouli.Core.Diagnostics;
 using Patchouli.Core.Operations;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
-using Patchouli.Infrastructure.Snapshots;
 using Patchouli.UI.Services;
 using Patchouli.UseCases;
 
@@ -20,20 +19,9 @@ public sealed partial class SnapshotViewModel
 
         string DeviceSummary { get; }
 
-        // Older owners can still perform their preparation step before a local snapshot operation.
-        Task<ISnapshotSyncCoordinator>? DeviceOperationsAsync()
-        {
-            return null;
-        }
-
-        bool IsCurrentLibraryContext(ISnapshotSyncCoordinator coordinator, int generation)
-        {
-            return generation == LibraryGeneration;
-        }
-
         Task PrepareSnapshotOperationAsync()
         {
-            return DeviceOperationsAsync() ?? Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
         bool IsCurrentLibraryContext(ILibraryUseCases useCases, int generation);

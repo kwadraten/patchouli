@@ -5,6 +5,8 @@ using Patchouli.Core.Import;
 using Patchouli.Core.Results;
 using Patchouli.Host.Downloads;
 using Patchouli.Host.Import;
+using Patchouli.Infrastructure.Agents;
+using Patchouli.Infrastructure.Bibliography.Biblatex;
 using Patchouli.Infrastructure.Workflows;
 using Patchouli.UI.Device;
 
@@ -25,23 +27,58 @@ public sealed partial class HostServices
         return ExistingDatabaseSetupInspector.InspectAsync(databasePath, cancellationToken);
     }
 
-    public static IDeviceFirstRunWorkflow? AdaptDeviceFirstRunWorkflow(LibraryImportOrchestrator? orchestrator)
+    public static Result<string> DecodeDeviceBiblatexText(byte[] bytes)
     {
-        return orchestrator is null ? null : new DeviceFirstRunWorkflow(orchestrator);
+        Result result = BiblatexImportPlanner.ReadUtf8Strict(bytes, out string text);
+        return result.IsSuccess
+            ? Result<string>.Success(text)
+            : Result<string>.Failure(result.ErrorCode!, result.ErrorMessage!);
     }
 
-    private sealed class DeviceFirstRunWorkflow(LibraryImportOrchestrator orchestrator) : IDeviceFirstRunWorkflow
+    public static IDeviceFirstRunWorkflow? AdaptDeviceFirstRunWorkflow(LibraryImportOrchestrator? orchestrator)
+    {
+        return orchestrator is null
+            ? null
+            : new DeviceFirstRunWorkflow(orchestrator.CreateFirstRunLibraryAsync,
+                orchestrator.ScanDirectoryAndImportAsync, orchestrator.ImportFirstRunPdfAsync);
+    }
+
+    public static IDeviceFirstRunWorkflow AdaptLegacyDeviceFirstRunWorkflow(object workflow)
+    {
+        if (workflow is not FirstRunWorkflow standalone)
+        {
+            throw new ArgumentException("Expected a standalone first-run workflow.", nameof(workflow));
+        }
+
+        return new DeviceFirstRunWorkflow(standalone.CreateLibraryAsync, standalone.ScanAndImportAsync,
+            standalone.ImportPdfAsync);
+    }
+
+    public static IDeviceAgentInstaller AdaptLegacyDeviceAgentInstaller(object installer)
+    {
+        if (installer is not AgentInstaller legacy)
+        {
+            throw new ArgumentException("Expected a legacy Agent installer.", nameof(installer));
+        }
+
+        return AdaptDeviceAgentInstaller(legacy);
+    }
+
+    private sealed class DeviceFirstRunWorkflow(
+        Func<string, CancellationToken, Task<FirstRunWorkflowState>> createLibrary,
+        Func<SelectedFileSearchRoot, string?, CancellationToken, Action<int?, int?, string, string?>?,
+            Task<FirstRunImportResult>> scanAndImport,
+        Func<PdfImportRequest, CancellationToken, Task<FirstRunWorkflowState>> importPdf) : IDeviceFirstRunWorkflow
     {
         public Task<FirstRunWorkflowState> CreateLibraryAsync(string name, CancellationToken cancellationToken)
         {
-            return orchestrator.CreateFirstRunLibraryAsync(name, cancellationToken);
+            return createLibrary(name, cancellationToken);
         }
 
         public async Task<DeviceFirstRunImportResult> ScanAndImportAsync(SelectedFileSearchRoot root,
             string? libraryId, CancellationToken cancellationToken, Action<int?, int?, string, string?>? progress)
         {
-            FirstRunImportResult result = await orchestrator.ScanDirectoryAndImportAsync(root, libraryId,
-                    cancellationToken, progress)
+            FirstRunImportResult result = await scanAndImport(root, libraryId, cancellationToken, progress)
                 .ConfigureAwait(false);
             return new DeviceFirstRunImportResult(result.State, result.ScanResult, result.ImportedCount,
                 result.FailedCount);
@@ -49,7 +86,7 @@ public sealed partial class HostServices
 
         public Task<FirstRunWorkflowState> ImportPdfAsync(PdfImportRequest request, CancellationToken cancellationToken)
         {
-            return orchestrator.ImportFirstRunPdfAsync(request, cancellationToken);
+            return importPdf(request, cancellationToken);
         }
     }
 

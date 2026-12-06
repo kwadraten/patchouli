@@ -13,7 +13,6 @@ using Patchouli.Core.Downloads;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Downloads;
-using Patchouli.Infrastructure.Agents;
 using Patchouli.UI.Device;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
@@ -51,9 +50,15 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     private long _editRevision;
 
     public AgentIntegrationSettingsViewModel(MainWindowViewModel main, IDeviceAgentSkills? skills = null,
-        AgentInstaller? installer = null)
+        IDeviceAgentInstaller? installer = null)
         : this(main, (main ?? throw new ArgumentNullException(nameof(main))).DeviceSettingsOwner,
-            skills ?? main.AgentSkills, installer is null ? null : HostServices.AdaptDeviceAgentInstaller(installer))
+            skills ?? main.AgentSkills, installer)
+    {
+    }
+
+    // Compatibility for the download integration test's legacy installer injection.
+    internal AgentIntegrationSettingsViewModel(MainWindowViewModel main, object installer)
+        : this(main, null, HostServices.AdaptLegacyDeviceAgentInstaller(installer))
     {
     }
 

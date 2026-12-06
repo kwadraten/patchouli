@@ -27,7 +27,7 @@ public sealed class SnapshotPageContractTests
         MemorySnapshotStore store = (MemorySnapshotStore)(object)coordinator;
         LocalLibrarySnapshotUseCases port = new(coordinator);
         ILibraryUseCases cases = new SnapshotCases(port);
-        using DeviceOwner owner = new(coordinator, store.Events);
+        using DeviceOwner owner = new(store.Events);
         SnapshotViewModel vm = new(() => Task.FromResult(cases), owner);
         await vm.RefreshCommand.ExecuteAsync();
         vm.OperationState.Should().Be(SnapshotOperationState.Published);
@@ -66,7 +66,7 @@ public sealed class SnapshotPageContractTests
         MemorySnapshotStore store = (MemorySnapshotStore)(object)coordinator;
         LocalLibrarySnapshotUseCases port = new(coordinator);
         ILibraryUseCases cases = new SnapshotCases(port);
-        using DeviceOwner owner = new(coordinator, store.Events);
+        using DeviceOwner owner = new(store.Events);
         SnapshotViewModel vm = new(() => Task.FromResult(cases), owner)
         {
             ExportDestinationDirectory = MemorySnapshotStore.DevicePath + "export",
@@ -151,14 +151,17 @@ public sealed class SnapshotPageContractTests
     public sealed class DeviceOwner : SnapshotViewModel.ISnapshotPageOwner, IDisposable
     {
         private readonly HostActivityTracker _tracker = new(TimeSpan.Zero);
-        private readonly ISnapshotSyncCoordinator _device;
         private readonly List<string> _events;
 
-        public DeviceOwner(ISnapshotSyncCoordinator device, List<string> events)
+        public DeviceOwner(List<string> events)
         {
-            _device = device;
             _events = events;
             ModalOperations = new Modal(events);
+        }
+
+        // Retain the shared fixture constructor used by SnapshotRemoteCapabilityTests.
+        public DeviceOwner(object _, List<string> events) : this(events)
+        {
         }
 
         public IHostActivityTracker ActivityTracker => _tracker;
@@ -167,16 +170,11 @@ public sealed class SnapshotPageContractTests
         public string DeviceSummary => "Fake device（fake-device）";
         public int DeviceAcquires;
 
-        public Task<ISnapshotSyncCoordinator> DeviceOperationsAsync()
+        public Task PrepareSnapshotOperationAsync()
         {
             DeviceAcquires++;
             _events.Add("device.acquire");
-            return Task.FromResult(_device);
-        }
-
-        public bool IsCurrentLibraryContext(ISnapshotSyncCoordinator coordinator, int generation)
-        {
-            return generation == LibraryGeneration;
+            return Task.CompletedTask;
         }
 
         public bool IsCurrentLibraryContext(ILibraryUseCases useCases, int generation)

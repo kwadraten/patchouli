@@ -2,14 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Files;
 using Patchouli.Core.Import;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Import;
-using Patchouli.Infrastructure.Workflows;
 using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 
@@ -64,10 +62,15 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         }
     }
 
-    public FirstRunViewModel(FirstRunWorkflow workflow, PdfDiscoveryService discovery)
+    // Compatibility for callers that still pass the standalone workflow and its unused discovery argument.
+    internal FirstRunViewModel(object workflow, object? discovery)
+        : this(MainWindowViewModel.AdaptLegacyFirstRunWorkflow(workflow))
     {
-        // The legacy workflow already owns PDF discovery.
-        _standaloneWorkflow = new StandaloneWorkflow(workflow);
+    }
+
+    internal FirstRunViewModel(IDeviceFirstRunWorkflow workflow)
+    {
+        _standaloneWorkflow = workflow;
         _state = new FirstRunWorkflowState(FirstRunStep.Library, "Create a library identity.", null, null, null, null,
             null, null, false);
         OpenDatabaseCommand = new AsyncCommand(OpenDatabaseAsync);
@@ -460,29 +463,6 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         OnPropertyChanged(nameof(ProgressPercent));
         OnPropertyChanged(nameof(StepProgressText));
     }
-
-    private sealed class StandaloneWorkflow(FirstRunWorkflow workflow) : IDeviceFirstRunWorkflow
-    {
-        public Task<FirstRunWorkflowState> CreateLibraryAsync(string name, CancellationToken cancellationToken)
-        {
-            return workflow.CreateLibraryAsync(name, cancellationToken);
-        }
-
-        public async Task<DeviceFirstRunImportResult> ScanAndImportAsync(SelectedFileSearchRoot root,
-            string? libraryId, CancellationToken cancellationToken, Action<int?, int?, string, string?>? progress)
-        {
-            FirstRunImportResult result = await workflow
-                .ScanAndImportAsync(root, libraryId, cancellationToken, progress)
-                .ConfigureAwait(false);
-            return new DeviceFirstRunImportResult(result.State, result.ScanResult, result.ImportedCount,
-                result.FailedCount);
-        }
-
-        public Task<FirstRunWorkflowState> ImportPdfAsync(PdfImportRequest request, CancellationToken cancellationToken)
-        {
-            return workflow.ImportPdfAsync(request, cancellationToken);
-        }
-    }
 }
 
 public sealed partial class MainWindowViewModel
@@ -490,6 +470,11 @@ public sealed partial class MainWindowViewModel
     internal static IDeviceFirstRunWorkflow? AdaptFirstRunOrchestrator(LibraryImportOrchestrator? orchestrator)
     {
         return HostServices.AdaptDeviceFirstRunWorkflow(orchestrator);
+    }
+
+    internal static IDeviceFirstRunWorkflow AdaptLegacyFirstRunWorkflow(object workflow)
+    {
+        return HostServices.AdaptLegacyDeviceFirstRunWorkflow(workflow);
     }
 
     internal static Task<ExistingDatabaseSetup> InspectFirstRunDatabaseAsync(string databasePath)

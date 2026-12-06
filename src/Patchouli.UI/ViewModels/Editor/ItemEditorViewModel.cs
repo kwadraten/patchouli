@@ -1925,8 +1925,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     public async Task ImportBiblatexFromPathAsync(string path)
     {
         byte[] bytes = await File.ReadAllBytesAsync(path);
-        Result utf8 = Infrastructure.Bibliography.Biblatex.BiblatexImportPlanner.ReadUtf8Strict(
-            bytes, out string text);
+        Result<string> utf8 = HostServices.DecodeDeviceBiblatexText(bytes);
         if (utf8.IsFailure)
         {
             Status = utf8.ErrorMessage ?? "编码错误";
@@ -1936,7 +1935,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         string? directory = Path.GetDirectoryName(path);
-        bool applied = await _main.ImportBiblatexTextIntoEditorAsync(text, directory, _itemId);
+        bool applied = await _main.ImportBiblatexTextIntoEditorAsync(utf8.Value, directory, _itemId);
         if (applied && _itemId is not null)
         {
             await LoadAsync(_itemId.Value.ToString());
