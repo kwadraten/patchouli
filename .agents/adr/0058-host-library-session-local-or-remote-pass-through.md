@@ -3,9 +3,23 @@
 - Status: Accepted by user direction for issue #84. First written 2026-11-19; rewritten in place
   2026-11-20 because the original "the UI connects directly to a remote Host" design would have
   left MCP, CAYW and other local client surfaces without a Library in remote use.
-  Delivered so far: the compiled-dependency ratchet for business UI (2e51697) and the Host-owned
-  `LibrarySession` for local Libraries (63e0cab). No use-case contract, remote session, remote
-  adapter or migrated view model exists yet; everything else under "Decision" is target contract.
+  Delivered on `wip/84-59-remote-library`:
+  - Compiled-dependency ratchet (`UiBusinessBoundaryTests`) tightened from 471 to 98 edges
+    (`Patchouli.Llm` = 0, `Patchouli.Infrastructure` = 0, `Patchouli.Ocr` = 0, `Patchouli.Mcp` = 0;
+    direct `<ProjectReference>` to `Infrastructure`, `Ocr`, and `Mcp` removed from
+    `Patchouli.UI.csproj`).
+  - Host-owned `LibrarySession` and `RemoteLibrarySession` pass-through covering Catalog, Changes,
+    FileImport (explicit upload + SHA-256 + deduplication/receipt replay), ItemRead, ItemWrite
+    (CAS `ExpectedUpdatedAt`), PageContent (including `HostInstanceId`/`HostEpoch`/`ClientSessionId`
+    disconnect draft preservation and reconnect takeover), DocumentMedia (page count, geometry,
+    bounded BGRA32 render), Search (bounded full-text, context, and versioned evidence without
+    storage paths), OcrPresets, OcrQueue (document enqueue and queue control), fine-grained
+    `CatalogPeerScope` handshake intersection + 403/`insufficient_scope`, and MCP local policy ∩
+    credential scope intersection.
+  - Desktop remote workflow (browse, double-click/context actions, item edit/save, PDF render &
+    search jump, OCR queue & presets, two-phase callback-free BibLaTeX preview/apply, and
+    explicit loopback MCP endpoint CLI discovery) and live cross-machine E2E harness
+    (`tests/Patchouli.Tests/RemotePeerLiveE2ETests.cs`).
 - Product scope: [issue #84](https://github.com/kwadraten/patchouli/issues/84), executed together
   with the Zotero-compatible capture work of
   [issue #59](https://github.com/kwadraten/patchouli/issues/59). Compatible with ADR `0024` (one Host

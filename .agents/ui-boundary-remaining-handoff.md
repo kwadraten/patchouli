@@ -1,6 +1,20 @@
-# UI boundary handoff — CP24 assessment: OCR engines blocked
+# UI boundary handoff — Issue #84 delivery status
 
-## Later local progress (wip/84-59-remote-library; uncommitted)
+## Current status (`wip/84-59-remote-library`)
+
+The CP24 counts and ordered rows below are historical context only. Issue #84's business-UI boundary and remote pass-through delivery has reached the following state:
+
+- **Compiled dependency baseline (`UiBusinessDependencyBaseline.txt`)**: reduced from **471 → 98** edges (**79.2%** reduction, zero added edges):
+  - `Patchouli.Llm`: **0**
+  - `Patchouli.Infrastructure`: **0** (direct `<ProjectReference>` removed from `Patchouli.UI.csproj`)
+  - `Patchouli.Ocr`: **0** (direct `<ProjectReference>` removed from `Patchouli.UI.csproj`)
+  - `Patchouli.Mcp`: **0** (direct `<ProjectReference>` removed from `Patchouli.UI.csproj`)
+  - `Patchouli.Host`: **98** (host composition / `HostServices` lifecycle & desktop wiring)
+- **Remote pass-through & desktop workflow**: `CatalogPeerHost` + `RemoteLibrarySession` implement Catalog, Changes, explicit PDF upload (`FileImport`), `ItemRead`/`ItemWrite` (CAS `ExpectedUpdatedAt`), `PageContent` (disconnect draft preservation + reconnect takeover with `HostInstanceId`/`HostEpoch`/`ClientSessionId`), `DocumentMedia` (page count/geometry/BGRA32 render), `Search` (bounded full-text + context + versioned evidence, path-free), `OcrPresets`, `OcrQueue` (document enqueue + pause/resume), fine-grained `CatalogPeerScope` handshake intersection + 403/`insufficient_scope`, and MCP `local policy ∩ credential scope`.
+- **Two-phase BibLaTeX & CLI discovery**: `LibraryImportOrchestrator.PreviewBiblatexImportAsync` / `ApplyBiblatexImportPlanAsync` and explicit loopback `mcpEndpointOverride` in `RuntimeHostResolver` are implemented and covered by tests.
+- **End-to-end verification**: `tests/Patchouli.Tests/RemotePeerLiveE2ETests.cs` provides both `Loopback_full_remote_e2e_matrix_passes` (always executed in normal test runs) and `Live_peer_endpoint_full_e2e_matrix_passes` (driven by `PATCHOULI_REMOTE_E2E_ENDPOINT`, `PATCHOULI_REMOTE_E2E_TOKEN`, and optional `PATCHOULI_REMOTE_E2E_READONLY_TOKEN` for cross-machine SSH-tunneled E2E acceptance).
+
+## Historical local progress (CP24 reference)
 
 This file's CP24 counts and ordered rows are historical starting points, not the current dependency count. Subsequent device settings, OCR preset and extension-editor slices were implemented locally; consult the current compiled dependency baseline and `.tmp/architecture/ui-business-dependencies.actual.txt` before choosing a target. Keep this handoff until all remaining slices are completed and accepted.
 
