@@ -13,6 +13,8 @@ public interface IDeviceCslStyles
     Task<Result> InstallCatalogStyleAsync(CslCatalogStyle style, CancellationToken cancellationToken = default);
 }
 
+public sealed record DeviceMigrationProgress(string Id, string Name, int Ordinal, int Total);
+
 public sealed record DeviceFirstRunImportResult(
     FirstRunWorkflowState State,
     PdfScanResult ScanResult,

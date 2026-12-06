@@ -24,12 +24,6 @@ using Patchouli.Core.Mcp;
 using Patchouli.Core.Operations;
 using Patchouli.Core.Results;
 using Patchouli.Core.Settings;
-using Patchouli.Infrastructure.Bibliography.Biblatex;
-using Patchouli.Infrastructure.Files;
-using Patchouli.Infrastructure.Migrations;
-using Patchouli.Infrastructure.Snapshots;
-using Patchouli.Infrastructure.Workflows;
-using Patchouli.Mcp;
 using Patchouli.McpServer;
 using Patchouli.Ocr;
 using Patchouli.Core.Search;
@@ -1488,7 +1482,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else
             {
                 ExistingDatabaseSetup setup =
-                    await Task.Run(() => ExistingDatabaseSetupInspector.InspectAsync(databasePath));
+                    await Task.Run(() => HostServices.InspectDeviceFirstRunDatabaseAsync(databasePath));
                 if (setup.CurrentStep == FirstRunStep.Complete && string.IsNullOrWhiteSpace(Shell.MinerUToken))
                 {
                     setup = setup with
@@ -1557,14 +1551,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 : LibrarySessionOwnership.None,
             _settings,
             SettingsFilePath,
-            new Progress<object>(update =>
-            {
-                if (update is MigrationProgress migration)
-                {
-                    StartupLoadingStatus =
-                        $"正在应用数据库迁移 ({migration.Ordinal}/{migration.Total})：{migration.Name}";
-                }
-            }),
+            HostServices.AdaptDeviceMigrationProgress(new Progress<DeviceMigrationProgress>(migration =>
+                StartupLoadingStatus =
+                    $"正在应用数据库迁移 ({migration.Ordinal}/{migration.Total})：{migration.Name}")),
             new Progress<object>(update =>
             {
                 if (update is StartupStage stage)

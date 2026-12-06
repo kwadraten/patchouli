@@ -7,6 +7,7 @@ using Patchouli.Host.Downloads;
 using Patchouli.Host.Import;
 using Patchouli.Infrastructure.Agents;
 using Patchouli.Infrastructure.Bibliography.Biblatex;
+using Patchouli.Infrastructure.Migrations;
 using Patchouli.Infrastructure.Workflows;
 using Patchouli.UI.Device;
 
@@ -25,6 +26,11 @@ public sealed partial class HostServices
         CancellationToken cancellationToken = default)
     {
         return ExistingDatabaseSetupInspector.InspectAsync(databasePath, cancellationToken);
+    }
+
+    public static IProgress<object> AdaptDeviceMigrationProgress(IProgress<DeviceMigrationProgress> progress)
+    {
+        return new DeviceMigrationProgressAdapter(progress);
     }
 
     public static Result<string> DecodeDeviceBiblatexText(byte[] bytes)
@@ -62,6 +68,18 @@ public sealed partial class HostServices
         }
 
         return AdaptDeviceAgentInstaller(legacy);
+    }
+
+    private sealed class DeviceMigrationProgressAdapter(IProgress<DeviceMigrationProgress> progress) : IProgress<object>
+    {
+        public void Report(object value)
+        {
+            if (value is MigrationProgress migration)
+            {
+                progress.Report(new DeviceMigrationProgress(migration.Id, migration.Name, migration.Ordinal,
+                    migration.Total));
+            }
+        }
     }
 
     private sealed class DeviceFirstRunWorkflow(
