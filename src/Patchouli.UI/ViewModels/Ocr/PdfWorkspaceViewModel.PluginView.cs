@@ -1,8 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
+using PdfSidebarPluginView = Patchouli.UI.ViewModels.MainWindowViewModel.PdfSidebarPluginView;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -17,7 +18,7 @@ public sealed partial class PdfWorkspaceViewModel
 {
     /// <summary>The declared view hosted by the sidebar's plugin tab, or null.</summary>
     [ObservableProperty]
-    public partial McpPluginViewInfo? ActivePluginView { get; private set; }
+    public partial PdfSidebarPluginView? ActivePluginView { get; private set; }
 
     /// <summary>The live session feeding the plugin web view (HTML, errors, page context).</summary>
     [ObservableProperty]
@@ -30,7 +31,7 @@ public sealed partial class PdfWorkspaceViewModel
 
     /// <summary>Every mount's declared pdf-sidebar views, refreshed on workspace load.</summary>
     [ObservableProperty]
-    public partial IReadOnlyList<McpPluginViewInfo> AvailablePluginSidebarViews { get; private set; } = [];
+    public partial IReadOnlyList<PdfSidebarPluginView> AvailablePluginSidebarViews { get; private set; } = [];
 
     /// <summary>Menu-bound projection of <see cref="AvailablePluginSidebarViews"/>.</summary>
     [ObservableProperty]
@@ -49,7 +50,7 @@ public sealed partial class PdfWorkspaceViewModel
     /// tab (resolving a pending edit session like every other tab switch) and loads the view
     /// HTML through the permission gate.
     /// </summary>
-    public async Task ActivatePluginViewAsync(McpPluginViewInfo view)
+    public async Task ActivatePluginViewAsync(PdfSidebarPluginView view)
     {
         ArgumentNullException.ThrowIfNull(view);
         string? pluginId = TryParsePluginId(view.Uri);
@@ -59,7 +60,7 @@ public sealed partial class PdfWorkspaceViewModel
             return;
         }
 
-        PluginViewSession session = new(pluginId, view);
+        PluginViewSession session = view.CreateSession(pluginId);
         _main.ConfigurePluginViewSession(session);
         ActivePluginSession?.Release();
         ActivePluginView = view;
@@ -71,8 +72,8 @@ public sealed partial class PdfWorkspaceViewModel
         PushPluginViewPageUri();
         try
         {
-            IMcpPluginApi plugins = await _main.PluginsAsync();
-            if (!await session.LoadAsync(plugins, _workspaceCancellation.Token) &&
+            IDevicePluginViews plugins = await _main.DevicePluginViewsAsync();
+            if (!await session.LoadDeviceViewAsync(plugins, _workspaceCancellation.Token) &&
                 session.ErrorText is { } error)
             {
                 Status = error;
@@ -91,10 +92,10 @@ public sealed partial class PdfWorkspaceViewModel
 
     internal async Task RemovePluginViewsAsync(string pluginId)
     {
-        if (ActivePluginView is { } view &&
-            string.Equals(TryParsePluginId(view.Uri), pluginId, StringComparison.Ordinal))
+        if (ActivePluginSession is { } session &&
+            string.Equals(session.PluginId, pluginId, StringComparison.Ordinal))
         {
-            ActivePluginSession?.Release();
+            session.Release();
             ActivePluginSession = null;
             ActivePluginView = null;
             if (ActiveSidebarTab == SidebarTab.Plugin)
@@ -111,27 +112,10 @@ public sealed partial class PdfWorkspaceViewModel
     {
         try
         {
-            IMcpPluginApi plugins = await _main.PluginsAsync();
-            List<McpPluginViewInfo> views = [];
-            foreach (McpPluginMountInfo mount in plugins.Mounts)
-            {
-                if (!plugins.AllowsVerb(mount.PluginId, PluginViewSession.RequiredVerb))
-                {
-                    continue;
-                }
-
-                foreach (McpPluginViewInfo view in plugins.Views(mount.PluginId))
-                {
-                    if (string.Equals(view.Placement, "pdf-sidebar", StringComparison.Ordinal))
-                    {
-                        views.Add(view);
-                    }
-                }
-            }
-
+            IReadOnlyList<PdfSidebarPluginView> views = await _main.GetPdfSidebarPluginViewsAsync();
             AvailablePluginSidebarViews = views;
             PluginSidebarMenuEntries = views
-                .Select(view => new PluginViewMenuEntry(view, ActivatePluginViewAsync))
+                .Select(view => view.CreateMenuEntry(ActivatePluginViewAsync))
                 .ToArray();
             HasNoPluginSidebarViews = views.Count == 0;
         }
@@ -175,11 +159,72 @@ public sealed partial class PdfWorkspaceViewModel
     }
 
     /// <summary>Extracts the plugin id from a view URI (patchouli://plugin/{id}/views/{view-id}).</summary>
-    internal static string? TryParsePluginId(string uri)
+    private string? TryParsePluginId(string uri)
     {
-        Result<McpUriParseResult> parsed = McpResourceUris.Parse(uri);
-        return parsed.IsSuccess && parsed.Value.Kind == McpUriKind.PluginResource
+        Result<DeviceVirtualAddress> parsed = _main.ParsePdfSidebarPluginUri(uri);
+        return parsed.IsSuccess && parsed.Value.Kind == DeviceVirtualAddressKind.PluginResource
             ? parsed.Value.PluginId
             : null;
+    }
+}
+
+public sealed partial class MainWindowViewModel
+{
+    internal Result<DeviceVirtualAddress> ParsePdfSidebarPluginUri(string uri)
+    {
+        return _virtualAddresses.Parse(uri);
+    }
+
+    internal async Task<IReadOnlyList<PdfSidebarPluginView>> GetPdfSidebarPluginViewsAsync()
+    {
+        IMcpPluginApi plugins = await PluginsAsync();
+        List<PdfSidebarPluginView> views = [];
+        foreach (McpPluginMountInfo mount in plugins.Mounts)
+        {
+            if (!plugins.AllowsVerb(mount.PluginId, PluginViewSession.RequiredVerb))
+            {
+                continue;
+            }
+
+            foreach (McpPluginViewInfo view in plugins.Views(mount.PluginId))
+            {
+                if (string.Equals(view.Placement, PluginViewPlacementSidebar, StringComparison.Ordinal))
+                {
+                    views.Add(view);
+                }
+            }
+        }
+
+        return views;
+    }
+
+    /// <summary>A sidebar declaration projected from the main window's plugin registry.</summary>
+    public sealed record PdfSidebarPluginView
+    {
+        private readonly McpPluginViewInfo _view;
+
+        private PdfSidebarPluginView(McpPluginViewInfo view)
+        {
+            ArgumentNullException.ThrowIfNull(view);
+            _view = view;
+        }
+
+        public string Uri => _view.Uri;
+        public string Title => _view.Title;
+
+        public static implicit operator PdfSidebarPluginView(McpPluginViewInfo view)
+        {
+            return new PdfSidebarPluginView(view);
+        }
+
+        internal PluginViewSession CreateSession(string pluginId)
+        {
+            return new PluginViewSession(pluginId, _view);
+        }
+
+        internal PluginViewMenuEntry CreateMenuEntry(Func<PdfSidebarPluginView, Task> activate)
+        {
+            return new PluginViewMenuEntry(_view, _ => activate(this));
+        }
     }
 }

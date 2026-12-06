@@ -5,6 +5,14 @@ using Patchouli.Core.Results;
 
 namespace Patchouli.UI.Device;
 
+public sealed record DevicePluginViewInfo(
+    string ViewId,
+    string Title,
+    string Placement,
+    string Uri,
+    string SourceUri,
+    string SourcePath);
+
 public sealed record DevicePluginViewContent(string ContentType, string Content);
 
 public sealed record DevicePluginViewSendOutcome(string State, object? Result);

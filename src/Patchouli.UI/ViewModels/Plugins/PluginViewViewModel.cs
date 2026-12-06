@@ -17,17 +17,21 @@ public sealed class PluginViewViewModel : ViewModelBase
     private int _loadStarted;
 
     public PluginViewViewModel(MainWindowViewModel main, string pluginId, McpPluginViewInfo view)
+        : this(main, pluginId, MainWindowViewModel.ProjectDevicePluginView(view))
+    {
+    }
+
+    internal PluginViewViewModel(MainWindowViewModel main, string pluginId, DevicePluginViewInfo view)
     {
         ArgumentNullException.ThrowIfNull(main);
         _main = main;
         PluginId = pluginId;
-        View = view;
         Session = new PluginViewSession(pluginId, view);
         _main.ConfigurePluginViewSession(Session);
     }
 
     public string PluginId { get; }
-    public McpPluginViewInfo View { get; }
+    public DevicePluginViewInfo View => Session.View;
     public PluginViewSession Session { get; }
     [ExcludeFromDerivedGeneration] public string Title => Session.Title;
 
@@ -71,6 +75,16 @@ public sealed class PluginViewViewModel : ViewModelBase
 // Adapt the current host services at the existing UI composition boundary.
 public sealed partial class MainWindowViewModel
 {
+    internal static IDeviceVirtualAddressParser GetDeviceVirtualAddressParser()
+    {
+        return HostServices.DeviceVirtualAddresses;
+    }
+
+    internal static DevicePluginViewInfo ProjectDevicePluginView(McpPluginViewInfo view)
+    {
+        return HostServices.ProjectDevicePluginView(view);
+    }
+
     internal static IDevicePluginViews AdaptDevicePluginViews(IMcpPluginApi plugins)
     {
         return HostServices.AdaptDevicePluginViews(plugins);

@@ -17,6 +17,13 @@ public sealed partial class HostServices
         return new DevicePluginViews(plugins);
     }
 
+    public static DevicePluginViewInfo ProjectDevicePluginView(McpPluginViewInfo view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return new DevicePluginViewInfo(view.ViewId, view.Title, view.Placement, view.Uri, view.SourceUri,
+            view.SourcePath);
+    }
+
     public IDeviceLibrarySearchRoots CreateDeviceLibrarySearchRoots(Func<bool> isCurrent)
     {
         return new DeviceLibrarySearchRoots(FileResolution, isCurrent);
