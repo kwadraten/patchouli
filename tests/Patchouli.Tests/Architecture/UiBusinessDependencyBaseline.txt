@@ -17,7 +17,6 @@ Patchouli.UI.Services.DialogImportConflictPrompt -> Patchouli.Host!Patchouli.Hos
 Patchouli.UI.Services.DialogImportConflictPrompt -> Patchouli.Host!Patchouli.Host.Import.IImportConflictPrompt
 Patchouli.UI.Services.DownloadOperationRunner -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskHandle
 Patchouli.UI.Services.DownloadOperationRunner -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskService
-Patchouli.UI.ViewModels.Agents.AgentItemReferenceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpResourceUris
 Patchouli.UI.ViewModels.Agents.AgentWorkspaceViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.BibliographyViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.Dialogs.DownloadOperationDialogViewModel -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskService
@@ -25,7 +24,6 @@ Patchouli.UI.ViewModels.Dialogs.DownloadOperationDialogViewModel -> Patchouli.Ho
 Patchouli.UI.ViewModels.Editor.ItemEditorViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.ExtensionManagerViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.ExtensionManagerViewModel -> Patchouli.Host!Patchouli.Host.Extensions.TranslationExtensionCatalog
-Patchouli.UI.ViewModels.ExtensionMenuEntryViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
 Patchouli.UI.ViewModels.FileDocumentViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.FirstRunViewModel -> Patchouli.Host!Patchouli.Host.Import.LibraryImportOrchestrator
 Patchouli.UI.ViewModels.LibraryShellViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
@@ -60,9 +58,6 @@ Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.Devic
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.LibrarySettingCoordinator
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.PatchouliAppSettings
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.SyncAppSettings
-Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Mcp!Patchouli.Mcp.IMcpPluginApi
-Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginMountInfo
-Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
 Patchouli.UI.ViewModels.ManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.ManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskHandle
 Patchouli.UI.ViewModels.ManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskService
@@ -78,10 +73,6 @@ Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Host!Patchouli.Host.C
 Patchouli.UI.ViewModels.PluginManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.PluginManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Plugins.IPluginManagedFileInteraction
 Patchouli.UI.ViewModels.PluginManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Plugins.PluginManagedFilesPlan
-Patchouli.UI.ViewModels.PluginViewMenuEntry -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
-Patchouli.UI.ViewModels.PluginViewSession -> Patchouli.Mcp!Patchouli.Mcp.IMcpPluginApi
-Patchouli.UI.ViewModels.PluginViewSession -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
-Patchouli.UI.ViewModels.PluginViewViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
 Patchouli.UI.ViewModels.SearchEvidenceViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.SearchFiltersViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.Settings.AgentIntegrationSettingsViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
