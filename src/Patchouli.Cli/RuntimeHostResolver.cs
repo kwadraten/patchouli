@@ -9,22 +9,20 @@ namespace Patchouli.Cli;
 
 internal static class RuntimeHostResolver
 {
-    private const string McpEndpointVariable = "PATCHOULI_MCP_ENDPOINT";
-    private const string McpUrlVariable = "PATCHOULI_MCP_URL";
-    private const string McpTokenVariable = "PATCHOULI_MCP_TOKEN";
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
 
     public static async Task<McpHttpClient> ConnectAsync(
         string? databasePathOverride,
         string? tokenOverride,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? mcpEndpointOverride = null)
     {
         Stopwatch wait = Stopwatch.StartNew();
         CliUnavailableException? lastFailure = null;
         do
         {
             (string endpoint, string? token) = await DiscoverOrLaunchAsync(
-                databasePathOverride, tokenOverride, cancellationToken);
+                databasePathOverride, tokenOverride, cancellationToken, mcpEndpointOverride);
             McpHttpClient client = new(endpoint, token);
             try
             {
@@ -47,30 +45,21 @@ internal static class RuntimeHostResolver
     public static async Task<(string Endpoint, string? Token)> DiscoverOrLaunchAsync(
         string? databasePathOverride,
         string? tokenOverride,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? mcpEndpointOverride = null)
     {
-        string endpointVariable = McpEndpointVariable;
-        string? configuredEndpoint = Environment.GetEnvironmentVariable(endpointVariable);
-        if (string.IsNullOrWhiteSpace(configuredEndpoint))
-        {
-            endpointVariable = McpUrlVariable;
-            configuredEndpoint = Environment.GetEnvironmentVariable(endpointVariable);
-        }
-
-        if (!string.IsNullOrWhiteSpace(configuredEndpoint))
+        if (!string.IsNullOrWhiteSpace(mcpEndpointOverride))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string explicitEndpoint = configuredEndpoint.Trim();
+            string explicitEndpoint = mcpEndpointOverride.Trim();
             if (!Uri.TryCreate(explicitEndpoint, UriKind.Absolute, out Uri? uri) || !uri.IsLoopback ||
                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
                 uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
             {
-                throw new CliUsageException($"{endpointVariable} must be a loopback HTTP(S) endpoint.");
+                throw new CliUsageException("MCP endpoint override must be a loopback HTTP(S) endpoint.");
             }
 
-            string? configuredToken = Environment.GetEnvironmentVariable(McpTokenVariable);
-            return (explicitEndpoint, tokenOverride ??
-                                      (string.IsNullOrWhiteSpace(configuredToken) ? null : configuredToken.Trim()));
+            return (explicitEndpoint, tokenOverride);
         }
 
         PatchouliAppSettings settings = PatchouliAppSettings.Load();

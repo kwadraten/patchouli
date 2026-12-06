@@ -119,9 +119,6 @@ public sealed class BiblatexTwoPhaseAndCliResolverTests
     [Fact]
     public async Task Cli_resolves_and_connects_to_the_remote_library_mcp_host_without_a_local_database()
     {
-        const string endpointVariable = "PATCHOULI_MCP_ENDPOINT";
-        const string urlVariable = "PATCHOULI_MCP_URL";
-        const string tokenVariable = "PATCHOULI_MCP_TOKEN";
         const string mcpToken = "cli-mcp-test-token";
         await using RemoteCatalogSessionTests.Peer peer = await RemoteCatalogSessionTests.Peer.CreateAsync();
         using TemporaryAppSettingsFile configuration = new();
@@ -140,36 +137,21 @@ public sealed class BiblatexTwoPhaseAndCliResolverTests
         });
         runtime.Mcp.IsRunning.Should().BeTrue();
 
-        string? originalEndpoint = Environment.GetEnvironmentVariable(endpointVariable);
-        string? originalUrl = Environment.GetEnvironmentVariable(urlVariable);
-        string? originalToken = Environment.GetEnvironmentVariable(tokenVariable);
-        try
-        {
-            Environment.SetEnvironmentVariable(endpointVariable, runtime.Mcp.Endpoint);
-            Environment.SetEnvironmentVariable(urlVariable, "http://localhost:1/mcp");
-            Environment.SetEnvironmentVariable(tokenVariable, mcpToken);
+        (string endpoint, string? token) = await RuntimeHostResolver.DiscoverOrLaunchAsync(
+            missingDatabase, mcpToken, mcpEndpointOverride: runtime.Mcp.Endpoint);
+        endpoint.Should().Be(runtime.Mcp.Endpoint);
+        token.Should().Be(mcpToken);
+        (await RuntimeHostResolver.DiscoverOrLaunchAsync(
+                missingDatabase, "argument-token", mcpEndpointOverride: runtime.Mcp.Endpoint))
+            .Token.Should().Be("argument-token");
 
-            (string endpoint, string? token) = await RuntimeHostResolver.DiscoverOrLaunchAsync(missingDatabase, null);
-            endpoint.Should().Be(runtime.Mcp.Endpoint);
-            token.Should().Be(mcpToken);
-            (await RuntimeHostResolver.DiscoverOrLaunchAsync(missingDatabase, "argument-token"))
-                .Token.Should().Be("argument-token");
-
-            Environment.SetEnvironmentVariable(endpointVariable, null);
-            Environment.SetEnvironmentVariable(urlVariable, runtime.Mcp.Endpoint);
-            using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
-            using McpHttpClient client = await RuntimeHostResolver.ConnectAsync(missingDatabase, null, deadline.Token);
-            CliToolResponse response = await client.CallToolAsync("patchouli.find",
-                new Dictionary<string, object?> { ["in"] = "items/", ["format"] = "json" }, deadline.Token);
-            response.IsError.Should().BeFalse(response.Text);
-            response.Text.Should().Contain("Alpha");
-            File.Exists(missingDatabase).Should().BeFalse();
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(endpointVariable, originalEndpoint);
-            Environment.SetEnvironmentVariable(urlVariable, originalUrl);
-            Environment.SetEnvironmentVariable(tokenVariable, originalToken);
-        }
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
+        using McpHttpClient client = await RuntimeHostResolver.ConnectAsync(
+            missingDatabase, mcpToken, deadline.Token, runtime.Mcp.Endpoint);
+        CliToolResponse response = await client.CallToolAsync("patchouli.find",
+            new Dictionary<string, object?> { ["in"] = "items/", ["format"] = "json" }, deadline.Token);
+        response.IsError.Should().BeFalse(response.Text);
+        response.Text.Should().Contain("Alpha");
+        File.Exists(missingDatabase).Should().BeFalse();
     }
 }
