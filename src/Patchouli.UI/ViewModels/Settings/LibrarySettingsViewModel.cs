@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,9 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
-using Patchouli.Host.Composition;
-using Patchouli.Host.Watching;
-using Patchouli.Infrastructure.Files;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
@@ -71,11 +68,9 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        int generation = _main.LibraryGeneration;
-        Result<IReadOnlyList<FileSearchRoot>> roots =
-            await Task.Run(() => services.FileResolution.ListSearchRootsAsync());
-        if (!_main.IsCurrentLibraryContext(services, generation))
+        IDeviceLibrarySearchRoots searchRoots = await _main.DeviceLibrarySearchRootsAsync();
+        Result<IReadOnlyList<FileSearchRoot>> roots = await searchRoots.ListAsync();
+        if (!searchRoots.IsCurrent)
         {
             return;
         }
@@ -160,7 +155,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         Status = "正在保存...";
         string[] patterns = draft.ExclusionPatternsText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries |
                                                                             StringSplitOptions.TrimEntries);
-        if (!FileSearchRootAccess.TryValidateExclusionPatterns(patterns, out string? error))
+        if (!MainWindowViewModel.TryValidateDeviceExclusionPatterns(patterns, out string? error))
         {
             await _draftStore.WriteAsync("library", draft);
             _isDirty = revision != _editRevision;
@@ -225,12 +220,9 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         SetStatus("正在登记并扫描文件搜索根...");
         try
         {
-            HostServices services = await _main.ServicesAsync();
+            IDeviceLibrarySearchRoots searchRoots = await _main.DeviceLibrarySearchRootsAsync();
             SelectedFileSearchRoot selectedRoot = SelectedFileSearchRoot;
-            // Registration traverses the whole directory tree (on macOS via native filesystem
-            // calls); keep it off the UI thread.
-            Result<FileSearchRoot> added =
-                await Task.Run(() => services.FileResolution.AddSearchRootAsync(selectedRoot));
+            Result<FileSearchRoot> added = await searchRoots.AddAsync(selectedRoot);
             await _main.LogOperationAsync("file-scan",
                 $"Search root registration (trigger=add-root): {selectedRoot.DisplayPath} -> " +
                 (added.IsSuccess ? "registered" : $"{added.ErrorCode}: {added.ErrorMessage}"));
@@ -245,8 +237,8 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
 
             await LoadFileSearchRootsAsync();
             await _main.RefreshSidebarPathsAsync();
-            await _main.RescanFileSearchRootsAsync("文件搜索根已登记，重新扫描完成。", true,
-                trigger: "add-root");
+            await _main.RescanDeviceFileSearchRootsAsync("文件搜索根已登记，重新扫描完成。",
+                "add-root");
             SetStatus(added.IsSuccess ? "文件搜索根已登记，扫描结果已记录。" : "文件搜索根已存在，已刷新状态。");
         }
         catch (Exception ex)
@@ -257,7 +249,8 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
 
     private async Task RescanFileSearchRootsAsync()
     {
-        Result<FileSearchRootRescanSummary> result = await _main.RescanFileSearchRootsAsync("手动重新扫描完成。", true);
+        Result<DeviceFileSearchRootRescanSummary> result =
+            await _main.RescanDeviceFileSearchRootsAsync("手动重新扫描完成。");
         if (result.IsSuccess)
         {
             await LoadFileSearchRootsAsync();
@@ -279,8 +272,8 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        Result deleted = await Task.Run(() => services.FileResolution.DeleteSearchRootAsync(rootId));
+        IDeviceLibrarySearchRoots searchRoots = await _main.DeviceLibrarySearchRootsAsync();
+        Result deleted = await searchRoots.DeleteAsync(rootId);
         if (deleted.IsFailure)
         {
             SetStatus(deleted.ErrorMessage ?? "文件搜索根删除失败。");
@@ -315,10 +308,10 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
+        IDeviceLibrarySearchRoots searchRoots = await _main.DeviceLibrarySearchRootsAsync();
         List<FileSearchRootId> orderedIds = _fileSearchRoots.Select(row => row.RootId).ToList();
         (orderedIds[index], orderedIds[target]) = (orderedIds[target], orderedIds[index]);
-        Result reordered = await Task.Run(() => services.FileResolution.SetSearchRootOrderAsync(orderedIds));
+        Result reordered = await searchRoots.SetOrderAsync(orderedIds);
         if (reordered.IsFailure)
         {
             SetStatus(reordered.ErrorMessage ?? "文件搜索根排序保存失败。");

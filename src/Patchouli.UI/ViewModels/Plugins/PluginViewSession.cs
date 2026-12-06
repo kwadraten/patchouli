@@ -4,12 +4,13 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Results;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
 /// <summary>
 /// One live plugin web-view session: the declared view, the permission-gated HTML payload
-/// fetched through <see cref="IMcpPluginApi.FetchAsync"/>, the load/error surface for the
+/// fetched through <see cref="IDevicePluginViews.FetchAsync"/>, the load/error surface for the
 /// hosting container, and the host-provided page context (<see cref="PageUri"/> — non-null
 /// only for pdf-sidebar placements). The session is pure view-model: it never touches
 /// <c>NativeWebView</c>, so headless tests exercise it fully.
@@ -27,7 +28,7 @@ public sealed partial class PluginViewSession : ViewModelBase
 
     private int _loadGeneration;
     private CancellationTokenSource? _loadCancellation;
-    private IMcpPluginApi? _plugins;
+    private IDevicePluginViews? _plugins;
     private CancellationTokenSource? _requestCancellation;
     private readonly SemaphoreSlim _requestSlots = new(MaxPendingRequests, MaxPendingRequests);
     private bool _live;
@@ -91,6 +92,12 @@ public sealed partial class PluginViewSession : ViewModelBase
     /// </summary>
     public async Task<bool> LoadAsync(IMcpPluginApi plugins, CancellationToken cancellationToken = default)
     {
+        return await LoadDeviceViewAsync(MainWindowViewModel.AdaptDevicePluginViews(plugins), cancellationToken);
+    }
+
+    internal async Task<bool> LoadDeviceViewAsync(IDevicePluginViews plugins,
+        CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(plugins);
         int generation = ++_loadGeneration;
         CancellationTokenSource load = ReplaceLoadCancellation(cancellationToken);
@@ -104,7 +111,7 @@ public sealed partial class PluginViewSession : ViewModelBase
                 return false;
             }
 
-            Result<McpPluginFetchContent> result =
+            Result<DevicePluginViewContent> result =
                 await plugins.FetchAsync(PluginId, View.SourcePath, load.Token);
             if (generation != _loadGeneration)
             {
@@ -260,7 +267,7 @@ public sealed partial class PluginViewSession : ViewModelBase
 
             // The scoped plugin id is always this session's own; a request can never name
             // another plugin, and every call re-checks the registry grants.
-            IMcpPluginApi? plugins = Volatile.Read(ref _plugins);
+            IDevicePluginViews? plugins = Volatile.Read(ref _plugins);
             if (!_live || plugins is null)
             {
                 return WriteErrorReply(id, "session_unavailable",
@@ -304,7 +311,7 @@ public sealed partial class PluginViewSession : ViewModelBase
 
                 if (operation == "fetch")
                 {
-                    Result<McpPluginFetchContent> fetched = await plugins
+                    Result<DevicePluginViewContent> fetched = await plugins
                         .FetchAsync(PluginId, path!, linked.Token)
                         .ConfigureAwait(false);
                     if (fetched.IsFailure)
@@ -322,7 +329,7 @@ public sealed partial class PluginViewSession : ViewModelBase
                     });
                 }
 
-                Result<McpPluginSendOutcome> sent = await plugins
+                Result<DevicePluginViewSendOutcome> sent = await plugins
                     .SendAsync(PluginId, path!, action!, args, requestId, linked.Token)
                     .ConfigureAwait(false);
                 if (sent.IsFailure)

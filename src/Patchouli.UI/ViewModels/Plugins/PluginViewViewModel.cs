@@ -1,4 +1,8 @@
+using Patchouli.Core.Results;
+using Patchouli.Host.Composition;
+using Patchouli.Host.Watching;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -25,7 +29,7 @@ public sealed class PluginViewViewModel : ViewModelBase
     public string PluginId { get; }
     public McpPluginViewInfo View { get; }
     public PluginViewSession Session { get; }
-    public string Title => View.Title;
+    [ExcludeFromDerivedGeneration] public string Title => Session.Title;
 
     /// <summary>Idempotent first load, triggered by the page on attach/activation.</summary>
     internal async Task EnsureLoadedAsync()
@@ -37,10 +41,10 @@ public sealed class PluginViewViewModel : ViewModelBase
 
         try
         {
-            IMcpPluginApi plugins = await _main.PluginsAsync();
-            if (await Session.LoadAsync(plugins))
+            IDevicePluginViews plugins = await _main.DevicePluginViewsAsync();
+            if (await Session.LoadDeviceViewAsync(plugins))
             {
-                _main.Report($"已打开插件视图：{View.Title}");
+                _main.Report($"已打开插件视图：{Title}");
             }
             else if (Session.ErrorText is { } error)
             {
@@ -61,5 +65,39 @@ public sealed class PluginViewViewModel : ViewModelBase
     internal void OnClosed()
     {
         Session.Release();
+    }
+}
+
+// Adapt the current host services at the existing UI composition boundary.
+public sealed partial class MainWindowViewModel
+{
+    internal static IDevicePluginViews AdaptDevicePluginViews(IMcpPluginApi plugins)
+    {
+        return HostServices.AdaptDevicePluginViews(plugins);
+    }
+
+    internal async Task<IDevicePluginViews> DevicePluginViewsAsync()
+    {
+        return AdaptDevicePluginViews(await PluginsAsync());
+    }
+
+    internal async Task<IDeviceLibrarySearchRoots> DeviceLibrarySearchRootsAsync()
+    {
+        HostServices services = await ServicesAsync();
+        int generation = LibraryGeneration;
+        return services.CreateDeviceLibrarySearchRoots(() => IsCurrentLibraryContext(services, generation));
+    }
+
+    internal static bool TryValidateDeviceExclusionPatterns(IEnumerable<string> patterns, out string? error)
+    {
+        return HostServices.TryValidateDeviceExclusionPatterns(patterns, out error);
+    }
+
+    internal async Task<Result<DeviceFileSearchRootRescanSummary>> RescanDeviceFileSearchRootsAsync(
+        string completionMessage, string trigger = FileSearchRootWatcherService.ManualTrigger)
+    {
+        Result<FileSearchRootRescanSummary> result = await RescanFileSearchRootsAsync(completionMessage,
+            true, trigger: trigger);
+        return HostServices.ProjectDeviceFileSearchRootRescan(result);
     }
 }
