@@ -32,6 +32,7 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
     private readonly Subject<Unit> _loadRequests = new();
     private readonly AsyncOperationLifetime _loadLifetime = new();
     private ItemId? _currentItemId;
+    private Func<ItemId, string, bool, Task<bool>>? _remoteTagEdit;
     private ItemId? _latestLoadId;
     private TaskCompletionSource? _latestLoadCompletion;
     private bool _isDisposed;
@@ -113,8 +114,19 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             return;
         }
 
+        if (_remoteTagEdit is { } edit)
+        {
+            if (await edit(itemId, normalized, true) && _currentItemId == itemId &&
+                TagNormalizer.Normalize(NewTagName) == normalized)
+            {
+                NewTagName = "";
+            }
+
+            return;
+        }
+
         IItemTagService tagService = await _tagServiceFactory();
-        if (_currentItemId != itemId)
+        if (_currentItemId != itemId || _remoteTagEdit is not null)
         {
             return;
         }
@@ -134,8 +146,14 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             return;
         }
 
+        if (_remoteTagEdit is { } edit)
+        {
+            await edit(itemId, tag.Name, false);
+            return;
+        }
+
         IItemTagService tagService = await _tagServiceFactory();
-        if (_currentItemId != itemId)
+        if (_currentItemId != itemId || _remoteTagEdit is not null)
         {
             return;
         }
@@ -317,7 +335,8 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
     }
 
     public void LoadFromRemoteMetadata(LibraryId libraryId, LibraryItemMetadata item,
-        IReadOnlyList<string> collections)
+        IReadOnlyList<CollectionId> collections, IReadOnlyDictionary<CollectionId, string> collectionNames,
+        Func<ItemId, string, bool, Task<bool>>? editTag)
     {
         CancelLocalProjection();
         ItemMetadata metadata = new(item.ItemId, libraryId, item.ItemType, item.CitationKey, item.Title,
@@ -334,7 +353,10 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             item.Edition, item.Genre, item.Number, item.ChapterNumber, item.Volume, item.Version, item.Issue,
             item.Pages, item.Language, item.Status, item.Note, item.Abstract, item.TagsJson, item.CollectionsJson,
             item.CustomFieldsJson, item.UpdatedAt, item.UpdatedAt);
-        Project(metadata, collections, EmptyFieldLabels, null);
+        _remoteTagEdit = editTag;
+        string[] names = collections.Where(collectionNames.ContainsKey)
+            .Select(id => collectionNames[id]).Order(StringComparer.Ordinal).ToArray();
+        Project(metadata, names, EmptyFieldLabels, editTag is null ? null : item.ItemId);
     }
 
     private void CancelLocalProjection()
@@ -348,6 +370,7 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         _currentItemId = itemId;
         if (itemId is null)
         {
+            _remoteTagEdit = null;
             IsTagEditorOpen = false;
             NewTagName = "";
         }
@@ -366,7 +389,9 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         SetEditableItem(editableItemId);
 
         Tags.Clear();
-        Func<InspectorTagViewModel, Task>? removeTag = editableItemId.HasValue ? RemoveTagAsync : null;
+        Func<InspectorTagViewModel, Task>? removeTag = editableItemId is { } projectedId
+            ? tag => _currentItemId == projectedId && Tags.Contains(tag) ? RemoveTagAsync(tag) : Task.CompletedTask
+            : null;
         foreach (string tag in ParseTags(metadata.TagsJson).OrderBy(static t => t, StringComparer.Ordinal))
         {
             Tags.Add(new InspectorTagViewModel(tag, removeTag));

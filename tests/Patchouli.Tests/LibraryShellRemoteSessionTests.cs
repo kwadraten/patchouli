@@ -81,11 +81,10 @@ public sealed class LibraryShellRemoteSessionTests(AvaloniaSharedSessionFixture 
                 inspector.Sections.OfType<InspectorTagsSectionViewModel>().Should().ContainSingle();
                 inspector.Sections.OfType<InspectorCollectionsSectionViewModel>().Should().ContainSingle();
                 inspector.Tags.Select(tag => tag.Name).Should().Equal("blue", "red");
-                inspector.Collections.Select(collection => collection.Name).Should().Equal(peer.Group.ToString());
+                inspector.Collections.Select(collection => collection.Name).Should().Equal("Group");
                 inspector.IsTagEditorOpen.Should().BeFalse();
-                inspector.ToggleTagEditorCommand.CanExecute(null).Should().BeFalse();
-                inspector.AddTagCommand.CanExecute(null).Should().BeFalse();
-                inspector.Tags.Should().OnlyContain(tag => !tag.RemoveCommand.CanExecute(null));
+                inspector.ToggleTagEditorCommand.CanExecute(null).Should().BeTrue();
+                inspector.Tags.Should().OnlyContain(tag => tag.RemoveCommand.CanExecute(null));
 
                 main.ToolbarSearchQuery = "";
                 await main.RunToolbarSearchCommand.ExecuteAsync();
@@ -127,24 +126,21 @@ public sealed class LibraryShellRemoteSessionTests(AvaloniaSharedSessionFixture 
             long revision = (await peer.Session.UseCases.Catalog.GetIdentityAsync()).Value.LibraryRevision;
 
             shell.CanUseLocalLibrary.Should().BeFalse();
-            shell.CanModifyLibraryItems.Should().BeFalse();
-            AsyncCommand[] localCommands =
+            shell.CanModifyLibraryItems.Should().BeTrue();
+            AsyncCommand[] localOnlyCommands =
             [
-                shell.CreateCollectionCommand, shell.DeleteSelectedItemsCommand, shell.RestoreSelectedItemsCommand,
-                shell.MergeSelectedItemsCommand, shell.PurgeSelectedItemsWithLocalFilesCommand,
-                shell.LookupMetadataBatchCommand, shell.DetectDuplicatesCommand, shell.SwitchToReadingModeCommand,
-                shell.CreateItemMenuCommand, shell.ShowReadingCommand
+                shell.PurgeSelectedItemsWithLocalFilesCommand,
+                shell.SwitchToReadingModeCommand,
+                shell.ShowReadingCommand
             ];
-            foreach (AsyncCommand command in localCommands)
+            foreach (AsyncCommand command in localOnlyCommands)
             {
                 command.CanExecute(null).Should().BeFalse();
                 await command.ExecuteAsync();
             }
 
-            await shell.DropItemsOnTagAsync([item], "remote-write");
-            await shell.DropItemsOnCollectionAsync([item], CollectionId.New());
             await shell.ViewPdfForItemAsync(item);
-            main.Status.Should().Contain("仅在本机书库中可用");
+            main.Status.Should().Contain("PDF");
             shell.IsReadingMode.Should().BeFalse();
             shell.SelectedItem.Should().BeSameAs(item);
             (await peer.Session.UseCases.Catalog.GetIdentityAsync()).Value.LibraryRevision.Should().Be(revision);

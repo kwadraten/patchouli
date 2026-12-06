@@ -38,6 +38,7 @@ using Patchouli.Host.Import;
 using Patchouli.Host.Mcp;
 using Patchouli.Host.Watching;
 using Patchouli.UseCases;
+using Patchouli.UseCases.ItemWrite;
 using Patchouli.UseCases.Ocr;
 using Patchouli.UseCases.Search;
 using System.Reactive;
@@ -110,6 +111,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     [ExcludeFromDerivedGeneration]
     private bool CanOpenItemEditor => _remoteSession is not { } remote || LibraryDataDelivery.ItemRead(remote.UseCases);
+
+    [ExcludeFromDerivedGeneration]
+    internal bool CanWriteLibraryItems => _remoteSession is not { } remote || remote.UseCases.Capabilities.ItemWrite;
+
+    [ExcludeFromDerivedGeneration]
+    private bool CanTranslateLibraryDocuments =>
+        _remoteSession is not { } remote || remote.UseCases.Capabilities.TranslationInvocation;
+
+    [ExcludeFromDerivedGeneration]
+    private bool CanImportBiblatex =>
+        _remoteSession is not { } remote || remote.UseCases.Capabilities.BibliographyImport;
 
     [ExcludeFromDerivedGeneration]
     internal bool CanOpenDocument => _remoteSession is not { } remote || remote.UseCases.Capabilities.DocumentMedia;
@@ -542,7 +554,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [RelayCommand(CanExecute = nameof(CanSelectToolbarSearchMode))]
     private void SelectToolbarSearchMode(SearchModeOption mode)
     {
-        if (mode.Mode == SearchMode.DocumentFullText && (!IsToolbarDocumentSearchAvailable || IsRemoteSession))
+        if (mode.Mode == SearchMode.DocumentFullText &&
+            (!IsToolbarDocumentSearchAvailable || !CanSelectToolbarSearchMode(mode)))
         {
             return;
         }
@@ -558,7 +571,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanSelectToolbarSearchMode(SearchModeOption? mode)
     {
-        return mode is not null && (mode.Mode != SearchMode.DocumentFullText || !IsRemoteSession);
+        return mode is not null && (mode.Mode != SearchMode.DocumentFullText ||
+                                    _remoteSession is not { } remote || remote.UseCases.Capabilities.Search);
     }
 
     partial void OnToolbarSearchModeChanged(SearchModeOption value)
@@ -571,11 +585,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (value.Mode is SearchMode.DocumentFullText)
         {
             IsToolbarSearchFilterOpen = false;
-            if (IsRemoteSession && IsToolbarSearchPageAware)
-            {
-                ToolbarSearchMode = SearchPageAwareness.ModeOptions[1];
-                return;
-            }
         }
 
         if (value.Mode is SearchMode.Settings)
@@ -1207,15 +1216,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         CheckSyncStateCommand = new AsyncCommand(OpenSyncCenterAsync);
         CopyCslBibliographyCommand = new AsyncCommand(CopyCslBibliographyAsync, () => Shell.SelectedItem is not null);
         ExportItemCommand = new AsyncCommand(ExportSelectedItemBibliographyAsync, () => Shell.SelectedItem is not null);
-        ImportBiblatexBatchCommand = new AsyncCommand(ImportBiblatexBatchAsync);
+        ImportBiblatexBatchCommand = new AsyncCommand(ImportBiblatexBatchAsync, () => CanImportBiblatex);
         ExportBiblatexCommand = new AsyncCommand(ExportBiblatexAsync);
         CopyBiblatexCommand = new AsyncCommand(CopyBiblatexAsync);
-        CreateItemMenuCommand = new AsyncCommand(OpenNewItemEditorAsync);
+        CreateItemMenuCommand = new AsyncCommand(OpenNewItemEditorAsync, () => CanWriteLibraryItems);
         OpenItemEditorCommand = new AsyncCommand(OpenItemEditorTabAsync, () => CanOpenItemEditor);
         EditSelectedItemCommand = new AsyncCommand(EditSelectedItemAsync, CanEditSelectedItem);
         DetectDuplicateItemsCommand =
-            new AsyncCommand(() => Shell.DetectDuplicatesAsync(), () => HasOpenRuntimeDatabase);
+            new AsyncCommand(() => Shell.DetectDuplicatesAsync(), () => HasOpenRuntimeDatabase || IsRemoteSession);
         RunSelectedItemOcrCommand = new AsyncCommand(RunSelectedItemOcrAsync, () => Shell.SelectedItem is not null);
+        _startFullTranslationCommand = new AsyncCommand(
+            () => IsRemoteSession ? RunRemoteFullTranslationAsync() : RunFullTranslationFromLibrarySelectionAsync(),
+            () => CanTranslateLibraryDocuments,
+            activityTracker: ActivityTracker);
         ClosePdfWorkspaceTabCommand = new AsyncCommand(() => CloseTabAsync(WorkspaceTabKind.PdfWorkspace),
             () => Layout.HasPdfWorkspaceTab);
         CloseSettingsTabCommand = new AsyncCommand(CloseSettingsTabAsync, () => Layout.HasSettingsTab);
@@ -1840,6 +1853,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         Raise(nameof(IsRemoteSession));
         Shell.NotifyRemoteContextChanged();
+        CreateItemMenuCommand.NotifyCanExecuteChanged();
+        ImportBiblatexBatchCommand.NotifyCanExecuteChanged();
+        DetectDuplicateItemsCommand.NotifyCanExecuteChanged();
+        StartFullTranslationCommand.NotifyCanExecuteChanged();
         if (!invalidateRemoteCommands)
         {
             return;
@@ -3313,7 +3330,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    internal async Task RefreshOpenItemEditorsAsync(IReadOnlyCollection<ItemId> itemIds, long newRevision)
+    internal async Task RefreshOpenItemEditorsAsync(IReadOnlyCollection<ItemId> itemIds, long? newRevision)
     {
         HashSet<string> wanted = itemIds.Select(itemId => itemId.ToString()).ToHashSet(StringComparer.Ordinal);
         foreach (ItemEditorViewModel editor in OpenTabs.Select(tab => tab.Content).OfType<ItemEditorViewModel>())
@@ -3321,7 +3338,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             if (wanted.Contains(editor.ItemIdText)
                 && !editor.IsSaving
                 && !editor.HasUnsavedChanges
-                && editor.LoadedRevision < newRevision)
+                && (newRevision is null || editor.LoadedRevision < newRevision.Value))
             {
                 await editor.LoadAsync(editor.ItemIdText);
             }
@@ -3602,8 +3619,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         string title = BuildItemWorkspaceTabTitle("PDF 工作台", item.Title ?? item.FileName);
-        await ActivateTabAsync(WorkspaceTabKind.PdfWorkspace, tabId, title, "FolderOpen", true,
-            () => new PdfWorkspaceViewModel(this, item));
+        await ActivateTabAsync(WorkspaceTabKind.PdfWorkspace, tabId, title, "FolderOpen", true, () =>
+        {
+            PdfWorkspaceViewModel workspace = new(this, item);
+            if (IsRemoteSession)
+            {
+                workspace.UseRemoteBookSearch();
+            }
+
+            return workspace;
+        });
 
         if (ActiveTab is { Content: PdfWorkspaceViewModel pdf } tab && tab.TabId == tabId && !pdf.HasImage)
         {
@@ -3620,8 +3645,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         return ToolbarSearchMode.Mode switch
         {
-            SearchMode.FullText => remote.UseCases.Capabilities.Search,
-            SearchMode.DocumentFullText => false,
+            SearchMode.FullText or SearchMode.DocumentFullText => remote.UseCases.Capabilities.Search,
             _ => true
         };
     }
@@ -3653,9 +3677,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (!CanRunToolbarSearch())
         {
-            Report(ToolbarSearchMode.Mode == SearchMode.DocumentFullText
-                ? "当前远程书库不支持全书检索，请使用全库全文检索。"
-                : "当前远程书库未提供全文检索。");
+            Report("当前远程书库未提供全文检索。");
             return;
         }
 
@@ -3875,6 +3897,38 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task OpenNewItemEditorAsync()
     {
+        if (IsRemoteSession)
+        {
+            int generation = LibraryGeneration;
+            ILibraryUseCases useCases = await UseCasesAsync();
+            string? title = await Dialogs.ShowDialogAsync<string?>(
+                new TagNamePromptDialogViewModel("新建题录", "题录标题：", "创建"));
+            if (string.IsNullOrWhiteSpace(title) || !IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                return;
+            }
+
+            Result<ItemMetadata> created = await useCases.ItemLifecycle.CreateItemAsync("general", title.Trim());
+            if (!IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                return;
+            }
+
+            if (created.IsFailure)
+            {
+                ReportError($"创建题录失败：{created.ErrorMessage}");
+                return;
+            }
+
+            await Shell.RefreshItemsAsync();
+            if (IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                await EditItemByIdAsync(created.Value.ItemId.ToString());
+            }
+
+            return;
+        }
+
         string tabId = $"ItemEditor_New_{Guid.NewGuid()}";
         await ActivateTabAsync(WorkspaceTabKind.ItemEditor, tabId, "新建题录", "Pencil", true,
             () => new ItemEditorViewModel(this));
@@ -4123,14 +4177,48 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task ImportBiblatexBatchAsync()
     {
+        int generation = LibraryGeneration;
         string? path = await FilePicker.OpenFileAsync("选择 BibLaTeX 文件", "BibLaTeX", ["*.bib"]);
-        if (string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(path) || generation != LibraryGeneration)
         {
             return;
         }
 
+        if (IsRemoteSession)
+        {
+            ILibraryUseCases useCases = await UseCasesAsync();
+            string text = await File.ReadAllTextAsync(path);
+            if (!IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                return;
+            }
+
+            Result<LibraryBiblatexImportTextResult> imported =
+                await useCases.ItemLifecycle.ImportBiblatexTextAsync(text);
+            if (!IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                return;
+            }
+
+            if (imported.IsFailure)
+            {
+                ReportError($"BibLaTeX 批量导入失败：{imported.ErrorMessage}");
+                return;
+            }
+
+            LibraryBiblatexImportTextResult summary = imported.Value;
+            Report(
+                $"BibLaTeX 导入完成：新建 {summary.CreatedCount} 条，更新 {summary.UpdatedCount} 条，跳过 {summary.SkippedCount} 条。");
+            await Shell.RefreshItemsAsync();
+            if (IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                await RefreshOpenItemEditorsAsync(summary.AffectedItemIds, null);
+            }
+
+            return;
+        }
+
         HostServices services = await ServicesAsync();
-        int generation = LibraryGeneration;
         LibraryImportOrchestrator orchestrator = await ImportOrchestratorAsync();
         Result<BiblatexImportApplyResult?> result =
             await Task.Run(() => orchestrator.ImportBiblatexFileAsync(path, services.LifetimeToken));
@@ -4165,10 +4253,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        HostServices services = await ServicesAsync();
         int generation = LibraryGeneration;
-        Result<string> text = await Task.Run(() => services.BiblatexImport.ExportItemsAsync(ids));
-        if (!IsCurrentLibraryContext(services, generation))
+        Result<string>? text = await GetBiblatexAsync(ids, generation);
+        if (text is null)
         {
             return;
         }
@@ -4184,7 +4271,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ids.Count == 1 ? "export.bib" : "export-batch.bib",
             "BibLaTeX",
             ["*.bib"]);
-        if (string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(path) || generation != LibraryGeneration)
         {
             return;
         }
@@ -4202,10 +4289,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        HostServices services = await ServicesAsync();
         int generation = LibraryGeneration;
-        Result<string> text = await Task.Run(() => services.BiblatexImport.ExportItemsAsync(ids));
-        if (!IsCurrentLibraryContext(services, generation))
+        Result<string>? text = await GetBiblatexAsync(ids, generation);
+        if (text is null)
         {
             return;
         }
@@ -4218,6 +4304,90 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Clipboard.SetTextAsync(text.Value);
         Report($"已复制 {ids.Count} 条 BibLaTeX 到剪贴板。");
+    }
+
+    private async Task<Result<string>?> GetBiblatexAsync(IReadOnlyList<ItemId> ids, int generation)
+    {
+        if (IsRemoteSession)
+        {
+            ILibraryUseCases useCases = await UseCasesAsync();
+            Result<string> text = await useCases.ItemLifecycle.ExportBiblatexAsync(ids);
+            return IsCurrentSnapshotUseCases(useCases, generation) ? text : null;
+        }
+
+        HostServices services = await ServicesAsync();
+        Result<string> exported = await Task.Run(() => services.BiblatexImport.ExportItemsAsync(ids));
+        return IsCurrentLibraryContext(services, generation) ? exported : null;
+    }
+
+    private async Task RunRemoteFullTranslationAsync()
+    {
+        if (!Shell.IsSearchSelectionActive && !Shell.Sidebar.IsActiveSelected)
+        {
+            Report("请选择可翻译的活动题录。");
+            return;
+        }
+
+        string?[] selectedDocuments = Shell.HasBatchSelection
+            ? Shell.SelectedItems.Select(item => item.DocumentInstanceId).ToArray()
+            : [Shell.SelectedItem?.DocumentInstanceId];
+        DocumentInstanceId[] documents = selectedDocuments.Where(id => Guid.TryParse(id, out _))
+            .Select(id => DocumentInstanceId.Parse(id!)).Distinct().ToArray();
+        if (documents.Length == 0)
+        {
+            Report("所选内容没有可翻译的文档。");
+            return;
+        }
+
+        int generation = LibraryGeneration;
+        ILibraryUseCases useCases = await UseCasesAsync();
+        LibraryFullTranslationEnqueueResult? first = null;
+        int started = 0;
+        string? error = null;
+        foreach (DocumentInstanceId document in documents)
+        {
+            Result<LibraryFullTranslationEnqueueResult> result =
+                await useCases.ItemLifecycle.StartFullTranslationAsync(document);
+            if (!IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                return;
+            }
+
+            if (result.IsSuccess)
+            {
+                first ??= result.Value;
+                started++;
+            }
+            else
+            {
+                error ??= result.ErrorMessage ?? result.ErrorCode ?? "未知错误";
+            }
+        }
+
+        if (first is not null && useCases.Capabilities.OcrQueue)
+        {
+            OcrQueue.FocusedTaskId = first.TaskId.ToString();
+            OcrQueue.SelectedTaskTabIndex =
+                first.Status == nameof(Patchouli.Core.Translation.TranslationRunLifecycle.Running)
+                    ? 0
+                    : 1;
+            OcrQueue.SelectedTaskType = "全部任务";
+            await OpenOcrQueueAsync();
+        }
+
+        if (!IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (error is null)
+        {
+            Report($"已启动 {started} 个文档的全文翻译。");
+        }
+        else
+        {
+            ReportError($"全文翻译已启动 {started} 个文档，失败 {documents.Length - started} 个：{error}");
+        }
     }
 
     private IReadOnlyList<ItemId> GetSelectedItemIds()
@@ -4417,5 +4587,107 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return fullPath.EndsWith(Path.DirectorySeparatorChar)
             ? fullPath
             : fullPath + Path.DirectorySeparatorChar;
+    }
+}
+
+public sealed partial class PdfWorkspaceViewModel
+{
+    internal void UseRemoteBookSearch()
+    {
+        _runBookSearchCommand = new AsyncCommand(RunRemoteBookSearchAsync);
+    }
+
+    private async Task RunRemoteBookSearchAsync()
+    {
+        using IDisposable? operation = EnterOperation();
+        if (operation is null)
+        {
+            return;
+        }
+
+        ResetBookSearchState();
+        string query = BookSearchQuery.Trim();
+        if (query.Length == 0)
+        {
+            BookSearchStatusText = "请输入搜索词。";
+            return;
+        }
+
+        if (!TryGetDocumentInstanceId(out DocumentInstanceId documentId))
+        {
+            BookSearchStatusText = "当前题录没有可搜索的文档。";
+            return;
+        }
+
+        int generation = Volatile.Read(ref _bookSearchGeneration);
+        int libraryGeneration = _main.LibraryGeneration;
+        CancellationToken token = ReplaceBookSearchCancellation().Token;
+        IsBookSearchRunning = true;
+        BookSearchStatusText = "正在搜索全书…";
+        try
+        {
+            ILibraryUseCases useCases = await _main.UseCasesAsync();
+            if (!_main.IsCurrentSnapshotUseCases(useCases, libraryGeneration))
+            {
+                return;
+            }
+
+            List<BookSearchResultViewModel> matches = new();
+            string? cursor = null;
+            string indexStatus;
+            int matchedPages = 0;
+            do
+            {
+                Result<LibrarySearchPage> page = await useCases.Search.SearchAsync(
+                    new LibraryFullTextSearchRequest(query, documentId, BookSearchPageSize, cursor), token);
+                token.ThrowIfCancellationRequested();
+                if (!_main.IsCurrentSnapshotUseCases(useCases, libraryGeneration) ||
+                    generation != Volatile.Read(ref _bookSearchGeneration) ||
+                    !TryGetDocumentInstanceId(out DocumentInstanceId current) || current != documentId)
+                {
+                    return;
+                }
+
+                if (page.IsFailure)
+                {
+                    BookSearchStatusText = $"全书搜索失败：{page.ErrorMessage}";
+                    Status = BookSearchStatusText;
+                    return;
+                }
+
+                matchedPages += page.Value.Results.Count;
+                foreach (SearchPageResult hit in page.Value.Results)
+                {
+                    foreach (SearchMatchedUnit unit in hit.MatchedUnits.Where(unit => unit.IsMatch))
+                    {
+                        SearchMatchedUnitViewModel row = new(unit.UnitId.ToString(), unit.Text, unit.BoxType,
+                            unit.Ordinal, true, hit.DocumentInstanceId, hit.PageIndex, unit.BoxId, unit.TreeRevisionId);
+                        matches.Add(new BookSearchResultViewModel(row, query, hit.PageLabel, matches.Count));
+                    }
+                }
+
+                cursor = page.Value.NextCursor;
+                indexStatus = page.Value.IndexStatus;
+            } while (cursor is not null);
+
+            ReplaceBookSearchResults(matches);
+            BookSearchStatusText = matches.Count == 0 ? "没有命中结果。" : $"{matches.Count} 处 · {matchedPages} 页";
+            if (indexStatus != SearchIndexStatusValue.Current)
+            {
+                BookSearchStatusText += $"（索引状态：{indexStatus}）";
+            }
+
+            Status = BookSearchStatusText;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (generation == Volatile.Read(ref _bookSearchGeneration))
+            {
+                IsBookSearchRunning = false;
+            }
+        }
     }
 }

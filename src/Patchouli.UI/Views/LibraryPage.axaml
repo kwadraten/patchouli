@@ -54,7 +54,6 @@
                     <TextBlock Classes="SidebarSectionHeader" Text="集合" VerticalAlignment="Center" />
                     <Button Grid.Column="1" Content="新建"
                             Command="{Binding Sidebar.CreateCollectionCommand}"
-                            IsEnabled="{Binding CanUseLocalLibrary}"
                             FontSize="11" Padding="8,2" />
                   </Grid>
                   <ListBox Classes="SidebarListBox"
@@ -254,7 +253,6 @@
                       IsEnabled="{Binding HasBatchSelection}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="取消批量获取元数据"
-                      IsEnabled="{Binding CanUseLocalLibrary}"
                       Command="{Binding CancelMetadataBatchCommand}">
               <MenuItem.IsVisible>
                 <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
@@ -263,8 +261,7 @@
                 </MultiBinding>
               </MenuItem.IsVisible>
             </MenuItem>
-            <MenuItem Header="文献加工" IsVisible="{Binding Sidebar.IsActiveSelected}"
-                      IsEnabled="{Binding CanUseLocalLibrary}">
+            <MenuItem Header="文献加工" IsVisible="{Binding Sidebar.IsActiveSelected}">
               <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
                         IsVisible="{Binding Sidebar.IsActiveSelected}" />
               <MenuItem Header="全文翻译" Command="{Binding StartFullTranslationCommand}"
@@ -272,14 +269,9 @@
                         ToolTip.Tip="翻译所选题录主文档的全部页面" />
             </MenuItem>
             <MenuItem Header="添加到集合" IsVisible="{Binding Sidebar.IsActiveSelected}"
+                      IsEnabled="{Binding HasCollections}"
                       ItemsSource="{Binding CollectionContextItems}"
                       x:CompileBindings="False">
-              <MenuItem.IsEnabled>
-                <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
-                  <Binding Path="CanUseLocalLibrary" />
-                  <Binding Path="HasCollections" />
-                </MultiBinding>
-              </MenuItem.IsEnabled>
               <MenuItem.ItemTemplate>
                 <DataTemplate x:DataType="vm:CollectionListItemViewModel">
                   <TextBlock Text="{Binding Name}" />
@@ -305,13 +297,10 @@
             <MenuItem Header="{Binding CopyCslBibliographyDescriptor.Label}"
                       Command="{Binding CopyCslBibliographyDescriptor}"
                       ToolTip.Tip="{Binding CopyCslBibliographyDescriptor.DisabledReason}"
-                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding ExportBiblatexDescriptor.Label}" Command="{Binding ExportBiblatexDescriptor}"
-                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding CopyBiblatexDescriptor.Label}" Command="{Binding CopyBiblatexDescriptor}"
-                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="删除" Command="{Binding DeleteSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
@@ -326,7 +315,6 @@
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding ImportBiblatexBatchDescriptor.Label}"
                       Command="{Binding ImportBiblatexBatchDescriptor}"
-                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="检测重复题录"
                       Command="{Binding DetectDuplicatesCommand}"

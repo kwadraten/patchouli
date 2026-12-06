@@ -100,10 +100,10 @@ public sealed class LibraryPageRemoteInteractionTests(AvaloniaSharedSessionFixtu
                 Assert.Same(shell.ShowReadingCommand, open.Command);
                 Assert.True(edit.IsEffectivelyEnabled);
                 Assert.False(open.IsEffectivelyEnabled);
-                Assert.False(MenuEntry(menu, "删除").IsEffectivelyEnabled);
+                Assert.True(MenuEntry(menu, "删除").IsEffectivelyEnabled);
                 Assert.False(MenuEntry(menu, "永久删除（含本地文件）").IsEffectivelyEnabled);
-                Assert.False(MenuEntry(menu, "添加到集合").IsEffectivelyEnabled);
-                Assert.False(MenuEntry(menu, shell.CopyCslBibliographyDescriptor.Label).IsEffectivelyEnabled);
+                Assert.True(MenuEntry(menu, "添加到集合").IsEffectivelyEnabled);
+                Assert.True(MenuEntry(menu, shell.CopyCslBibliographyDescriptor.Label).IsEffectivelyEnabled);
 
                 MenuItem copy = MenuEntry(menu, "复制题录链接");
                 Assert.True(copy.IsEffectivelyEnabled);
