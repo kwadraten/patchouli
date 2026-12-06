@@ -1,87 +1,70 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Patchouli.UI.ViewModels"
-        xmlns:lucide="using:Patchouli.Lucide.Avalonia"
         x:Class="Patchouli.UI.Views.RemoteLibraryDialog"
         x:DataType="vm:RemoteLibraryViewModel"
-        Title="远程书库"
+        Title="连接远程书库"
         Icon="/Assets/AppIcon.ico"
-        Width="640"
+        Width="480"
         SizeToContent="Height"
-        MinWidth="560"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
         ShowInTaskbar="False"
         Background="{DynamicResource SurfaceBrush}">
 
-  <Border Margin="1" Padding="20" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
-          CornerRadius="8">
-    <StackPanel Spacing="16">
-      <ContentControl Content="{Binding Sharing}">
-        <ContentControl.ContentTemplate>
-          <DataTemplate x:DataType="vm:CatalogSharingViewModel">
-            <Border BorderThickness="1" BorderBrush="{DynamicResource OutlineVariantBrush}"
-                    Background="{DynamicResource SurfaceContainerLowestBrush}" CornerRadius="8" Padding="14">
-              <StackPanel Spacing="10">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <lucide:Lucide Icon="Share2" Width="16" Height="16"
-                                 StrokeBrush="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" />
-                  <TextBlock Text="共享本机书库" FontSize="15" FontWeight="SemiBold"
-                             Foreground="{DynamicResource OnSurfaceBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
-                  <CheckBox Content="启用共享" IsChecked="{Binding Enabled, Mode=OneWay}"
-                            Command="{Binding ToggleCommand}" VerticalAlignment="Center" />
-                  <TextBlock Text="端口" VerticalAlignment="Center"
-                             Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                  <NumericUpDown Width="96" Minimum="1" Maximum="65535" Value="{Binding Port}"
-                                 IsEnabled="{Binding !Enabled}" />
-                  <Button Content="签发 15 分钟凭据" Command="{Binding IssueCommand}" />
-                  <Button Content="撤销凭据" Command="{Binding RevokeCommand}" />
-                  <Button Content="刷新" Command="{Binding RefreshCommand}" />
-                </WrapPanel>
-                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasSecret}">
-                  <TextBox x:Name="IssuedCredentialTextBox" IsReadOnly="True" Text="{Binding IssuedSecret}"
-                           ToolTip.Tip="仅显示一次；刷新或关闭后无法再次显示。" />
-                  <Button Grid.Column="1" Content="复制" Command="{Binding CopyCommand}" Margin="8,0,0,0" />
-                </Grid>
-                <TextBlock Text="{Binding ExpiresLabel}" FontSize="12"
-                           Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                           IsVisible="{Binding ExpiresLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <TextBlock Text="{Binding StatusText}" FontSize="12" TextWrapping="Wrap"
-                           Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                           IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-              </StackPanel>
-            </Border>
-          </DataTemplate>
-        </ContentControl.ContentTemplate>
-      </ContentControl>
+  <StackPanel Margin="20" Spacing="16">
+    <StackPanel Orientation="Horizontal" Spacing="16" IsEnabled="{Binding !IsBusy}">
+      <RadioButton Content="SSH 连接" GroupName="RemoteConnectionMode"
+                   IsChecked="{Binding IsSshMode, Mode=OneWay}" Click="OnSshModeClick" />
+      <RadioButton Content="手动连接" GroupName="RemoteConnectionMode"
+                   IsChecked="{Binding IsManualMode, Mode=OneWay}" Click="OnManualModeClick" />
+    </StackPanel>
 
-      <Border BorderThickness="1" BorderBrush="{DynamicResource OutlineVariantBrush}"
-              Background="{DynamicResource SurfaceContainerLowestBrush}" CornerRadius="8" Padding="14">
-        <StackPanel Spacing="10">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <lucide:Lucide Icon="Network" Width="16" Height="16"
-                           StrokeBrush="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="连接远程书库" FontSize="15" FontWeight="SemiBold"
-                       Foreground="{DynamicResource OnSurfaceBrush}" VerticalAlignment="Center" />
+    <StackPanel Spacing="12" IsVisible="{Binding IsSshMode}" IsEnabled="{Binding !IsBusy}">
+      <StackPanel Spacing="4">
+        <TextBlock Text="SSH 主机" />
+        <TextBox AutomationProperties.Name="SSH 主机" PlaceholderText="user@host 或 SSH 配置别名"
+                 Text="{Binding SshTarget}" />
+      </StackPanel>
+      <Expander Header="高级选项" HorizontalAlignment="Stretch">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="4">
+            <TextBlock Text="远端程序路径" />
+            <TextBox AutomationProperties.Name="远端程序路径" PlaceholderText="Patchouli.UI"
+                     Text="{Binding SshRemoteExecutable}" />
           </StackPanel>
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-            <TextBox Grid.Column="0" PlaceholderText="本机隧道端点（如 http://127.0.0.1:4537）"
-                     Text="{Binding Endpoint}" />
-            <TextBox Grid.Column="1" PlaceholderText="访问凭据" PasswordChar="●"
-                     Text="{Binding Credential}" />
-          </Grid>
-          <TextBlock Text="{Binding Status}" FontSize="12" TextWrapping="Wrap"
-                     Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                     IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <StackPanel Spacing="4">
+            <TextBlock Text="远端数据库路径" />
+            <TextBox AutomationProperties.Name="远端数据库路径" PlaceholderText="使用远端默认书库"
+                     Text="{Binding SshRemoteDatabase}" />
+          </StackPanel>
         </StackPanel>
-      </Border>
+      </Expander>
+    </StackPanel>
 
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-        <Button Content="关闭" Command="{Binding CloseCommand}" />
-        <Button Content="连接" Classes="Primary" Command="{Binding ConnectCommand}" />
+    <StackPanel Spacing="12" IsVisible="{Binding IsManualMode}" IsEnabled="{Binding !IsBusy}">
+      <StackPanel Spacing="4">
+        <TextBlock Text="本机隧道端点" />
+        <TextBox AutomationProperties.Name="本机隧道端点" PlaceholderText="http://127.0.0.1:4537"
+                 Text="{Binding Endpoint}" />
+      </StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Text="访问凭据" />
+        <TextBox AutomationProperties.Name="访问凭据" PasswordChar="●" Text="{Binding Credential}" />
       </StackPanel>
     </StackPanel>
-  </Border>
+
+    <TextBlock Text="{Binding Status}" FontSize="12" TextWrapping="Wrap"
+               Foreground="{DynamicResource OnSurfaceVariantBrush}"
+               IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <Button Content="断开并返回本机" Command="{Binding DisconnectCommand}"
+              IsVisible="{Binding IsConnectedRemote}" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Content="关闭" Command="{Binding CloseCommand}" />
+        <Button Content="连接" Classes="Primary" IsDefault="True" Command="{Binding ActiveConnectCommand}" />
+      </StackPanel>
+    </Grid>
+  </StackPanel>
 </Window>

@@ -1,5 +1,5 @@
-using System;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.Views;
@@ -11,15 +11,59 @@ public partial class RemoteLibraryDialog : Window
         InitializeComponent();
         DialogCloseBinding.Bind<RemoteLibraryViewModel, bool>(
             this, static (viewModel, close) => viewModel.RequestClose = close);
-        Closed += OnClosed;
     }
 
-    private void OnClosed(object? sender, EventArgs e)
+    protected override void OnOpened(EventArgs e)
     {
-        Closed -= OnClosed;
+        base.OnOpened(e);
+        if (DataContext is RemoteLibraryViewModel viewModel &&
+            Owner is Window { DataContext: MainWindowViewModel main })
+        {
+            viewModel.SetDialogSessionActions(() => ReturnToLocalAsync(main), () => main.IsRemoteSession);
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
         if (DataContext is RemoteLibraryViewModel viewModel)
         {
-            viewModel.Sharing.ClearSecret();
+            viewModel.CancelPendingSshConnection();
+            viewModel.Credential = "";
+            viewModel.SetDialogSessionActions(null, null);
         }
+
+        base.OnClosed(e);
+    }
+
+    private void OnSshModeClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is RemoteLibraryViewModel viewModel)
+        {
+            viewModel.IsSshMode = true;
+        }
+    }
+
+    private void OnManualModeClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is RemoteLibraryViewModel viewModel)
+        {
+            viewModel.IsSshMode = false;
+        }
+    }
+
+    private static async Task ReturnToLocalAsync(MainWindowViewModel main)
+    {
+        if (main.HasDirtySettings)
+        {
+            throw new InvalidOperationException("请先保存或放弃未保存的设置。");
+        }
+
+        await main.OpenDatabaseCommand.ExecuteAsync();
+        if (!main.HasOpenRuntimeDatabase)
+        {
+            throw new InvalidOperationException("无法打开本机书库。");
+        }
+
+        await main.Shell.RefreshAsync();
     }
 }
