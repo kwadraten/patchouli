@@ -42,6 +42,7 @@ using Patchouli.Host.Import;
 using Patchouli.Host.Mcp;
 using Patchouli.Host.Watching;
 using Patchouli.UseCases;
+using Patchouli.UseCases.Search;
 using System.Reactive;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
@@ -105,6 +106,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     // Runtime ownership and lazy view construction use explicit lifecycle notifications.
     [ExcludeFromDerivedGeneration] public bool IsRemoteSession => _remoteSession is not null;
+
+    [ExcludeFromDerivedGeneration]
+    private bool CanOpenItemEditor => _remoteSession is not { } remote || LibraryDataDelivery.ItemRead(remote.UseCases);
+
+    [ExcludeFromDerivedGeneration]
+    internal bool CanOpenDocument => _remoteSession is not { } remote || remote.UseCases.Capabilities.DocumentMedia;
 
     [ExcludeFromDerivedGeneration]
     public RemoteLibraryViewModel RemoteLibrary => _remoteLibrary ??= new RemoteLibraryViewModel(
@@ -490,10 +497,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     [ExcludeFromDerivedGeneration] public bool IsToolbarSettingsSearch => ToolbarSearchMode.Mode == SearchMode.Settings;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSelectToolbarSearchMode))]
     private void SelectToolbarSearchMode(SearchModeOption mode)
     {
-        if (mode.Mode == SearchMode.DocumentFullText && !IsToolbarDocumentSearchAvailable)
+        if (mode.Mode == SearchMode.DocumentFullText && (!IsToolbarDocumentSearchAvailable || IsRemoteSession))
         {
             return;
         }
@@ -507,11 +514,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ToolbarSearchMode = mode;
     }
 
+    private bool CanSelectToolbarSearchMode(SearchModeOption? mode)
+    {
+        return mode is not null && (mode.Mode != SearchMode.DocumentFullText || !IsRemoteSession);
+    }
+
     partial void OnToolbarSearchModeChanged(SearchModeOption value)
     {
+        if (IsRemoteSession)
+        {
+            RunToolbarSearchCommand?.NotifyCanExecuteChanged();
+        }
+
         if (value.Mode is SearchMode.DocumentFullText)
         {
             IsToolbarSearchFilterOpen = false;
+            if (IsRemoteSession && IsToolbarSearchPageAware)
+            {
+                ToolbarSearchMode = SearchPageAwareness.ModeOptions[1];
+                return;
+            }
         }
 
         if (value.Mode is SearchMode.Settings)
@@ -1106,9 +1128,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         CompleteFirstRunCommand = new AsyncCommand(CompleteFirstRunAsync);
         ShowLibraryCommand = new AsyncCommand(ShowLibraryAsync);
-        ShowReadingCommand = new AsyncCommand(ShowReadingAsync);
-        RunToolbarSearchCommand = new AsyncCommand(RunToolbarSearchAsync);
-        LoadToolbarSearchFiltersCommand = new AsyncCommand(() => SearchFilters.LoadOptionsAsync());
+        ShowReadingCommand = new AsyncCommand(ShowReadingAsync, () => !IsRemoteSession ||
+                                                                      (CanOpenDocument &&
+                                                                       !string.IsNullOrWhiteSpace(Shell.SelectedItem
+                                                                           ?.DocumentInstanceId)));
+        RunToolbarSearchCommand = new AsyncCommand(RunToolbarSearchAsync, () => CanRunToolbarSearch() ||
+            (_settings.Ui.ParseVirtualLinksInSearchBar &&
+             PatchouliUriNavigationParser.ParseInput(ToolbarSearchQuery).HasProtocolPrefix));
+        LoadToolbarSearchFiltersCommand = new AsyncCommand(
+            () => IsRemoteSession ? Task.CompletedTask : SearchFilters.LoadOptionsAsync(), () => !IsRemoteSession);
         OpenSettingsCommand = new AsyncCommand(() => OpenSettingsAsync("appearance"));
         OpenSearchRewriteSettingsCommand = new AsyncCommand(OpenSearchRewriteSettingsAsync);
         OpenProcessingSettingsCommand = new AsyncCommand(() => OpenSettingsAsync("import"));
@@ -1142,8 +1170,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ExportBiblatexCommand = new AsyncCommand(ExportBiblatexAsync);
         CopyBiblatexCommand = new AsyncCommand(CopyBiblatexAsync);
         CreateItemMenuCommand = new AsyncCommand(OpenNewItemEditorAsync);
-        OpenItemEditorCommand = new AsyncCommand(OpenItemEditorTabAsync);
-        EditSelectedItemCommand = new AsyncCommand(EditSelectedItemAsync, () => Shell.SelectedItem is not null);
+        OpenItemEditorCommand = new AsyncCommand(OpenItemEditorTabAsync, () => CanOpenItemEditor);
+        EditSelectedItemCommand = new AsyncCommand(EditSelectedItemAsync, CanEditSelectedItem);
         DetectDuplicateItemsCommand =
             new AsyncCommand(() => Shell.DetectDuplicatesAsync(), () => HasOpenRuntimeDatabase);
         RunSelectedItemOcrCommand = new AsyncCommand(RunSelectedItemOcrAsync, () => Shell.SelectedItem is not null);
@@ -1179,6 +1207,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IDisposable shellCommandSub = shellChanges.ObserveOn(_uiScheduler).Subscribe(_ =>
         {
             EditSelectedItemCommand?.NotifyCanExecuteChanged();
+            if (IsRemoteSession)
+            {
+                ShowReadingCommand?.NotifyCanExecuteChanged();
+            }
+
             ExportItemCommand?.NotifyCanExecuteChanged();
             RunSelectedItemOcrCommand?.NotifyCanExecuteChanged();
             CopyCslBibliographyCommand?.NotifyCanExecuteChanged();
@@ -1298,7 +1331,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (IsRemoteSession)
         {
             throw new OperationCanceledException(
-                "capability_unavailable: this remote session provides Catalog browsing only.");
+                "capability_unavailable: local Library services are unavailable in a remote session.");
         }
 
         if (Volatile.Read(ref _librarySwitchInProgress) != 0)
@@ -1724,9 +1757,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ILibrarySessionHandle? remote = _remoteSession;
         _session = null;
         _remoteSession = null;
+        if (remote is not null)
+        {
+            PropertyChanged -= OnRemoteToolbarQueryChanged;
+        }
+
         _remoteLibrary?.Detach();
-        Raise(nameof(IsRemoteSession));
-        Shell.NotifyRemoteContextChanged();
+        NotifyRemoteContextChanged(remote is not null);
         if (session is not null)
         {
             if (preserveManualDrafts)
@@ -1742,6 +1779,31 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (remote is not null)
         {
             await remote.DisposeAsync();
+        }
+    }
+
+    private void NotifyRemoteContextChanged(bool invalidateRemoteCommands)
+    {
+        Raise(nameof(IsRemoteSession));
+        Shell.NotifyRemoteContextChanged();
+        if (!invalidateRemoteCommands)
+        {
+            return;
+        }
+
+        OpenItemEditorCommand.NotifyCanExecuteChanged();
+        EditSelectedItemCommand.NotifyCanExecuteChanged();
+        ShowReadingCommand.NotifyCanExecuteChanged();
+        RunToolbarSearchCommand.NotifyCanExecuteChanged();
+        LoadToolbarSearchFiltersCommand.NotifyCanExecuteChanged();
+        SelectToolbarSearchModeCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnRemoteToolbarQueryChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ToolbarSearchQuery) && !CanRunToolbarSearch())
+        {
+            RunToolbarSearchCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -3149,8 +3211,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public void RefreshItemWorkspaceTabTitles(string itemId, string itemTitle, ViewModelBase? editorContent = null)
     {
-        WorkspaceTabViewModel? pdfTab = Workspace.Find($"PdfWorkspace_{itemId}");
-        if (pdfTab is not null)
+        if (IsRemoteSession)
+        {
+            foreach (WorkspaceTabViewModel tab in OpenTabs)
+            {
+                if (tab.Content is PdfWorkspaceViewModel pdf && pdf.Item.ItemId == itemId)
+                {
+                    tab.Title = BuildItemWorkspaceTabTitle("PDF 工作台", itemTitle);
+                }
+            }
+        }
+        else if (Workspace.Find($"PdfWorkspace_{itemId}") is { } pdfTab)
         {
             pdfTab.Title = BuildItemWorkspaceTabTitle("PDF 工作台", itemTitle);
         }
@@ -3307,8 +3378,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             Shell.ClearForRemoteSession();
-            Raise(nameof(IsRemoteSession));
-            Shell.NotifyRemoteContextChanged();
+            IsFirstRunVisible = false;
+            PropertyChanged += OnRemoteToolbarQueryChanged;
+            NotifyRemoteContextChanged(true);
             EnsureSessionChangeNotifications(_remoteSession.UseCases).Observe("session-changes", "remote-subscribe");
             if (_autoStartMcpServer)
             {
@@ -3365,15 +3437,47 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async Task ShowReadingAsync(LibraryItemViewModel item)
     {
+        if (!CanOpenDocument)
+        {
+            Report("当前远程书库未提供 PDF 预览。");
+            return;
+        }
+
+        if (IsRemoteSession && string.IsNullOrWhiteSpace(item.DocumentInstanceId))
+        {
+            Report("该题录没有可预览的 PDF 文件。");
+            return;
+        }
+
         string tabId = $"PdfWorkspace_{item.ItemId}";
+        if (IsRemoteSession)
+        {
+            tabId += $"_{item.DocumentInstanceId}";
+        }
+
         string title = BuildItemWorkspaceTabTitle("PDF 工作台", item.Title ?? item.FileName);
         await ActivateTabAsync(WorkspaceTabKind.PdfWorkspace, tabId, title, "FolderOpen", true,
             () => new PdfWorkspaceViewModel(this, item));
 
-        if (ActiveTab?.Content is PdfWorkspaceViewModel pdf && !pdf.HasImage)
+        if (ActiveTab is { Content: PdfWorkspaceViewModel pdf } tab && tab.TabId == tabId && !pdf.HasImage)
         {
             await pdf.LoadAsync();
         }
+    }
+
+    private bool CanRunToolbarSearch()
+    {
+        if (_remoteSession is not { } remote)
+        {
+            return true;
+        }
+
+        return ToolbarSearchMode.Mode switch
+        {
+            SearchMode.FullText => remote.UseCases.Capabilities.Search,
+            SearchMode.DocumentFullText => false,
+            _ => true
+        };
     }
 
     private async Task RunToolbarSearchAsync()
@@ -3398,6 +3502,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (ToolbarSearchMode.Mode == SearchMode.Settings)
         {
             await RunSettingsSearchAsync();
+            return;
+        }
+
+        if (!CanRunToolbarSearch())
+        {
+            Report(ToolbarSearchMode.Mode == SearchMode.DocumentFullText
+                ? "当前远程书库不支持全书检索，请使用全库全文检索。"
+                : "当前远程书库未提供全文检索。");
             return;
         }
 
@@ -3463,6 +3575,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 await NavigateToTextUriAsync(target);
                 return;
             case PatchouliNavigationKind.CslStyle:
+                if (IsRemoteSession)
+                {
+                    Report("当前远程书库未提供 CSL 样式管理。");
+                    return;
+                }
+
                 await OpenCslStyleManagerAsync();
                 Report($"已打开 CSL 样式管理：{target.ResourceId}");
                 return;
@@ -3474,6 +3592,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task NavigateToItemUriAsync(PatchouliNavigationTarget target)
     {
+        if (IsRemoteSession)
+        {
+            await EditItemByIdAsync(target.ResourceId);
+            return;
+        }
+
         HostServices services = await ServicesAsync();
         int generation = LibraryGeneration;
         ItemId itemId = ItemId.Parse(target.ResourceId);
@@ -3503,9 +3627,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task NavigateToTextUriAsync(PatchouliNavigationTarget target)
     {
-        HostServices services = await ServicesAsync();
-        await Shell.RefreshItemsAsync();
+        if (!CanOpenDocument)
+        {
+            Report("当前远程书库未提供 PDF 预览。");
+            return;
+        }
+
+        int generation = LibraryGeneration;
+        HostServices? services = null;
+        if (!IsRemoteSession)
+        {
+            services = await ServicesAsync();
+            await Shell.RefreshItemsAsync();
+        }
+
         LibraryItemViewModel? item = await Shell.ResolveDocumentItemAsync(target.ResourceId);
+        if (services is null && generation != LibraryGeneration)
+        {
+            return;
+        }
+
         if (item is null)
         {
             ReportError($"文档或其关联题录不可用：{target.CanonicalUri}");
@@ -3514,28 +3655,59 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         Shell.SelectedItem = item;
         await ShowReadingAsync(item);
-        if (ActiveTab?.Content is not PdfWorkspaceViewModel pdf)
+        if ((services is null && generation != LibraryGeneration) ||
+            ActiveTab?.Content is not PdfWorkspaceViewModel pdf ||
+            !string.Equals(pdf.Item.DocumentInstanceId, item.DocumentInstanceId, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         int pageIndex = target.PageIndex ?? 0;
-        await pdf.GoToPageAsync(pageIndex + 1);
+        if (services is not null || pdf.PageIndex != pageIndex)
+        {
+            await pdf.GoToPageAsync(pageIndex + 1);
+        }
+
+        if (services is null && (generation != LibraryGeneration || ActiveTab?.Content != pdf ||
+                                 !pdf.HasImage || pdf.PageIndex != pageIndex))
+        {
+            return;
+        }
+
         if (target.RevisionId is null && target.BoxId is null)
         {
             Report($"已打开文档第 {pageIndex + 1} 页。");
             return;
         }
 
-        int generation = LibraryGeneration;
-        Result<EvidencePageText> resolved = await Task.Run(() => services.VersionedEvidenceReader.GetBoxTextAsync(
-            DocumentInstanceId.Parse(target.ResourceId),
-            pageIndex + 1,
-            target.RevisionId,
-            target.BoxId));
-        if (!IsCurrentLibraryContext(services, generation))
+        Result<EvidencePageText> resolved;
+        DocumentInstanceId documentId = DocumentInstanceId.Parse(target.ResourceId);
+        if (services is { } localServices)
         {
-            return;
+            generation = LibraryGeneration;
+            resolved = await Task.Run(() => localServices.VersionedEvidenceReader.GetBoxTextAsync(documentId,
+                pageIndex + 1, target.RevisionId, target.BoxId));
+            if (!IsCurrentLibraryContext(localServices, generation))
+            {
+                return;
+            }
+        }
+        else
+        {
+            ILibraryUseCases useCases = await UseCasesAsync();
+            if (!useCases.Capabilities.Search)
+            {
+                Report("当前远程书库未提供版本化证据查询。");
+                return;
+            }
+
+            resolved = await useCases.Search.ResolveEvidenceAsync(new LibraryEvidenceRequest(documentId,
+                pageIndex + 1, target.RevisionId, target.BoxId));
+            if (!IsCurrentSnapshotUseCases(useCases, generation) || ActiveTab?.Content != pdf ||
+                pdf.PageIndex != pageIndex)
+            {
+                return;
+            }
         }
 
         if (resolved.IsFailure)
@@ -3567,20 +3739,45 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    public async Task EditItemByIdAsync(string itemId)
+    public Task EditItemByIdAsync(string itemId)
     {
+        return OpenExistingItemEditorAsync(itemId, "编辑题录");
+    }
+
+    private async Task OpenExistingItemEditorAsync(string itemId, string tabTitle)
+    {
+        if (!CanOpenItemEditor)
+        {
+            Report("当前远程书库未提供题录详情。");
+            return;
+        }
+
         string tabId = $"ItemEditor_{itemId}";
-        await ActivateTabAsync(WorkspaceTabKind.ItemEditor, tabId, "编辑题录", "Pencil", true,
+        await ActivateTabAsync(WorkspaceTabKind.ItemEditor, tabId, tabTitle, "Pencil", true,
             () => new ItemEditorViewModel(this));
-        if (ActiveTab?.Content is ItemEditorViewModel editor)
+        if (ActiveTab is { Content: ItemEditorViewModel editor } tab && tab.TabId == tabId)
         {
             await editor.LoadAsync(itemId);
         }
     }
 
+    private bool CanEditSelectedItem()
+    {
+        return Shell.SelectedItem is { } item && (!IsRemoteSession ||
+                                                  (CanOpenItemEditor && Shell.IsSingleSelectionOrNone &&
+                                                   (Shell.IsSearchSelectionActive || Shell.Sidebar.IsActiveSelected) &&
+                                                   Guid.TryParse(item.ItemId, out _)));
+    }
+
     private async Task EditSelectedItemAsync()
     {
-        if (!Shell.CanModifyLibraryItems)
+        if (!CanOpenItemEditor)
+        {
+            Report("当前远程书库未提供题录详情。");
+            return;
+        }
+
+        if (!Shell.IsSearchSelectionActive && !Shell.Sidebar.IsActiveSelected)
         {
             Report("回收站中的题录不可编辑。");
             return;
@@ -3593,24 +3790,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         LibraryItemViewModel? item = Shell.SelectedItem;
-        if (item is null)
+        if (item is null || (IsRemoteSession && !Guid.TryParse(item.ItemId, out _)))
         {
             Report("请先选择一个题录。");
             return;
         }
 
-        string tabId = $"ItemEditor_{item.ItemId}";
-        await ActivateTabAsync(WorkspaceTabKind.ItemEditor, tabId, BuildItemWorkspaceTabTitle("编辑题录", item.Title),
-            "Pencil", true, () => new ItemEditorViewModel(this));
-        if (ActiveTab?.Content is ItemEditorViewModel editor)
-        {
-            await editor.LoadAsync(item.ItemId);
-        }
+        await OpenExistingItemEditorAsync(item.ItemId, BuildItemWorkspaceTabTitle("编辑题录", item.Title));
     }
 
     private Task OpenItemEditorTabAsync()
     {
-        if (Workspace.ActivateKind(WorkspaceTabKind.ItemEditor))
+        if (CanOpenItemEditor && Workspace.ActivateKind(WorkspaceTabKind.ItemEditor))
         {
             return Task.CompletedTask;
         }

@@ -31,6 +31,7 @@ using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
 using Patchouli.UseCases;
 using Patchouli.UseCases.Catalog;
+using Patchouli.UseCases.Documents;
 using Patchouli.UseCases.ItemRead;
 using Patchouli.UseCases.Resources;
 
@@ -461,10 +462,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Raise(nameof(CanUseLocalLibrary));
         Raise(nameof(CanModifyLibraryItems));
         Raise(nameof(RescanFileSearchRootsCommand));
-        Raise(nameof(EditSelectedItemCommand));
         Raise(nameof(CreateItemMenuCommand));
         Raise(nameof(OpenCslStyleManagerCommand));
-        Raise(nameof(ShowReadingCommand));
         Raise(nameof(RunSelectedItemOcrCommand));
         Raise(nameof(StartFullTranslationCommand));
         foreach (AsyncCommand command in _localCommands)
@@ -617,9 +616,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public AsyncCommand RescanFileSearchRootsCommand =>
         CanUseLocalLibrary ? _main.RescanFileSearchRootsCommand : _unavailableLocalCommand;
 
-    [ExcludeFromDerivedGeneration]
-    public AsyncCommand EditSelectedItemCommand =>
-        CanUseLocalLibrary ? _main.EditSelectedItemCommand : _unavailableLocalCommand;
+    [ExcludeFromDerivedGeneration] public AsyncCommand EditSelectedItemCommand => _main.EditSelectedItemCommand;
 
     [ExcludeFromDerivedGeneration]
     public AsyncCommand CreateItemMenuCommand =>
@@ -637,9 +634,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ExcludeFromDerivedGeneration] public UiCommandDescriptor CopyBiblatexDescriptor => _main.CopyBiblatexDescriptor;
 
-    [ExcludeFromDerivedGeneration]
-    public AsyncCommand ShowReadingCommand =>
-        CanUseLocalLibrary ? _main.ShowReadingCommand : _unavailableLocalCommand;
+    [ExcludeFromDerivedGeneration] public AsyncCommand ShowReadingCommand => _main.ShowReadingCommand;
 
     [ExcludeFromDerivedGeneration]
     public AsyncCommand RunSelectedItemOcrCommand =>
@@ -2848,7 +2843,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     {
         if (!CanUseLocalLibrary)
         {
-            return null;
+            return await ResolveRemoteDocumentItemAsync(documentInstanceId);
         }
 
         HostServices services = await _main.ServicesAsync();
@@ -2903,6 +2898,41 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             RunOcrForItemAsync,
             EditMetadataForItemAsync,
             ViewPdfForItemAsync);
+    }
+
+    private async Task<LibraryItemViewModel?> ResolveRemoteDocumentItemAsync(string documentInstanceId)
+    {
+        if (!_main.CanOpenDocument)
+        {
+            return null;
+        }
+
+        LibraryItemViewModel? visibleItem = Items.FirstOrDefault(item =>
+            string.Equals(item.DocumentInstanceId, documentInstanceId, StringComparison.OrdinalIgnoreCase));
+        if (visibleItem is not null)
+        {
+            return visibleItem;
+        }
+
+        // Search results and virtual links can target documents outside the current catalog page.
+        int generation = _main.LibraryGeneration;
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
+        if (!LibraryDataDelivery.DocumentPageRead(useCases))
+        {
+            return null;
+        }
+
+        DocumentInstanceId documentId = DocumentInstanceId.Parse(documentInstanceId);
+        Result<DocumentPageNavigation> result = await useCases.DocumentPageRead.GetPagesAsync(documentId);
+        if (!_main.IsCurrentSnapshotUseCases(useCases, generation) || result.IsFailure ||
+            result.Value.ItemId is not { } itemId)
+        {
+            return null;
+        }
+
+        return new LibraryItemViewModel(itemId.ToString(), result.Value.Title ?? "", "", "", "", "", null,
+            documentInstanceId, null, "", "", result.Value.Pages.Count, 0, "not_indexed",
+            RunOcrForItemAsync, EditMetadataForItemAsync, ViewPdfForItemAsync);
     }
 
     private Task RefreshItemsOnUiThreadAsync()
@@ -3230,18 +3260,15 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     public Task EditMetadataForItemAsync(LibraryItemViewModel item)
     {
-        if (!RequireLocalLibrary())
-        {
-            return Task.CompletedTask;
-        }
-
         SelectedItem = item;
         return _main.EditSelectedItemCommand.ExecuteAsync();
     }
 
     public Task ViewPdfForItemAsync(LibraryItemViewModel item)
     {
-        return RunLocalActionAsync(() => _main.ShowReadingAsync(item));
+        return !CanUseLocalLibrary && string.IsNullOrWhiteSpace(item.DocumentInstanceId)
+            ? Task.CompletedTask
+            : _main.ShowReadingAsync(item);
     }
 
     private async Task DeleteSelectedItemsAsync()
