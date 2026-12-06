@@ -25,19 +25,14 @@ public sealed class DevicePdfWorkspaceOcrContractTests
     }
 
     [Fact]
-    public void Workspace_ocr_dependencies_are_limited_to_legacy_signatures()
+    public void Workspace_has_no_ocr_dependencies()
     {
         string workspace = typeof(PdfWorkspaceViewModel).FullName!;
         AssemblyDependencyScanner.Scan(typeof(PdfWorkspaceViewModel).Assembly.Location,
                 UiBusinessBoundaryTests.RestrictedAssemblies)
             .Where(edge => edge.Owner == workspace && edge.TargetAssembly == "Patchouli.Ocr")
             .Select(edge => edge.TargetType)
-            .Should().BeEquivalentTo(new[]
-            {
-                typeof(OcrRegionCandidate).FullName!,
-                typeof(PageRenderRequest).FullName!,
-                typeof(PdfPagePixelBufferLease).FullName!
-            });
+            .Should().BeEmpty();
     }
 
     [Fact]

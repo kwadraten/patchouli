@@ -46,6 +46,7 @@ using Patchouli.UI.ViewModels.Core;
 using Patchouli.UI.ViewModels.Dialogs;
 using Patchouli.UI.ViewModels.Editor;
 using Patchouli.UI.ViewModels.Settings;
+using Patchouli.UseCases.Ocr;
 using Patchouli.Host.Composition;
 
 namespace Patchouli.Tests;
@@ -160,10 +161,12 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
             ItemId.New().ToString(), "OCR item", "book", "", "", "", null, documentId.ToString(), null, "", "",
             0, 0, "not_indexed", _ => Task.CompletedTask, _ => Task.CompletedTask);
         vm.Shell.Items.Add(item);
-        OcrQueueTask task = new(
+        QueueTaskData task = new(
             OcrQueueTaskId.New(), LibraryId.New(), documentId, OcrPresetId.New(), [], OcrQueueTaskKind.Document,
             OcrEngineIds.MinerU, OcrAdapterKind.CloudApi, ProviderIds.MinerU, OcrQueuePriority.UserStartedDocument,
-            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, OcrQueueTaskState.Running, 0, 0, null, null, null, null);
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, OcrQueueTaskState.Running, 0, 0, null, null, null, null,
+            null, 0, 0, null, true,
+            null, OcrQueueSource.Unknown, null);
 
         vm.Shell.ApplyOcrQueueRunningState(task);
 
@@ -2114,7 +2117,7 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
     public void Queue_task_view_model_formats_page_recognition_progress()
     {
         OcrQueueTaskId taskId = OcrQueueTaskId.New();
-        OcrQueueTask task = new(
+        QueueTaskData task = new(
             taskId,
             LibraryId.New(),
             DocumentInstanceId.New(),
@@ -2133,8 +2136,16 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
             null,
             null,
             null,
+            null,
+            null,
+            0,
+            0,
+            null,
+            true,
+            null,
+            OcrQueueSource.Unknown,
             null);
-        OcrTaskProgressReport stage = new(taskId, OcrTaskStage.Recognizing, 0.5, "pages:1/2");
+        QueueStageData stage = new(taskId, OcrTaskStage.Recognizing, 0.5, "pages:1/2", null);
         OcrQueueTaskViewModel row = new(
             task,
             "NDL progress",

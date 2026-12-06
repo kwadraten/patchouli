@@ -1,6 +1,4 @@
-using Patchouli.Core.Ids;
 using Patchouli.Core.Library;
-using Patchouli.Ocr;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UseCases.Ocr;
 
@@ -10,19 +8,8 @@ public sealed partial class LibraryShellViewModel
 {
     public void ApplyOcrQueueRunningState(QueueTaskData task)
     {
-        ApplyOcrQueueRunningState(task.DocumentInstanceId);
-    }
-
-    // Compatibility for the library row state test that still passes a native task.
-    internal void ApplyOcrQueueRunningState(OcrQueueTask task)
-    {
-        ApplyOcrQueueRunningState(task.DocumentInstanceId);
-    }
-
-    private void ApplyOcrQueueRunningState(DocumentInstanceId documentId)
-    {
         LibraryItemViewModel? item = Items.FirstOrDefault(candidate =>
-            string.Equals(candidate.DocumentInstanceId, documentId.ToString(),
+            string.Equals(candidate.DocumentInstanceId, task.DocumentInstanceId.ToString(),
                 StringComparison.Ordinal));
         if (item is null)
         {

@@ -14,6 +14,7 @@ using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
 using Patchouli.UI.Views;
+using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.Tests;
 
@@ -177,10 +178,12 @@ public sealed class TaskQueueIssue50UiTests
     private static OcrQueueTaskViewModel CreateFailedRow(OcrQueueViewModel queue, string title, string error)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        OcrQueueTask task = new(OcrQueueTaskId.New(), LibraryId.New(), DocumentInstanceId.New(),
+        QueueTaskData task = new(OcrQueueTaskId.New(), LibraryId.New(), DocumentInstanceId.New(),
             OcrPresetId.New(), [PageId.New()], OcrQueueTaskKind.Pages, OcrEngineIds.NdlLite,
             OcrAdapterKind.LocalLibrary, null, OcrQueuePriority.UserStartedDocument, now, now,
-            OcrQueueTaskState.Failed, 1, 1, null, "test-error", error, null);
+            OcrQueueTaskState.Failed, 1, 1, null, "test-error", error, null,
+            null, 0, 0, null, true,
+            null, OcrQueueSource.Unknown, null);
         return new OcrQueueTaskViewModel(task, title, queue, null, null, now, now);
     }
 

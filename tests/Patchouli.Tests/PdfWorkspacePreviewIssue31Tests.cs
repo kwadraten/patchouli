@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -10,8 +11,10 @@ using Patchouli.Core.Results;
 using Patchouli.Ocr;
 using Patchouli.Performance;
 using Patchouli.UI;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
+using Patchouli.UseCases.Media;
 
 namespace Patchouli.Tests;
 
@@ -50,14 +53,14 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             await vm.ShowReadingAsync(item);
             PdfWorkspaceViewModel workspace = (PdfWorkspaceViewModel)vm.ActiveTab!.Content!;
 
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(SuccessLease(10));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(SuccessImage(request, 10));
             await workspace.LoadAsync();
             Bitmap? firstImage = workspace.Image;
             firstImage.Should().NotBeNull();
             workspace.WidthPixels.Should().Be(10);
 
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(
-                Result<PdfPagePixelBufferLease>.Failure("page_render_failed", "injected preview failure"));
+            workspace.PageImagePreviewHandler = (_, _) => Task.FromResult(
+                Result<DocumentPageImage>.Failure("page_render_failed", "injected preview failure"));
             await workspace.NextPageCommand.ExecuteAsync();
 
             workspace.Image.Should().BeSameAs(firstImage,
@@ -83,13 +86,13 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             await vm.ShowReadingAsync(item);
             PdfWorkspaceViewModel workspace = (PdfWorkspaceViewModel)vm.ActiveTab!.Content!;
 
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(SuccessLease(10));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(SuccessImage(request, 10));
             await workspace.LoadAsync();
             Bitmap? firstImage = workspace.Image;
             firstImage.Should().NotBeNull();
 
             int attempts = 0;
-            workspace.PageRenderPreviewHandler = async (_, _) =>
+            workspace.PageImagePreviewHandler = async (_, _) =>
             {
                 Interlocked.Increment(ref attempts);
                 await Task.CompletedTask;
@@ -121,17 +124,17 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
 
             TaskCompletionSource slowStarted = NewSignal();
             TaskCompletionSource slowRelease = NewSignal();
-            workspace.PageRenderPreviewHandler = async (_, _) =>
+            workspace.PageImagePreviewHandler = async (request, _) =>
             {
                 if (workspace.PageIndex == 0)
                 {
                     slowStarted.TrySetResult();
                     await slowRelease.Task;
-                    return Result<PdfPagePixelBufferLease>.Failure(
+                    return Result<DocumentPageImage>.Failure(
                         "page_render_failed", "stale failure");
                 }
 
-                return SuccessLease(20);
+                return SuccessImage(request, 20);
             };
 
             Task loadTask = workspace.LoadAsync();
@@ -167,16 +170,16 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
 
             TaskCompletionSource slowStarted = NewSignal();
             TaskCompletionSource slowRelease = NewSignal();
-            workspace.PageRenderPreviewHandler = async (_, _) =>
+            workspace.PageImagePreviewHandler = async (request, _) =>
             {
                 if (workspace.PageIndex == 0)
                 {
                     slowStarted.TrySetResult();
                     await slowRelease.Task;
-                    return SuccessLease(10);
+                    return SuccessImage(request, 10);
                 }
 
-                return SuccessLease(20);
+                return SuccessImage(request, 20);
             };
 
             Task loadTask = workspace.LoadAsync();
@@ -212,17 +215,17 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
 
             TaskCompletionSource slowStarted = NewSignal();
             TaskCompletionSource slowRelease = NewSignal();
-            workspace.PageRenderPreviewHandler = async (_, _) =>
+            workspace.PageImagePreviewHandler = async (request, _) =>
             {
                 if (workspace.PageIndex == 0)
                 {
                     slowStarted.TrySetResult();
                     await slowRelease.Task;
-                    return Result<PdfPagePixelBufferLease>.Failure(
+                    return Result<DocumentPageImage>.Failure(
                         "page_render_failed", "stale failure");
                 }
 
-                return SuccessLease(20);
+                return SuccessImage(request, 20);
             };
 
             Task loadTask = workspace.LoadAsync();
@@ -254,7 +257,7 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             await vm.ShowReadingAsync(item);
             PdfWorkspaceViewModel workspace = (PdfWorkspaceViewModel)vm.ActiveTab!.Content!;
 
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(SuccessLease(10));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(SuccessImage(request, 10));
             await workspace.LoadAsync();
             Bitmap? firstImage = workspace.Image;
             firstImage.Should().NotBeNull();
@@ -262,13 +265,13 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             // The production render service reports a renderer timeout as a failed
             // Result (not an exception); that channel must retry just like a throw.
             int attempts = 0;
-            workspace.PageRenderPreviewHandler = (_, _) =>
+            workspace.PageImagePreviewHandler = (request, _) =>
             {
                 int attempt = Interlocked.Increment(ref attempts);
                 return Task.FromResult(attempt == 1
-                    ? Result<PdfPagePixelBufferLease>.Failure(
+                    ? Result<DocumentPageImage>.Failure(
                         PageRenderStatus.RendererTimeout, "PDF renderer timed out.")
-                    : SuccessLease(20));
+                    : SuccessImage(request, 20));
             };
             await workspace.NextPageCommand.ExecuteAsync();
 
@@ -293,16 +296,16 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             await vm.ShowReadingAsync(item);
             PdfWorkspaceViewModel workspace = (PdfWorkspaceViewModel)vm.ActiveTab!.Content!;
 
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(SuccessLease(10));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(SuccessImage(request, 10));
             await workspace.LoadAsync();
             Bitmap? firstImage = workspace.Image;
             firstImage.Should().NotBeNull();
 
             int attempts = 0;
-            workspace.PageRenderPreviewHandler = (_, _) =>
+            workspace.PageImagePreviewHandler = (_, _) =>
             {
                 Interlocked.Increment(ref attempts);
-                return Task.FromResult(Result<PdfPagePixelBufferLease>.Failure(
+                return Task.FromResult(Result<DocumentPageImage>.Failure(
                     PageRenderStatus.RenderFailed, "PDF preview render failed: injected render failure"));
             };
             await workspace.NextPageCommand.ExecuteAsync();
@@ -330,16 +333,16 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             await vm.ShowReadingAsync(item);
             PdfWorkspaceViewModel workspace = (PdfWorkspaceViewModel)vm.ActiveTab!.Content!;
 
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(SuccessLease(10));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(SuccessImage(request, 10));
             await workspace.LoadAsync();
             Bitmap? firstImage = workspace.Image;
             firstImage.Should().NotBeNull();
 
             int attempts = 0;
-            workspace.PageRenderPreviewHandler = (_, _) =>
+            workspace.PageImagePreviewHandler = (_, _) =>
             {
                 Interlocked.Increment(ref attempts);
-                return Task.FromResult(Result<PdfPagePixelBufferLease>.Failure(
+                return Task.FromResult(Result<DocumentPageImage>.Failure(
                     AppErrorCodes.NotFound, "Page was not found."));
             };
             await workspace.NextPageCommand.ExecuteAsync();
@@ -397,8 +400,8 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             // (next page) runs to completion while generation 1 is still parked.
             TaskCompletionSource boxesStarted = NewSignal();
             TaskCompletionSource boxesRelease = NewSignal();
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(
-                workspace.PageIndex == 0 ? SuccessLease(10) : SuccessLease(20));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(
+                SuccessImage(request, workspace.PageIndex == 0 ? 10 : 20));
             workspace.DocumentBoxesLoadHandler = async revisionId =>
             {
                 if (revisionId == pageZeroRevision)
@@ -456,7 +459,7 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
             await Task.Run(() => BoxTreeTestData.CommitTextAsync(services.ConnectionFactory, services.Clock,
                 documentId, pages[1].PageId, "A committed page is needed to exercise the tree loader."));
             int treeLoads = 0;
-            workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(SuccessLease(10));
+            workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(SuccessImage(request, 10));
             workspace.DocumentBoxesLoadHandler = _ =>
             {
                 Interlocked.Increment(ref treeLoads);
@@ -482,10 +485,10 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
         return new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static Result<PdfPagePixelBufferLease> SuccessLease(int size)
+    private static Result<DocumentPageImage> SuccessImage(DocumentPageImageRequest request, int size)
     {
-        return Result<PdfPagePixelBufferLease>.Success(new PdfPagePixelBufferLease(
-            new byte[size * size * 4], size, size, size * 4, 0, "test", size, size, "v1"));
+        return Result<DocumentPageImage>.Success(new DocumentPageImage(request.DocumentId, request.PageId,
+            request.Dpi, size, size, size * 4, 0, 0, size, size, 0, 0, "test", new byte[size * size * 4]));
     }
 
     private MainWindowViewModel CreateMainWindow(string databasePath)
@@ -562,5 +565,31 @@ public sealed class PdfWorkspacePreviewIssue31Tests(AvaloniaSharedSessionFixture
         {
             return Task.FromResult(Text);
         }
+    }
+}
+
+internal static class PdfWorkspaceTestCompatibility
+{
+    extension(PdfWorkspaceViewModel workspace)
+    {
+        internal Func<PageRenderRequest, CancellationToken, Task<Result<PdfPagePixelBufferLease>>>?
+            PageRenderPreviewHandler
+        {
+            set => workspace.PageImagePreviewHandler = value is { } handler
+                ? (request, token) =>
+                    Host.Composition.HostServices.AdaptPdfWorkspacePreviewAsync(handler, request, token)
+                : null;
+        }
+    }
+
+    [ModuleInitializer]
+    internal static void RegisterLegacyCandidateConverter()
+    {
+        PdfWorkspaceViewModel.LegacyOcrCandidateConverter = static value =>
+        {
+            OcrRegionCandidate candidate = (OcrRegionCandidate)value;
+            return new DevicePdfRegionOcrCandidate(candidate.PageId, candidate.BBox, candidate.BoxType,
+                candidate.Payload, candidate.HeadingLevel, candidate.Confidence);
+        };
     }
 }

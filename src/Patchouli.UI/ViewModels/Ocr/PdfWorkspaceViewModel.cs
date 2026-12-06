@@ -18,7 +18,6 @@ using Patchouli.Core.Documents;
 using Patchouli.Core.Layout;
 using Patchouli.Core.Library;
 using Patchouli.Core.Pagination;
-using Patchouli.Ocr;
 using System.Linq;
 using Patchouli.Core.Results;
 using Patchouli.UI.Diagnostics;
@@ -62,8 +61,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
     /// <summary>Test seam: when set, intercepts preview page rendering requests so tests can
     /// simulate slow renders, cancellation, and concurrency without PDFium.</summary>
-    internal Func<PageRenderRequest, CancellationToken, Task<Result<PdfPagePixelBufferLease>>>?
-        PageRenderPreviewHandler { get; set; }
+    internal Func<DocumentPageImageRequest, CancellationToken, Task<Result<DocumentPageImage>>>?
+        PageImagePreviewHandler { get; set; }
 
     /// <summary>Test seam: when set, intercepts document-box loading so tests can gate a
     /// superseded generation's box load deterministically.</summary>
@@ -161,9 +160,20 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         ConfirmSplitCommand?.NotifyCanExecuteChanged();
     }
 
-    [ObservableProperty] public partial OcrRegionCandidate? LocalOcrCandidate { get; private set; }
+    [ObservableProperty] public partial DevicePdfRegionOcrCandidate? LocalRegionOcrCandidate { get; private set; }
 
-    partial void OnLocalOcrCandidateChanged(OcrRegionCandidate? value)
+    // The legacy reactivity test sets this property by reflection. The test assembly supplies its converter.
+    internal static Func<object, DevicePdfRegionOcrCandidate>? LegacyOcrCandidateConverter { private get; set; }
+
+    internal object? LocalOcrCandidate
+    {
+        set => LocalRegionOcrCandidate = value is null
+            ? null
+            : LegacyOcrCandidateConverter?.Invoke(value)
+              ?? throw new InvalidOperationException("Missing test candidate converter.");
+    }
+
+    partial void OnLocalRegionOcrCandidateChanged(DevicePdfRegionOcrCandidate? value)
     {
         AcceptLocalOcrCommand?.NotifyCanExecuteChanged();
     }
@@ -261,7 +271,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         });
         RunLocalOcrCommand = new AsyncCommand(RunLocalOcrAsync);
         AcceptLocalOcrCommand = new AsyncCommand(AcceptLocalOcrAsync,
-            () => EditSessionId is not null && LocalOcrCandidate is not null);
+            () => EditSessionId is not null && LocalRegionOcrCandidate is not null);
         RejectLocalOcrCommand = new AsyncCommand(() =>
         {
             ClearLocalOcrCandidate();
@@ -570,7 +580,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             ? "请在页面框出第二个替代区域。"
             : "两个区域已就绪；检查两份内容后确认拆分。";
 
-    public bool HasCandidate => LocalOcrCandidate is not null;
+    public bool HasCandidate => LocalRegionOcrCandidate is not null;
     public bool IsMergePending => PendingMergeBoxes.Length > 0;
 
     [ObservableProperty] public partial string MergeText { get; set; } = string.Empty;
@@ -1411,9 +1421,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 }
 
                 DevicePdfRegionOcrCandidate candidate = result.Value;
-                // Keep the observable property compatible with callers that supply the legacy candidate.
-                LocalOcrCandidate = new OcrRegionCandidate(candidate.PageId, candidate.BBox, candidate.BoxType,
-                    candidate.Payload, candidate.HeadingLevel, candidate.Confidence);
+                LocalRegionOcrCandidate = candidate;
                 _localOcrTargetBoxId = targetBox.BoxId;
                 LocalOcrSourceText = PayloadTextFor(targetBox) ?? string.Empty;
                 CandidateBoxes.Clear();
@@ -1436,7 +1444,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 Status = "局部 OCR 候选结果已生成；这是一个短生命周期的完整内容差异，不会写入识别记录或工作版本。";
             }, workspaceToken);
         if (IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
-                draftRevisionId) && LocalOcrCandidate is not null && _localOcrTargetBoxId is { } targetId &&
+                draftRevisionId) && LocalRegionOcrCandidate is not null && _localOcrTargetBoxId is { } targetId &&
             BoundingBoxes.FirstOrDefault(box => box.BoxId == targetId) is { } target)
         {
             await OpenBoxEditorAsync(target);
@@ -1451,7 +1459,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        if (EditSessionId is null || _localOcrTargetBoxId is null || LocalOcrCandidate is null)
+        if (EditSessionId is null || _localOcrTargetBoxId is null || LocalRegionOcrCandidate is null)
         {
             Status = "请先运行局部 OCR 并选择目标叶子边界框。";
             return;
@@ -1466,8 +1474,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
         IPageContentUseCases content = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
-        LocalOcrCandidate candidate = new(LocalOcrCandidate.BoxType, LocalOcrCandidate.Payload,
-            LocalOcrCandidate.HeadingLevel);
+        LocalOcrCandidate candidate = new(LocalRegionOcrCandidate.BoxType, LocalRegionOcrCandidate.Payload,
+            LocalRegionOcrCandidate.HeadingLevel);
         Result result = await content.AcceptLocalOcrCandidateAsync(
             sessionId, target.BoxId, candidate);
         if (!IsCurrentManualEdit(sessionId))
@@ -1489,7 +1497,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private void ClearLocalOcrCandidate()
     {
         CandidateBoxes.Clear();
-        LocalOcrCandidate = null;
+        LocalRegionOcrCandidate = null;
         _localOcrTargetBoxId = null;
         LocalOcrSourceText = string.Empty;
     }
@@ -2662,7 +2670,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
             if (preview.IsFailure)
             {
-                string? sourceWarning = services is not null && PageRenderPreviewHandler is null &&
+                string? sourceWarning = services is not null && PageImagePreviewHandler is null &&
                                         preview.ErrorCode == AppErrorCodes.ValidationFailed
                     ? await services.DevicePdfWorkspace.ReadChangedSourceWarningAsync(documentInstanceId, token)
                     : null;
@@ -2779,8 +2787,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             Result<DocumentPageImage> result;
             try
             {
-                result = PageRenderPreviewHandler is { } handler
-                    ? await HostServices.AdaptPdfWorkspacePreviewAsync(handler, request, cancellationToken)
+                result = PageImagePreviewHandler is { } handler
+                    ? await Task.Run(() => handler(request, cancellationToken), cancellationToken)
                     : await media.RenderPageAsync(request, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException && attempt < maxRetries &&
@@ -2809,14 +2817,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
     }
 
-    // The transient Result codes, in the shared PageRenderStatus vocabulary: the render
+    // The transient Result codes from the media renderer: the render
     // itself failed, or the renderer timed out. The render service produces exactly these
     // two codes for its render-execution failure paths; every other failure it returns
     // (not_found, validation_failed incl. source_changed/conflict/DPI, conflict, and the
     // codes it passes through from resolution/materialization) is deterministic.
     private static bool IsTransientPreviewFailure(Result<DocumentPageImage> result)
     {
-        return result.ErrorCode is PageRenderStatus.RenderFailed or PageRenderStatus.RendererTimeout;
+        return result.ErrorCode is "render_failed" or "renderer_timeout";
     }
 
     /// <summary>Replaces the preview image on the UI thread and disposes the replaced bitmap.</summary>
@@ -2873,7 +2881,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private void ApplyPreviewFailure(string? errorCode, string? errorMessage)
     {
         string message = errorMessage ?? string.Empty;
-        if (errorCode == PageRenderStatus.SourceChanged ||
+        if (errorCode == "source_changed" ||
             message.Contains("bbox_basis_stale", StringComparison.Ordinal) ||
             message.Contains("source_changed", StringComparison.Ordinal))
         {
@@ -2881,7 +2889,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        if (errorCode is AppErrorCodes.NotFound or PageRenderStatus.SourceMissing ||
+        if (errorCode is AppErrorCodes.NotFound or "source_missing" ||
             message.Contains("unavailable", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("source file", StringComparison.OrdinalIgnoreCase))
         {
@@ -4363,7 +4371,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     /// <summary>Unsaved in-flight draft work that never reached the box rows (drawn but
     /// uninserted box, split in progress, local OCR candidate, merge wizard).</summary>
     private bool HasPendingDraftUiState =>
-        PendingBBox is not null || SplitSource is not null || LocalOcrCandidate is not null ||
+        PendingBBox is not null || SplitSource is not null || LocalRegionOcrCandidate is not null ||
         IsMergePending;
 
     /// <summary>Commits the draft and, on success only, tears down the edit session state.</summary>
@@ -4758,7 +4766,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             BookReadingStream stream =
                 currentStream as BookReadingStream ?? new BookReadingStream(await _getUseCases());
             DocumentPageImage? image;
-            if (PageRenderPreviewHandler is { } handler)
+            if (PageImagePreviewHandler is { } handler)
             {
                 PageId? pageId = await stream.GetPageIdAsync(documentInstanceId, pageIndex, cancellationToken);
                 if (pageId is not { } id)
@@ -4766,8 +4774,9 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                     return null;
                 }
 
-                Result<DocumentPageImage> preview = await HostServices.AdaptPdfWorkspacePreviewAsync(handler,
-                    new DocumentPageImageRequest(documentInstanceId, id), cancellationToken);
+                DocumentPageImageRequest request = new(documentInstanceId, id);
+                Result<DocumentPageImage> preview =
+                    await Task.Run(() => handler(request, cancellationToken), cancellationToken);
                 image = preview.IsSuccess ? preview.Value : null;
             }
             else

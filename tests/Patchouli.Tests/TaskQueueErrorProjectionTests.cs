@@ -8,6 +8,7 @@ using Patchouli.Ocr;
 using Patchouli.UI;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
+using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.Tests;
 
@@ -26,10 +27,12 @@ public sealed class TaskQueueErrorProjectionTests : IDisposable
     {
         using MainWindowViewModel main = new(new FakeClipboard(), settingsPath: _settings.Path);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        OcrQueueTask task = new(OcrQueueTaskId.New(), LibraryId.New(), DocumentInstanceId.New(),
+        QueueTaskData task = new(OcrQueueTaskId.New(), LibraryId.New(), DocumentInstanceId.New(),
             OcrPresetId.New(), [PageId.New()], OcrQueueTaskKind.Document, OcrEngineIds.MinerU,
             OcrAdapterKind.CloudApi, ProviderIds.MinerU, OcrQueuePriority.UserStartedDocument,
-            now, now, OcrQueueTaskState.Failed, 1, 1, null, "ocr_code", "first\nsecond", null);
+            now, now, OcrQueueTaskState.Failed, 1, 1, null, "ocr_code", "first\nsecond", null,
+            null, 0, 0, null, true,
+            null, OcrQueueSource.Unknown, null);
         using OcrQueueTaskViewModel row = new(task, "Document", main.OcrQueue, null, null, now, now);
 
         row.Errors.Should().Equal("first\nsecond");

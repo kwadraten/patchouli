@@ -22,6 +22,7 @@ using Patchouli.UI;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.Views;
+using Patchouli.UseCases.Ocr;
 using MetadataLookupOutcome = Patchouli.Core.Bibliography.MetadataLookup.MetadataLookupOutcome;
 using MetadataSourcePreference = Patchouli.Core.Bibliography.MetadataLookup.MetadataSourcePreference;
 
@@ -330,11 +331,13 @@ public sealed class MetadataTaskQueueTests : IDisposable
             queue.TaskTypes.Should().Equal(["全部任务", "OCR", "翻译", "元数据", "下载"]);
 
             // 2. Add OCR task, translation task, and metadata task
-            OcrQueueTask ocrTask = new(
+            QueueTaskData ocrTask = new(
                 OcrQueueTaskId.New(), LibraryId.New(), DocumentInstanceId.New(), OcrPresetId.New(),
                 [PageId.New()], OcrQueueTaskKind.Document, OcrEngineIds.MinerU, OcrAdapterKind.CloudApi,
                 ProviderIds.MinerU, OcrQueuePriority.UserStartedDocument, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
-                OcrQueueTaskState.Running, 1, 1, null, null, null, null);
+                OcrQueueTaskState.Running, 1, 1, null, null, null, null,
+                null, 0, 0, null, true,
+                null, OcrQueueSource.Unknown, null);
 
             OcrQueueTaskViewModel ocrRow = new(ocrTask, "OCR Document", queue, null, null, null, DateTimeOffset.UtcNow);
 

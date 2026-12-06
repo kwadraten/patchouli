@@ -1,9 +1,9 @@
 using FluentAssertions;
 using Patchouli.Core.Ids;
 using Patchouli.Extensions.Contracts;
-using Patchouli.Host;
 using Patchouli.Ocr;
 using Patchouli.UI;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Settings;
 
@@ -30,24 +30,15 @@ public sealed class OcrPresetInlineEditorTests
         new(PdfTextLayerProviderIds.VisualGuided, "视觉引导文本层")
     ];
 
-    private static OcrPreset Preset(string name = "Preset", bool archived = false)
-    {
-        return new OcrPreset(OcrPresetId.New(), LibraryId.New(), name, null,
-            OcrPresetVersionId.New(), archived, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-    }
-
-    private static OcrPresetVersion Version(OcrPreset preset, string engineId = "rapidocr")
-    {
-        return new OcrPresetVersion(preset.CurrentVersionId ?? OcrPresetVersionId.New(),
-            preset.PresetId, engineId, "model-x", null, "{}", true, DateTimeOffset.UtcNow);
-    }
-
     private static OcrPresetCompositionRowViewModel PersistedRow(
-        OcrProviderSettingsViewModel owner, OcrPreset preset, OcrPresetVersion version,
-        OcrPresetComposition? composition = null, string? statusOverride = null)
+        OcrProviderSettingsViewModel owner, DeviceOcrPresetComposition? composition = null,
+        string engineId = "rapidocr")
     {
-        return new OcrPresetCompositionRowViewModel(owner, Engines, Providers, preset, version,
-            composition, statusOverride);
+        DeviceOcrPresetVersion version = new(OcrPresetVersionId.New(), engineId, true,
+            null);
+        DeviceOcrPresetRow snapshot = new(OcrPresetId.New(), "Preset", null,
+            false, version, composition);
+        return new OcrPresetCompositionRowViewModel(owner, Engines, Providers, snapshot, null);
     }
 
     private static OcrProviderSettingsViewModel CreateOwner(TemporaryAppSettingsFile file)
@@ -100,13 +91,10 @@ public sealed class OcrPresetInlineEditorTests
     public void Persisted_row_resolves_stored_engine_and_provider()
     {
         using TemporaryAppSettingsFile file = new();
-        OcrPreset preset = Preset();
-        OcrPresetVersion version = Version(preset);
-        OcrPresetComposition composition = new("rapidocr", PdfTextLayerProviderIds.VisualGuided,
+        DeviceOcrPresetComposition composition = new("rapidocr", PdfTextLayerProviderIds.VisualGuided,
             true, true, true, null);
 
-        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), preset, version,
-            composition);
+        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), composition);
 
         row.IsDirty.Should().BeFalse();
         row.SelectedEngine!.EngineId.Should().Be("rapidocr");
@@ -117,13 +105,10 @@ public sealed class OcrPresetInlineEditorTests
     public void Stored_engine_missing_from_registry_stays_selected_as_unavailable()
     {
         using TemporaryAppSettingsFile file = new();
-        OcrPreset preset = Preset();
-        OcrPresetVersion version = Version(preset, "ndl-koten");
-        OcrPresetComposition composition = new("ndl-koten", null, false,
+        DeviceOcrPresetComposition composition = new("ndl-koten", null, false,
             true, true, null);
 
-        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), preset, version,
-            composition);
+        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), composition, "ndl-koten");
 
         row.SelectedEngine!.EngineId.Should().Be("ndl-koten");
         row.SelectedEngine.IsUnavailable.Should().BeTrue();
@@ -134,13 +119,10 @@ public sealed class OcrPresetInlineEditorTests
     public void Stored_provider_missing_from_registry_stays_selected_as_unavailable()
     {
         using TemporaryAppSettingsFile file = new();
-        OcrPreset preset = Preset();
-        OcrPresetVersion version = Version(preset);
-        OcrPresetComposition composition = new("rapidocr", PdfTextLayerProviderIds.NativeXyCut,
+        DeviceOcrPresetComposition composition = new("rapidocr", PdfTextLayerProviderIds.NativeXyCut,
             true, false, true, null);
 
-        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), preset, version,
-            composition);
+        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), composition);
 
         row.SelectedProvider!.ProviderId.Should().Be(PdfTextLayerProviderIds.NativeXyCut);
         row.SelectedProvider.IsUnavailable.Should().BeTrue();
@@ -152,10 +134,8 @@ public sealed class OcrPresetInlineEditorTests
     {
         using TemporaryAppSettingsFile file = new();
         OcrProviderSettingsViewModel owner = CreateOwner(file);
-        OcrPreset preset = Preset();
-        OcrPresetVersion version = Version(preset);
-        OcrPresetCompositionRowViewModel row = PersistedRow(owner, preset, version,
-            new OcrPresetComposition("rapidocr", null, true, false, false, "broken envelope"));
+        OcrPresetCompositionRowViewModel row = PersistedRow(owner,
+            new DeviceOcrPresetComposition("rapidocr", null, true, false, false, "broken envelope"));
 
         // Unreadable envelope: the provider field stays untouched rather than being blanked out.
         row.SelectedProvider.Should().BeSameAs(OcrTextLayerProviderOption.Disabled);
@@ -166,10 +146,8 @@ public sealed class OcrPresetInlineEditorTests
     public void Rename_edit_flags_dirty_without_touching_the_frozen_baseline()
     {
         using TemporaryAppSettingsFile file = new();
-        OcrPreset preset = Preset();
-        OcrPresetVersion version = Version(preset);
-        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), preset, version,
-            new OcrPresetComposition("rapidocr", null, true, true, true, null));
+        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file),
+            new DeviceOcrPresetComposition("rapidocr", null, true, true, true, null));
         OcrPresetVersionId baselineId = row.BaselineVersionId!.Value;
 
         row.Name = "Renamed";
@@ -182,9 +160,7 @@ public sealed class OcrPresetInlineEditorTests
     public void Failed_or_conflicting_save_preserves_the_row_edits()
     {
         using TemporaryAppSettingsFile file = new();
-        OcrPreset preset = Preset();
-        OcrPresetVersion version = Version(preset);
-        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file), preset, version, null);
+        OcrPresetCompositionRowViewModel row = PersistedRow(CreateOwner(file));
 
         row.Name = "Kept edit";
         row.MarkFailed("保存失败:x");
@@ -202,14 +178,14 @@ public sealed class OcrPresetInlineEditorTests
     {
         using TemporaryAppSettingsFile file = new();
         OcrProviderSettingsViewModel owner = CreateOwner(file);
-        OcrPresetCompositionRowViewModel removed = PersistedRow(owner, Preset(), Version(Preset()), null);
+        OcrPresetCompositionRowViewModel removed = PersistedRow(owner);
         removed.MarkRemoved();
         removed.IsRemoved.Should().BeTrue();
         removed.CanEdit.Should().BeFalse();
         removed.CanSave.Should().BeFalse();
         removed.StatusText.Should().NotBeNullOrWhiteSpace();
 
-        OcrPresetCompositionRowViewModel archived = PersistedRow(owner, Preset(), Version(Preset()), null);
+        OcrPresetCompositionRowViewModel archived = PersistedRow(owner);
         archived.MarkArchived();
         archived.IsArchived.Should().BeTrue();
         archived.CanEdit.Should().BeFalse();

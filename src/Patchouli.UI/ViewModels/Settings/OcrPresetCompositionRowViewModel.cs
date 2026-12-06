@@ -2,11 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
-using Patchouli.Host;
-using Patchouli.Ocr;
 using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
@@ -22,6 +19,9 @@ namespace Patchouli.UI.ViewModels.Settings;
 /// </summary>
 public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
 {
+    private const string MissingTextPageOcr = "page-ocr";
+    private const string MissingTextFail = "fail";
+
     private readonly OcrProviderSettingsViewModel _owner;
     private int _editRevision;
     private bool _isApplying;
@@ -30,7 +30,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     private string? _persistedEngineId;
     private string? _persistedProviderId;
     private string? _persistedDescription;
-    private string _persistedMissingTextPolicy = TextLayerMissingTextPolicies.PageOcr;
+    private string _persistedMissingTextPolicy = MissingTextPageOcr;
     private DeviceOcrPresetVersion? _baselineVersion;
 
     /// <summary>A freshly added row: not yet persisted; the first save creates the preset.</summary>
@@ -45,26 +45,6 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         SelectedProvider = ProviderOptions.FirstOrDefault();
         IsDirty = true;
         StatusText = "新预设（尚未保存）";
-    }
-
-    /// <summary>Compatibility constructor for callers that already have the stored OCR records.</summary>
-    internal OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner,
-        IReadOnlyList<OcrEngineOption> engines, IReadOnlyList<OcrTextLayerProviderOption> providers,
-        OcrPreset preset, OcrPresetVersion? version, OcrPresetComposition? composition,
-        string? statusOverride)
-        : this(owner, engines, providers, new DeviceOcrPresetRow(preset.PresetId, preset.Name,
-            preset.Description, preset.Archived,
-            version is null
-                ? null
-                : new DeviceOcrPresetVersion(version.PresetVersionId, version.EngineId,
-                    version.ApplyOnSuccess,
-                    OcrProviderSettingsViewModel.ReadLegacyMissingTextPolicy(version.ParametersJson)),
-            composition is null
-                ? null
-                : new DeviceOcrPresetComposition(composition.EngineId,
-                    composition.TextLayerProviderId, composition.EngineAvailable, composition.ProviderAvailable,
-                    composition.IsValid, composition.ParseError)), statusOverride)
-    {
     }
 
     internal OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner,
@@ -96,7 +76,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     /// <summary>
     ///     When a text-layer provider reports no usable native text, the page falls back to
     ///     whole-page image OCR by default; unchecking freezes the strict
-    ///     <see cref="TextLayerMissingTextPolicies.Fail" /> policy into the next version.
+    ///     <c>fail</c> policy into the next version.
     /// </summary>
     [ObservableProperty]
     public partial bool MissingTextFallback { get; set; } = true;
@@ -143,8 +123,8 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     internal string? SelectedProviderId => SelectedProvider?.ProviderId;
 
     internal string SelectedMissingTextPolicy => MissingTextFallback
-        ? TextLayerMissingTextPolicies.PageOcr
-        : TextLayerMissingTextPolicies.Fail;
+        ? MissingTextPageOcr
+        : MissingTextFail;
 
     [ExcludeFromDerivedGeneration]
     internal string PersistedMissingTextPolicy =>
@@ -312,7 +292,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
             {
                 Name = snapshot.Name;
                 MissingTextFallback = !string.Equals(_persistedMissingTextPolicy,
-                    TextLayerMissingTextPolicies.Fail, StringComparison.Ordinal);
+                    MissingTextFail, StringComparison.Ordinal);
                 RebuildEngineOptions(engines, engineId);
                 RebuildProviderOptions(providers, providerId);
                 SelectedEngine = EngineOptions.FirstOrDefault(option =>

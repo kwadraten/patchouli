@@ -13,6 +13,7 @@ using Patchouli.UI;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
+using Patchouli.UseCases.Media;
 using SkiaSharp;
 
 namespace Patchouli.Tests;
@@ -78,7 +79,7 @@ public sealed class OcrInteractiveExecutionBoundaryTests(AvaloniaSharedSessionFi
             {
                 workspace.SelectedBox = workspace.BoundingBoxes.Single();
                 await workspace.RunLocalOcrCommand.ExecuteAsync().WaitAsync(OperationTimeout);
-                workspace.LocalOcrCandidate.Should().NotBeNull();
+                workspace.LocalRegionOcrCandidate.Should().NotBeNull();
             }
 
             workspace.IsEditMode.Should().BeTrue();
@@ -206,7 +207,7 @@ public sealed class OcrInteractiveExecutionBoundaryTests(AvaloniaSharedSessionFi
 
             adapter.RunCalls.Should().Be(1);
             workspace.NewBoxText.Should().BeEmpty("a stale prefill result is discarded");
-            workspace.LocalOcrCandidate.Should().BeNull();
+            workspace.LocalRegionOcrCandidate.Should().BeNull();
             workspace.Status.Should().NotContain("OCR 预填完成");
         }, CancellationToken.None);
     }
@@ -233,8 +234,8 @@ public sealed class OcrInteractiveExecutionBoundaryTests(AvaloniaSharedSessionFi
             modal.Options.Should().ContainSingle(options => options.Title == "局部 OCR");
             adapter.RanOnUiThread.Should().BeFalse(
                 "adapter work must stay off the UI dispatcher even without a real dialog task");
-            workspace.LocalOcrCandidate.Should().NotBeNull();
-            workspace.LocalOcrCandidate!.Payload.Should().BeOfType<TextBoxPayload>()
+            workspace.LocalRegionOcrCandidate.Should().NotBeNull();
+            workspace.LocalRegionOcrCandidate!.Payload.Should().BeOfType<TextBoxPayload>()
                 .Which.Markdown.Should().Be("local candidate text");
             workspace.LocalOcrSourceText.Should().Be("original baseline text");
             workspace.CandidateBoxes.Should().HaveCount(1);
@@ -265,7 +266,7 @@ public sealed class OcrInteractiveExecutionBoundaryTests(AvaloniaSharedSessionFi
             adapter.RanOnUiThread.Should().BeFalse();
             dialogs.Blocking.Should().NotBeNull();
             dialogs.Blocking!.OperationState.Should().Be("失败");
-            workspace.LocalOcrCandidate.Should().BeNull();
+            workspace.LocalRegionOcrCandidate.Should().BeNull();
             workspace.CandidateBoxes.Should().BeEmpty();
             workspace.Status.Should().Contain("局部 OCR 失败").And.Contain("simulated engine failure");
         }, CancellationToken.None);
@@ -373,9 +374,9 @@ public sealed class OcrInteractiveExecutionBoundaryTests(AvaloniaSharedSessionFi
         }
 
         PdfWorkspaceViewModel workspace = _workspace = new PdfWorkspaceViewModel(main, item);
-        workspace.PageRenderPreviewHandler = (_, _) => Task.FromResult(
-            Result<PdfPagePixelBufferLease>.Success(new PdfPagePixelBufferLease(
-                new byte[200 * 200 * 4], 200, 200, 800, 0, "test", 200, 200, "v1")));
+        workspace.PageImagePreviewHandler = (request, _) => Task.FromResult(
+            Result<DocumentPageImage>.Success(new DocumentPageImage(request.DocumentId, request.PageId,
+                request.Dpi, 200, 200, 800, 0, 0, 200, 200, 0, 0, "test", new byte[200 * 200 * 4])));
         await workspace.LoadAsync();
         await workspace.EnterEditModeCommand.ExecuteAsync();
         workspace.IsEditMode.Should().BeTrue();
