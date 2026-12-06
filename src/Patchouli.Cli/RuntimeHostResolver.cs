@@ -9,6 +9,9 @@ namespace Patchouli.Cli;
 
 internal static class RuntimeHostResolver
 {
+    private const string McpEndpointVariable = "PATCHOULI_MCP_ENDPOINT";
+    private const string McpUrlVariable = "PATCHOULI_MCP_URL";
+    private const string McpTokenVariable = "PATCHOULI_MCP_TOKEN";
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
 
     public static async Task<McpHttpClient> ConnectAsync(
@@ -46,6 +49,30 @@ internal static class RuntimeHostResolver
         string? tokenOverride,
         CancellationToken cancellationToken = default)
     {
+        string endpointVariable = McpEndpointVariable;
+        string? configuredEndpoint = Environment.GetEnvironmentVariable(endpointVariable);
+        if (string.IsNullOrWhiteSpace(configuredEndpoint))
+        {
+            endpointVariable = McpUrlVariable;
+            configuredEndpoint = Environment.GetEnvironmentVariable(endpointVariable);
+        }
+
+        if (!string.IsNullOrWhiteSpace(configuredEndpoint))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string explicitEndpoint = configuredEndpoint.Trim();
+            if (!Uri.TryCreate(explicitEndpoint, UriKind.Absolute, out Uri? uri) || !uri.IsLoopback ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
+            {
+                throw new CliUsageException($"{endpointVariable} must be a loopback HTTP(S) endpoint.");
+            }
+
+            string? configuredToken = Environment.GetEnvironmentVariable(McpTokenVariable);
+            return (explicitEndpoint, tokenOverride ??
+                                      (string.IsNullOrWhiteSpace(configuredToken) ? null : configuredToken.Trim()));
+        }
+
         PatchouliAppSettings settings = PatchouliAppSettings.Load();
         string databasePath = databasePathOverride ?? settings.Runtime.RuntimeDatabasePath;
         string? token = tokenOverride ?? settings.Mcp.Token;

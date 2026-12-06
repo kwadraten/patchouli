@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Patchouli.Core.Bibliography.Biblatex;
 using Patchouli.Core.Conflicts;
 using Patchouli.Core.Operations;
@@ -26,6 +27,11 @@ public sealed class LibraryImportOrchestrator
     public const string MinerUTokenRequiredErrorCode = "mineru_token_required";
     public const string ImportPromptUnavailableErrorCode = "import_prompt_unavailable";
 
+    private const int MaxBiblatexFileBytes = 4 * 1024 * 1024;
+    private const int MaxBiblatexEntries = 1000;
+    private const int MaxBiblatexCandidateLinks = 10000;
+    private const string CreateNewBiblatexItem = "new";
+
     private readonly HostServices _services;
     private readonly IImportConflictPrompt? _conflictPrompt;
     private readonly IBiblatexImportPrompt? _importPrompt;
@@ -38,6 +44,150 @@ public sealed class LibraryImportOrchestrator
         _services = services;
         _conflictPrompt = conflictPrompt;
         _importPrompt = importPrompt;
+    }
+
+    /// <summary>Parses a batch file and previews its source entries and library link candidates.</summary>
+    public async Task<Result<BiblatexFileImportPlan>> PreviewBiblatexImportAsync(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string sourcePath;
+        byte[] bytes;
+        try
+        {
+            sourcePath = Path.GetFullPath(filePath);
+            await using FileStream stream = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                4096, true);
+            long length = stream.Length;
+            if (length > MaxBiblatexFileBytes)
+            {
+                return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed,
+                    $"BibLaTeX file exceeds the {MaxBiblatexFileBytes}-byte preview limit.");
+            }
+
+            bytes = new byte[(int)length];
+            await stream.ReadExactlyAsync(bytes, cancellationToken);
+            if (stream.ReadByte() != -1)
+            {
+                return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed,
+                    "BibLaTeX file changed while it was being read.");
+            }
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.NotFound,
+                $"BibLaTeX file was not found: {filePath}");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+                                              ArgumentException or NotSupportedException)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed, exception.Message);
+        }
+
+        Result utf8 = BiblatexImportPlanner.ReadUtf8Strict(bytes, out string text);
+        if (utf8.IsFailure)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(utf8.ErrorCode!, utf8.ErrorMessage!);
+        }
+
+        Result<IReadOnlyList<BiblatexEntryDto>> parsed = await _services.BiblatexImport.ParseTextAsync(
+            text, cancellationToken);
+        if (parsed.IsFailure)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(parsed.ErrorCode!, parsed.ErrorMessage!);
+        }
+
+        if (parsed.Value.Count > MaxBiblatexEntries)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed,
+                $"BibLaTeX file exceeds the {MaxBiblatexEntries}-entry preview limit.");
+        }
+
+        string[] keys = parsed.Value.Where(static entry => !entry.IsXdata).Select(static entry => entry.Key).ToArray();
+        if (keys.Length == 0)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed,
+                "BibLaTeX file contains no importable entries.");
+        }
+
+        if (keys.Distinct(StringComparer.Ordinal).Count() != keys.Length)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed,
+                "BibLaTeX import requires unique source entry keys.");
+        }
+
+        Result<BiblatexBatchImportPreview> preview = await _services.BiblatexImport.PreviewBatchAsync(
+            parsed.Value, cancellationToken);
+        if (preview.IsFailure)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(preview.ErrorCode!, preview.ErrorMessage!);
+        }
+
+        BiblatexBatchImportPlan batch = preview.Value.Plan;
+        if (batch.Groups.Sum(static group => (long)group.Candidates.Count) > MaxBiblatexCandidateLinks)
+        {
+            return Result<BiblatexFileImportPlan>.Failure(AppErrorCodes.ValidationFailed,
+                $"BibLaTeX preview exceeds the {MaxBiblatexCandidateLinks}-candidate link limit.");
+        }
+
+        return Result<BiblatexFileImportPlan>.Success(new BiblatexFileImportPlan(
+            _services, sourcePath, parsed.Value, batch));
+    }
+
+    /// <summary>
+    /// Applies the previewed source entries after refreshing their candidates. Decisions map source entry keys
+    /// to a previewed item ID or <c>new</c>. An entry without candidates defaults to creating a new item.
+    /// </summary>
+    public async Task<Result<BiblatexImportApplyResult>> ApplyBiblatexImportPlanAsync(
+        BiblatexFileImportPlan plan,
+        IReadOnlyDictionary<string, string> decisions,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(plan.Host, _services))
+        {
+            return Result<BiblatexImportApplyResult>.Failure(AppErrorCodes.LibraryMismatch,
+                "The BibLaTeX plan belongs to a different library host.");
+        }
+
+        Dictionary<string, string> choices = new(decisions, StringComparer.Ordinal);
+        if (choices.Keys.Any(key => !plan.PreviewedCandidateIds.ContainsKey(key)))
+        {
+            return Result<BiblatexImportApplyResult>.Failure(AppErrorCodes.ValidationFailed,
+                "BibLaTeX link decisions contain an unknown source entry key.");
+        }
+
+        Result<BiblatexBatchImportPreview> refreshed = await _services.BiblatexImport.PreviewBatchAsync(
+            plan.Entries, cancellationToken);
+        if (refreshed.IsFailure)
+        {
+            return Result<BiblatexImportApplyResult>.Failure(refreshed.ErrorCode!, refreshed.ErrorMessage!);
+        }
+
+        BiblatexBatchImportPlan batch = refreshed.Value.Plan;
+        foreach (BiblatexSourceMatchGroup group in batch.Groups)
+        {
+            string key = group.Source.SourceEntryKey;
+            FrozenSet<string> previewedCandidates = plan.PreviewedCandidateIds[key];
+            if (!choices.TryGetValue(key, out string? choice) &&
+                previewedCandidates.Count == 0 && group.Candidates.Count == 0)
+            {
+                choices.Add(key, CreateNewBiblatexItem);
+                continue;
+            }
+
+            if (choice != CreateNewBiblatexItem &&
+                (choice is null || !previewedCandidates.Contains(choice) ||
+                 !group.Candidates.Any(candidate => candidate.ItemId == choice)))
+            {
+                return Result<BiblatexImportApplyResult>.Failure(AppErrorCodes.ValidationFailed,
+                    $"A current BibLaTeX link decision is required for source entry '{key}'.");
+            }
+        }
+
+        return await _services.BiblatexImport.ApplyBatchAsync(
+            batch, choices, Path.GetDirectoryName(plan.SourcePath), cancellationToken);
     }
 
     /// <summary>
@@ -475,4 +625,30 @@ public sealed class LibraryImportOrchestrator
             priority,
             cancellationToken);
     }
+}
+
+/// <summary>A file import preview with the source snapshot retained for application by its library host.</summary>
+public sealed class BiblatexFileImportPlan
+{
+    internal BiblatexFileImportPlan(HostServices host, string sourcePath, IReadOnlyList<BiblatexEntryDto> entries,
+        BiblatexBatchImportPlan batch)
+    {
+        Host = host;
+        SourcePath = sourcePath;
+        Entries = entries;
+        Batch = batch;
+        PreviewedCandidateIds = batch.Groups.ToFrozenDictionary(
+            static group => group.Source.SourceEntryKey,
+            static group => group.Candidates.Select(static candidate => candidate.ItemId)
+                .ToFrozenSet(StringComparer.Ordinal),
+            StringComparer.Ordinal);
+    }
+
+    public string SourceFileName => Path.GetFileName(SourcePath);
+    public BiblatexBatchImportPlan Batch { get; }
+
+    internal HostServices Host { get; }
+    internal string SourcePath { get; }
+    internal IReadOnlyList<BiblatexEntryDto> Entries { get; }
+    internal FrozenDictionary<string, FrozenSet<string>> PreviewedCandidateIds { get; }
 }
