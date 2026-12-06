@@ -24,7 +24,7 @@ public sealed partial class RemoteLibraryViewModel : ViewModelBase
     [ObservableProperty] private string _endpoint = "http://127.0.0.1:4537";
     [ObservableProperty] [JsonIgnore] public partial string Credential { get; set; } = "";
     [ObservableProperty] private string _searchText = "";
-    [ObservableProperty] private string _status = "仅提供远程题录浏览。";
+    [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _hasMore;
     public ObservableCollection<LibraryCatalogItem> Items { get; } = [];
@@ -32,6 +32,8 @@ public sealed partial class RemoteLibraryViewModel : ViewModelBase
     public AsyncCommand ConnectCommand { get; }
     public AsyncCommand RefreshCommand { get; }
     public AsyncCommand LoadMoreCommand { get; }
+    public RelayCommand CloseCommand { get; }
+    public Action<bool>? RequestClose { get; set; }
 
     public RemoteLibraryViewModel(Func<RemoteLibraryConnectionProfile, Task> connect,
         Func<ILibraryRequestLease?> acquire,
@@ -55,6 +57,7 @@ public sealed partial class RemoteLibraryViewModel : ViewModelBase
             await LoadAsync(true);
         }, () => !IsBusy);
         LoadMoreCommand = new AsyncCommand(() => LoadAsync(false), () => !IsBusy && HasMore);
+        CloseCommand = new RelayCommand(_ => RequestClose?.Invoke(false));
     }
 
     partial void OnIsBusyChanged(bool value)
@@ -94,6 +97,7 @@ public sealed partial class RemoteLibraryViewModel : ViewModelBase
         }
 
         await LoadAsync(true);
+        RequestClose?.Invoke(true);
     }
 
     public void Detach()

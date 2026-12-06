@@ -15,9 +15,6 @@
         Title="Patchouli.NET" Icon="/Assets/AppIcon.ico" Background="{DynamicResource SurfaceBrush}">
 
   <Window.DataTemplates>
-    <DataTemplate DataType="{x:Type local:RemoteLibraryViewModel}">
-      <views:RemoteLibraryPage />
-    </DataTemplate>
     <DataTemplate DataType="{x:Type local:LibraryShellViewModel}">
       <views:LibraryPage />
     </DataTemplate>
@@ -527,8 +524,9 @@
               </MultiBinding>
             </Classes.error>
           </TextBlock>
-          <TextBlock Grid.Column="1" Text="{Binding LibraryChangeStatus}" Classes="statusBar" FontSize="12"
-                     Margin="12,0" VerticalAlignment="Center" />
+          <TextBlock x:Name="LibraryChangeStatusText" Grid.Column="1" Text="{Binding LibraryChangeStatus}"
+                     Classes="statusBar" FontSize="12" Margin="12,0" VerticalAlignment="Center"
+                     IsVisible="{Binding IsRemoteSession}" />
         </Grid>
         <Button Grid.Column="2" Classes="statusBar" Padding="6,2" VerticalAlignment="Center">
           <Button.Styles>

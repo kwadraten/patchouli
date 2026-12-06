@@ -77,6 +77,7 @@ public sealed class RemoteCatalogUiTests(AvaloniaSharedSessionFixture headless)
             await using MainWindowViewModel main = new(settingsPath: settings.Path, autoStartMcpServer: false);
             main.RuntimeDatabasePath = localPath;
             await main.OpenRemoteLibraryCommand.ExecuteAsync();
+            main.OpenTabs.Should().NotContain(tab => tab.Kind == WorkspaceTabKind.RemoteLibrary);
             main.RemoteLibrary.Endpoint = peer.Server.Endpoint!;
             main.RemoteLibrary.Credential = peer.Token;
             await main.RemoteLibrary.ConnectCommand.ExecuteAsync();

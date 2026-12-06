@@ -1140,8 +1140,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OpenOcrQueueCommand = new AsyncCommand(OpenOcrQueueAsync);
         OpenAgentTabCommand = new AsyncCommand(OpenAgentTabAsync);
         OpenOtherLibraryCommand = new AsyncCommand(OpenOtherLibraryAsync);
-        OpenRemoteLibraryCommand = new AsyncCommand(() => ActivateTabAsync(WorkspaceTabKind.RemoteLibrary,
-            "RemoteLibrary", "远程书库", "Network", true, () => RemoteLibrary));
+        OpenRemoteLibraryCommand = new AsyncCommand(OpenRemoteLibraryDialogAsync);
         ToggleMcpServerCommand = new AsyncCommand(async () =>
         {
             if (McpServerRunning)
@@ -3166,7 +3165,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         service.Register<InfoDialogViewModel, InfoDialog>();
         service.Register<TaskQueueErrorsDialogViewModel, TaskQueueErrorsDialog>();
         service.Register<DownloadOperationDialogViewModel, DownloadOperationDialog>();
+        service.Register<RemoteLibraryViewModel, RemoteLibraryDialog>();
         return service;
+    }
+
+    private async Task OpenRemoteLibraryDialogAsync()
+    {
+        RemoteLibrary.Sharing.RefreshStatus();
+        bool connected = false;
+        try
+        {
+            connected = await Dialogs.ShowDialogAsync<bool>(RemoteLibrary);
+        }
+        finally
+        {
+            RemoteLibrary.Sharing.ClearSecret();
+        }
+
+        if (connected)
+        {
+            await ShowLibraryCommand.ExecuteAsync();
+        }
     }
 
     public void RaiseLibraryTitleChanged()
