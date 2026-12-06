@@ -38,6 +38,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
     private readonly LocalLibrarySnapshotUseCases _snapshots;
     private readonly LocalLibraryOcrQueueUseCases _ocrQueue;
     private readonly LocalLibraryOcrPresetUseCases _ocrPresets;
+    private readonly LocalLibraryTaxonomyUseCases _taxonomy;
+    private readonly LocalLibraryItemLifecycleUseCases _itemLifecycle;
 
     internal LocalLibraryUseCases(HostServices services, IWebCaptureTargetProvider? captureTargets = null)
     {
@@ -70,6 +72,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
             new LocalDocumentPageReadUseCases((Infrastructure.Mcp.McpReadApi)services.Mcp, _pageContent);
         _documentMedia = new LocalDocumentMediaUseCases(services.Pages, services.PageRenders);
         _search = new LocalLibrarySearchUseCases(services.Search, services.VersionedEvidenceReader);
+        _taxonomy = new LocalLibraryTaxonomyUseCases(services);
+        _itemLifecycle = new LocalLibraryItemLifecycleUseCases(services);
         Capabilities =
             new LibrarySessionCapabilities(true, true, true, true, true, true, _translation.IsConfigured, true, true,
                 true, true, true, true, true, true, true, true, true, true, true,
@@ -85,6 +89,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
     public IWebCaptureService Capture => _capture;
     public ITranslationCaptureService Translation => _translation;
     public ILibraryCatalogUseCases Catalog => _catalog;
+    public ILibraryTaxonomyUseCases Taxonomy => _taxonomy;
+    public Patchouli.UseCases.ItemWrite.ILibraryItemLifecycleUseCases ItemLifecycle => _itemLifecycle;
     public Patchouli.UseCases.Browse.ILibraryBrowseUseCases Browse => _browse;
     public Patchouli.UseCases.ItemRead.ILibraryItemReadUseCases ItemRead => _itemRead;
     public Patchouli.UseCases.Documents.IDocumentExportUseCases DocumentExport => _documentExport;
@@ -118,6 +124,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         Task documentPageReadStopped = _documentPageRead.StopAsync();
         Task documentMediaStopped = _documentMedia.StopAsync();
         Task searchStopped = _search.StopAsync();
+        Task taxonomyStopped = _taxonomy.StopAdmissionAndDrainAsync();
+        Task itemLifecycleStopped = _itemLifecycle.StopAsync();
         Task pageContentStopped = _pageContent.StopAsync(preserveManualDrafts);
         await _changes.StopAsync().ConfigureAwait(false);
         await _translation.StopAsync().ConfigureAwait(false);
@@ -125,7 +133,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
                 _catalog.StopAdmissionAndDrainAsync(), _imports.StopAsync(), _browse.StopAsync(), _itemRead.StopAsync(),
                 _documentExport.StopAsync(), pageContentStopped, documentPageReadStopped, itemWriteStopped, mapStopped,
                 translationReadStopped, styleStopped, aggregateStopped, bibStopped, snapshotsStopped, ocrQueueStopped,
-                ocrPresetsStopped, documentMediaStopped, searchStopped)
+                ocrPresetsStopped, documentMediaStopped, searchStopped, taxonomyStopped, itemLifecycleStopped)
             .ConfigureAwait(false);
     }
 

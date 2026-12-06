@@ -307,6 +307,20 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                     return;
                 }
 
+                if (HttpMethods.IsPost(context.Request.Method) &&
+                    PeerTaxonomyProtocol.IsPath(context.Request.Path.Value ?? ""))
+                {
+                    await HandleTaxonomyAsync(context, grant).ConfigureAwait(false);
+                    return;
+                }
+
+                if (HttpMethods.IsPost(context.Request.Method) &&
+                    PeerLifecycleProtocol.IsPath(context.Request.Path.Value ?? ""))
+                {
+                    await HandleLifecycleAsync(context, grant).ConfigureAwait(false);
+                    return;
+                }
+
                 using ILibraryRequestLease? lease = _requests.TryAcquire();
                 if (lease is null || lease.UseCases.Kind != LibrarySessionKind.Local ||
                     !lease.UseCases.Capabilities.Catalog)

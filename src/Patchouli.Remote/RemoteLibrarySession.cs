@@ -44,6 +44,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
     private readonly RemoteLibrarySearchUseCases _search;
     private readonly RemoteOcrQueueUseCases _ocrQueue;
     private readonly RemoteOcrPresetUseCases _ocrPresets;
+    private readonly RemoteTaxonomyUseCases _taxonomy;
+    private readonly RemoteItemLifecycleUseCases _itemLifecycle;
     private AuthenticatedPeerDataCapabilities? _negotiatedData;
     AuthenticatedPeerDataCapabilities? IAuthenticatedPeerDataNegotiation.NegotiatedDataCapabilities => _negotiatedData;
 
@@ -62,6 +64,11 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         _search = new RemoteLibrarySearchUseCases(this);
         _ocrQueue = new RemoteOcrQueueUseCases(this, () => Capabilities.OcrQueue, () => Identity.LibraryId);
         _ocrPresets = new RemoteOcrPresetUseCases(this, () => Capabilities.OcrPresets);
+        _taxonomy = new RemoteTaxonomyUseCases(this, () => Capabilities.Catalog, () => Capabilities.ItemWrite,
+            () => Identity.LibraryId);
+        _itemLifecycle = new RemoteItemLifecycleUseCases(this, () => Capabilities.Catalog, () => Capabilities.ItemWrite,
+            () => Capabilities.BibliographyImport, () => Capabilities.TranslationInvocation,
+            () => Identity.LibraryId);
         _documentPageRead = new RemoteDocumentPageReadUseCases(this,
             () => _negotiatedData?.DocumentPageRead == true && Capabilities.DocumentPageRead);
         _itemWrite =
@@ -82,6 +89,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
     public IWebCaptureService Capture => _capture;
     public ITranslationCaptureService Translation => _translation;
     public ILibraryCatalogUseCases Catalog => this;
+    public ILibraryTaxonomyUseCases Taxonomy => _taxonomy;
+    public UseCases.ItemWrite.ILibraryItemLifecycleUseCases ItemLifecycle => _itemLifecycle;
     public UseCases.Browse.ILibraryBrowseUseCases Browse => _browse;
     public UseCases.ItemRead.ILibraryItemReadUseCases ItemRead => _itemRead;
 
@@ -380,7 +389,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
                     ? new ByteArrayContent(encodedBody)
                     : JsonContent.Create(body, body.GetType(), options: CatalogPeerProtocol.Json);
                 if (PeerInteractionProtocol.IsPath(path) || CatalogPeerProtocol.IsMediaSearchPath(path) ||
-                    PeerOcrProtocol.IsPath(path))
+                    PeerOcrProtocol.IsPath(path) || PeerTaxonomyProtocol.IsPath(path) ||
+                    PeerLifecycleProtocol.IsPath(path))
                 {
                     request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                     request.Headers.ExpectContinue = true;
@@ -481,7 +491,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         {
             string code = error switch
             {
-                _ when PeerInteractionProtocol.IsPath(path) && PeerInteractionProtocol.SafeError(error) => error,
+                _ when (PeerInteractionProtocol.IsPath(path) || PeerTaxonomyProtocol.IsPath(path) ||
+                        PeerLifecycleProtocol.IsPath(path)) && PeerInteractionProtocol.SafeError(error) => error,
                 _ when CatalogPeerProtocol.IsMediaSearchPath(path) &&
                        CatalogPeerProtocol.MediaSearchErrorStatus(error) is { } status &&
                        response.StatusCode == status => error,

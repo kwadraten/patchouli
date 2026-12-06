@@ -97,7 +97,7 @@ public static class SessionErrorCodes
 /// in process and own their worker boundary. New interaction groups are added by migration slice,
 /// never by exposing a service graph. UI interactions and listener settings remain device-local.
 /// </summary>
-public interface ILibraryUseCases
+public interface ILibraryUseCases : ItemWrite.ILibraryItemLifecycleProvider
 {
     LibrarySessionKind Kind { get; }
     LibrarySessionCapabilities Capabilities { get; }
@@ -118,6 +118,8 @@ public interface ILibraryUseCases
     /// are a separate Host-owned lookup, never part of this page.
     /// </summary>
     ILibraryCatalogUseCases Catalog { get; }
+
+    ILibraryTaxonomyUseCases Taxonomy => UnavailableLibraryTaxonomy.Instance;
 
     Documents.IDocumentExportUseCases DocumentExport => Documents.UnavailableDocumentExport.Instance;
     Documents.IPageContentUseCases PageContent => Documents.UnavailablePageContent.Instance;
