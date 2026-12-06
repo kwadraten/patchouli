@@ -1,30 +1,29 @@
 using Patchouli.Core.Conflicts;
 using Patchouli.Core.Operations;
 using Patchouli.Core.Results;
-using Patchouli.Infrastructure.Snapshots;
+using Patchouli.UseCases.Snapshots;
 
 namespace Patchouli.UI.Services;
 
 /// <summary>
-/// Connects the shared conflict dialog to the snapshot coordinator without exposing plan mutation to the view.
-/// Each execution returns a replacement immutable plan; it never applies content to the runtime library.
+/// Connects the shared conflict dialog to the snapshot use cases and keeps the current review for confirmation.
 /// </summary>
 public sealed class SnapshotContentConflictActionExecutor : IConflictActionExecutor
 {
-    private readonly ISnapshotSyncCoordinator _snapshotSync;
+    private readonly ISnapshotUseCases _snapshots;
 
     public SnapshotContentConflictActionExecutor(
-        ISnapshotSyncCoordinator snapshotSync,
-        SnapshotContentResolutionPlan plan,
+        ISnapshotUseCases snapshots,
+        SnapshotIncomingReview review,
         string conflictCode)
     {
-        _snapshotSync = snapshotSync;
-        Plan = plan;
+        _snapshots = snapshots;
+        Review = review;
         ConflictCode = conflictCode;
     }
 
     public string ConflictCode { get; }
-    public SnapshotContentResolutionPlan Plan { get; private set; }
+    public SnapshotIncomingReview Review { get; private set; }
 
     public async Task<Result<ConflictExecutionResult>> ExecuteAsync(
         ConflictDescriptor conflict,
@@ -39,18 +38,18 @@ public sealed class SnapshotContentConflictActionExecutor : IConflictActionExecu
                 [conflict]);
         }
 
-        Result<SnapshotContentResolutionPlan> updated = await _snapshotSync.ResolveContentConflictAsync(
-            Plan,
+        Result<SnapshotIncomingReview> updated = await _snapshots.ResolveContentConflictAsync(
+            Review.ReviewId,
             conflict.ConflictId,
             selection,
             cancellationToken);
         if (updated.IsFailure)
         {
             return Result<ConflictExecutionResult>.Failure(updated.ErrorCode!, updated.ErrorMessage!,
-                updated.Conflicts);
+                updated.Conflicts, updated.Details);
         }
 
-        ConflictDescriptor? resolved = updated.Value.BranchImportPlan.Conflicts.SingleOrDefault(candidate =>
+        ConflictDescriptor? resolved = updated.Value.Conflicts.SingleOrDefault(candidate =>
             string.Equals(candidate.ConflictId, conflict.ConflictId, StringComparison.Ordinal));
         if (resolved is null)
         {
@@ -60,7 +59,7 @@ public sealed class SnapshotContentConflictActionExecutor : IConflictActionExecu
                 [conflict]);
         }
 
-        Plan = updated.Value;
+        Review = updated.Value;
         return Result<ConflictExecutionResult>.Success(new ConflictExecutionResult(resolved));
     }
 }

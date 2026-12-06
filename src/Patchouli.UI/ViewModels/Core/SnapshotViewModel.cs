@@ -3,7 +3,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Conflicts;
 using Patchouli.Core.Operations;
 using Patchouli.Core.Results;
-using Patchouli.Infrastructure.Snapshots;
 using Patchouli.UI.Services;
 using Patchouli.UseCases;
 using Patchouli.UseCases.Snapshots;
@@ -18,16 +17,14 @@ public enum SyncCenterSection
 }
 
 /// <summary>
-/// The user-facing Sync Center state. The coordinator owns all internal paths, staging, device identity, and lineage;
-/// this model only selects an intentional user operation and presents its durable outcome.
+/// The user-facing Sync Center state. It sends user selections to the snapshot use cases and presents their outcomes.
 /// </summary>
 public sealed partial class SnapshotViewModel : ViewModelBase
 {
     private readonly ISnapshotPageOwner _owner;
     private readonly Func<Task<ILibraryUseCases>> _useCases;
-    private SnapshotContentResolutionPlan? _contentPlan;
     private SnapshotPageStatus? _status;
-    private SnapshotIncomingPlan? _incoming;
+    private SnapshotIncomingReview? _incoming;
 
     [ObservableProperty] public partial NavCategoryViewModel ActiveNavSection { get; set; }
     [ObservableProperty] public partial string ExportDestinationDirectory { get; set; } = "";
@@ -148,9 +145,9 @@ public sealed partial class SnapshotViewModel : ViewModelBase
         ? $"同步目录当前快照：{ShortId(snapshotId)}"
         : "同步目录中尚无可用快照";
 
-    [ExcludeFromDerivedGeneration] public int IncomingItemCount => _incoming?.Items.Count ?? 0;
+    [ExcludeFromDerivedGeneration] public int IncomingItemCount => _incoming?.ItemCount ?? 0;
 
-    [ExcludeFromDerivedGeneration] public int IncomingDocumentCount => _incoming?.Documents.Count ?? 0;
+    [ExcludeFromDerivedGeneration] public int IncomingDocumentCount => _incoming?.DocumentCount ?? 0;
 
     [ExcludeFromDerivedGeneration]
     public int BlockingConflictCount => _incoming?.Conflicts.Count(conflict =>
@@ -159,11 +156,10 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     [ExcludeFromDerivedGeneration] public int WarningCount => _incoming?.Warnings.Count ?? 0;
 
-    [ExcludeFromDerivedGeneration] public bool HasIncomingPlan => _contentPlan is not null;
+    [ExcludeFromDerivedGeneration] public bool HasIncomingPlan => _incoming is not null;
 
     [ExcludeFromDerivedGeneration]
-    public bool CanResolveContentConflicts => _contentPlan?.BranchImportPlan.Conflicts.Any(
-        IsExecutableContentConflict) == true;
+    public bool CanResolveContentConflicts => _incoming?.Conflicts.Any(IsExecutableContentConflict) == true;
 
     [ExcludeFromDerivedGeneration]
     public bool CanApply => HasIncomingPlan && ConfirmApply && BlockingConflictCount == 0;
@@ -225,12 +221,8 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             OperationMessage = result.IsSuccess
                 ? "快照已发布到同步目录。"
                 : DescribeFailure(result);
-            if (result.ErrorCode == SessionErrorCodes.CapabilityUnavailable)
-            {
-                return; // Remote denial must not invoke device logging or revision/status fallbacks.
-            }
-
-            await RefreshAfterOperationAsync("publish_snapshot", result.IsSuccess, services, libraryGeneration);
+            await RefreshAfterOperationAsync("publish_snapshot", result.IsSuccess, services, libraryGeneration,
+                result.ErrorCode);
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -244,15 +236,14 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     private async Task ExportAsync()
     {
-        ISnapshotSyncCoordinator services = await _owner.DeviceOperationsAsync();
+        ILibraryUseCases services = await _useCases();
         int libraryGeneration = _owner.LibraryGeneration;
+        ISnapshotUseCases snapshots = await GetSnapshotOperationsAsync(services);
         try
         {
-            Result<SnapshotExportResult> result = await _owner.ModalOperations.RunAsync(
+            Result<SnapshotExported> result = await _owner.ModalOperations.RunAsync(
                 new ModalOperationOptions("导出快照包", "正在创建可移动的目录快照包。", true),
-                async context => await services.ExportAsync(
-                    new SnapshotExportRequest(ExportDestinationDirectory),
-                    context.CancellationToken));
+                context => snapshots.ExportAsync(ExportDestinationDirectory, context.CancellationToken));
             if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
@@ -262,7 +253,7 @@ public sealed partial class SnapshotViewModel : ViewModelBase
                 ? "快照目录包已导出，同步目录内容未受影响。"
                 : DescribeFailure(result);
             await RefreshAfterOperationAsync("export_snapshot_package", result.IsSuccess, services,
-                libraryGeneration);
+                libraryGeneration, result.ErrorCode);
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -274,29 +265,32 @@ public sealed partial class SnapshotViewModel : ViewModelBase
         }
     }
 
-    private async Task CheckCurrentAsync()
+    private Task CheckCurrentAsync()
     {
-        await InspectAsync(SnapshotIncomingRequest.CurrentSyncRoot, "检查同步根目录中的快照", "inspect_sync_current");
+        return InspectAsync(static (snapshots, cancellationToken) => snapshots.InspectCurrentAsync(cancellationToken),
+            "检查同步根目录中的快照", "inspect_sync_current");
     }
 
-    private async Task OpenPackageAsync()
+    private Task OpenPackageAsync()
     {
-        await InspectAsync(
-            new SnapshotIncomingRequest(SnapshotIncomingSource.ExportPackage, PackageManifestPath),
+        return InspectAsync(
+            (snapshots, cancellationToken) => snapshots.InspectPackageAsync(PackageManifestPath, cancellationToken),
             "打开快照目录包",
             "inspect_snapshot_package");
     }
 
-    private async Task InspectAsync(SnapshotIncomingRequest request, string title, string operation)
+    private async Task InspectAsync(
+        Func<ISnapshotUseCases, CancellationToken, Task<Result<SnapshotIncomingReview>>> inspect,
+        string title, string operation)
     {
-        ISnapshotSyncCoordinator services = await _owner.DeviceOperationsAsync();
+        ILibraryUseCases services = await _useCases();
         int libraryGeneration = _owner.LibraryGeneration;
+        ISnapshotUseCases snapshots = await GetSnapshotOperationsAsync(services);
         try
         {
-            Result<SnapshotIncomingPlan> result = await _owner.ModalOperations.RunAsync(
+            Result<SnapshotIncomingReview> result = await _owner.ModalOperations.RunAsync(
                 new ModalOperationOptions(title, "正在验证并检查传入内容。", true),
-                async context => await services.InspectIncomingAsync(request,
-                    context.CancellationToken));
+                context => inspect(snapshots, context.CancellationToken));
             if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
@@ -305,7 +299,6 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             if (result.IsSuccess)
             {
                 _incoming = result.Value;
-                _contentPlan = result.Value.ContentPlan;
                 ConfirmApply = false;
                 OperationMessage = BlockingConflictCount > 0
                     ? "存在阻塞冲突，请先解决冲突再应用。"
@@ -313,12 +306,17 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             }
             else
             {
-                _incoming = null;
-                _contentPlan = null;
+                ClearIncomingPlan();
                 OperationMessage = DescribeFailure(result);
             }
 
-            await RefreshAfterOperationAsync(operation, result.IsSuccess, services, libraryGeneration);
+            if (result.ErrorCode == SessionErrorCodes.CapabilityUnavailable)
+            {
+                RaiseIncoming();
+            }
+
+            await RefreshAfterOperationAsync(operation, result.IsSuccess, services, libraryGeneration,
+                result.ErrorCode);
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -332,22 +330,21 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     private async Task ApplyAsync()
     {
-        if (_contentPlan is null)
+        if (_incoming is not { } review)
         {
             OperationMessage = "请先检查一个传入快照。";
             RaiseIncoming();
             return;
         }
 
-        ISnapshotSyncCoordinator services = await _owner.DeviceOperationsAsync();
+        ILibraryUseCases services = await _useCases();
         int libraryGeneration = _owner.LibraryGeneration;
+        ISnapshotUseCases snapshots = await GetSnapshotOperationsAsync(services);
         try
         {
-            Result<SnapshotApplyResult> result = await _owner.ModalOperations.RunAsync(
+            Result<SnapshotLocalStatus> result = await _owner.ModalOperations.RunAsync(
                 new ModalOperationOptions("应用快照内容", "正在验证并应用传入内容。", true),
-                async context => await services.ApplyAsync(
-                    _contentPlan with { IsExplicitlyConfirmed = ConfirmApply },
-                    context.CancellationToken));
+                context => snapshots.ApplyAsync(review.ReviewId, ConfirmApply, context.CancellationToken));
             if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
@@ -357,6 +354,11 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             {
                 ClearIncomingPlan();
                 await _owner.RefreshSyncedMetadataLookupAsync();
+                if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
+                {
+                    return;
+                }
+
                 OperationMessage = "快照内容已应用，搜索索引将在后台自动更新。";
             }
             else
@@ -364,7 +366,8 @@ public sealed partial class SnapshotViewModel : ViewModelBase
                 OperationMessage = DescribeFailure(result);
             }
 
-            await RefreshAfterOperationAsync("apply_snapshot_plan", result.IsSuccess, services, libraryGeneration);
+            await RefreshAfterOperationAsync("apply_snapshot_plan", result.IsSuccess, services, libraryGeneration,
+                result.ErrorCode);
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -378,22 +381,21 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     private async Task DiscardIncomingAsync()
     {
-        if (_contentPlan is null)
+        if (_incoming is not { } review)
         {
             OperationMessage = "请先检查一个传入快照。";
             RaiseIncoming();
             return;
         }
 
-        ISnapshotSyncCoordinator services = await _owner.DeviceOperationsAsync();
+        ILibraryUseCases services = await _useCases();
         int libraryGeneration = _owner.LibraryGeneration;
+        ISnapshotUseCases snapshots = await GetSnapshotOperationsAsync(services);
         try
         {
             Result result = await _owner.ModalOperations.RunAsync(
                 new ModalOperationOptions("丢弃传入快照", "正在清理已检查的传入内容。", true),
-                async context => await services.DiscardIncomingAsync(
-                    _contentPlan,
-                    context.CancellationToken));
+                context => snapshots.DiscardIncomingAsync(review.ReviewId, context.CancellationToken));
             if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
@@ -410,7 +412,7 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             }
 
             await RefreshAfterOperationAsync("discard_snapshot_branch", result.IsSuccess, services,
-                libraryGeneration);
+                libraryGeneration, result.ErrorCode);
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -424,24 +426,23 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     private async Task KeepIncomingCopyAsync()
     {
-        if (_contentPlan is null)
+        if (_incoming is not { } review)
         {
             OperationMessage = "请先检查一个传入快照。";
             RaiseIncoming();
             return;
         }
 
-        ISnapshotSyncCoordinator services = await _owner.DeviceOperationsAsync();
+        ILibraryUseCases services = await _useCases();
         int libraryGeneration = _owner.LibraryGeneration;
+        ISnapshotUseCases snapshots = await GetSnapshotOperationsAsync(services);
         try
         {
             Result<string> result = await _owner.ModalOperations.RunAsync(
                 new ModalOperationOptions("保留传入副本", "正在创建独立资料库副本并清理传入内容。", true),
-                async context =>
-                    await services.KeepIncomingAsSeparateLibraryCopyAsync(
-                        _contentPlan,
-                        IncomingCopyDestinationPath,
-                        context.CancellationToken));
+                context => snapshots.KeepIncomingAsSeparateLibraryCopyAsync(review.ReviewId,
+                    IncomingCopyDestinationPath,
+                    context.CancellationToken));
             if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
             {
                 return;
@@ -458,7 +459,7 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             }
 
             await RefreshAfterOperationAsync("keep_snapshot_branch_copy", result.IsSuccess, services,
-                libraryGeneration);
+                libraryGeneration, result.ErrorCode);
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -472,21 +473,22 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     private async Task ResolveConflictsAsync()
     {
-        if (_contentPlan is null)
+        if (_incoming is null)
         {
             OperationMessage = "请先检查一个传入快照。";
             RaiseIncoming();
             return;
         }
 
-        ISnapshotSyncCoordinator services = await _owner.DeviceOperationsAsync();
+        ILibraryUseCases services = await _useCases();
         int libraryGeneration = _owner.LibraryGeneration;
-        while (FindNextExecutableContentConflict() is { } conflict)
+        ISnapshotUseCases snapshots = await GetSnapshotOperationsAsync(services);
+        while (_owner.IsCurrentLibraryContext(services, libraryGeneration) &&
+               _incoming is { } review && review.Conflicts.FirstOrDefault(IsExecutableContentConflict) is { } conflict)
         {
-            SnapshotContentConflictActionExecutor executor = new(services, _contentPlan,
-                conflict.ConflictCode);
+            SnapshotContentConflictActionExecutor executor = new(snapshots, review, conflict.ConflictCode);
             Result<ConflictResolutionResult> resolution = await _owner.ResolveConflictAsync(conflict, executor);
-            if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
+            if (!_owner.IsCurrentLibraryContext(services, libraryGeneration) || !ReferenceEquals(_incoming, review))
             {
                 return;
             }
@@ -495,7 +497,7 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             {
                 OperationMessage = DescribeFailure(resolution);
                 await RefreshAfterOperationAsync("resolve_snapshot_content_conflict", false, services,
-                    libraryGeneration);
+                    libraryGeneration, resolution.ErrorCode);
                 return;
             }
 
@@ -506,7 +508,14 @@ public sealed partial class SnapshotViewModel : ViewModelBase
                 return;
             }
 
-            ReplaceContentPlan(executor.Plan);
+            _incoming = executor.Review;
+            ConfirmApply = false;
+            RaiseIncoming();
+        }
+
+        if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
+        {
+            return;
         }
 
         OperationMessage = BlockingConflictCount == 0
@@ -516,10 +525,22 @@ public sealed partial class SnapshotViewModel : ViewModelBase
             libraryGeneration);
     }
 
-    private async Task RefreshAfterOperationAsync(string operation, bool succeeded, ILibraryUseCases services,
-        int libraryGeneration)
+    private async Task<ISnapshotUseCases> GetSnapshotOperationsAsync(ILibraryUseCases services)
     {
-        if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
+        if (!services.Capabilities.Snapshot || services.Snapshots is not ISnapshotUseCases snapshots)
+        {
+            return UnavailableLibrarySnapshots.Instance;
+        }
+
+        await _owner.PrepareSnapshotOperationAsync();
+        return snapshots;
+    }
+
+    private async Task RefreshAfterOperationAsync(string operation, bool succeeded, ILibraryUseCases services,
+        int libraryGeneration, string? errorCode = null)
+    {
+        if (errorCode == SessionErrorCodes.CapabilityUnavailable ||
+            !_owner.IsCurrentLibraryContext(services, libraryGeneration))
         {
             return;
         }
@@ -538,36 +559,6 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
         await _owner.LogOperationAsync(operation, "Snapshot sync operation cancelled.");
         await RefreshStatusAsync(services, libraryGeneration);
-    }
-
-    private async Task RefreshAfterOperationAsync(
-        string operation,
-        bool succeeded,
-        ISnapshotSyncCoordinator services,
-        int libraryGeneration)
-    {
-        if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
-        {
-            return;
-        }
-
-        await _owner.LogOperationAsync(operation,
-            succeeded ? "Snapshot sync operation completed." : "Snapshot sync operation failed.");
-        await RefreshStatusAsync(await _useCases(), libraryGeneration);
-    }
-
-    private async Task RefreshAfterCancellationAsync(
-        string operation,
-        ISnapshotSyncCoordinator services,
-        int libraryGeneration)
-    {
-        if (!_owner.IsCurrentLibraryContext(services, libraryGeneration))
-        {
-            return;
-        }
-
-        await _owner.LogOperationAsync(operation, "Snapshot sync operation cancelled.");
-        await RefreshStatusAsync(await _useCases(), libraryGeneration);
     }
 
     private async Task RefreshStatusAsync(ILibraryUseCases services, int libraryGeneration)
@@ -615,8 +606,7 @@ public sealed partial class SnapshotViewModel : ViewModelBase
 
     private void RaiseIncoming()
     {
-        // Properties below derive from immutable inspection records _incoming / _contentPlan (or LINQ queries).
-        // They cannot be handled by DerivedPropertyGenerator because _incoming/_contentPlan are not ObservableObjects.
+        // Properties below derive from the immutable review _incoming, which is not an ObservableObject.
         // HasIncomingPlan and BlockingConflictCount are get-only properties without setters, so DerivedPropertyGenerator
         // cannot cascade from them. CanApply must therefore be raised manually here and on ConfirmApply changes.
         Raise(nameof(IncomingItemCount));
@@ -633,11 +623,6 @@ public sealed partial class SnapshotViewModel : ViewModelBase
         KeepIncomingCopyCommand.NotifyCanExecuteChanged();
     }
 
-    private ConflictDescriptor? FindNextExecutableContentConflict()
-    {
-        return _contentPlan?.BranchImportPlan.Conflicts.FirstOrDefault(IsExecutableContentConflict);
-    }
-
     private static bool IsExecutableContentConflict(ConflictDescriptor conflict)
     {
         return conflict.ResolutionStatus == ConflictResolutionStatus.Unresolved &&
@@ -645,25 +630,8 @@ public sealed partial class SnapshotViewModel : ViewModelBase
                conflict.ConflictCode is ConflictCode.SameIdDifferentContent or ConflictCode.PrimaryDocumentConflict;
     }
 
-    private void ReplaceContentPlan(SnapshotContentResolutionPlan plan)
-    {
-        _contentPlan = plan;
-        if (_incoming is not null)
-        {
-            _incoming = _incoming with
-            {
-                ContentPlan = plan,
-                Conflicts = plan.BranchImportPlan.Conflicts
-            };
-        }
-
-        ConfirmApply = false;
-        RaiseIncoming();
-    }
-
     private void ClearIncomingPlan()
     {
-        _contentPlan = null;
         _incoming = null;
         ConfirmApply = false;
     }
