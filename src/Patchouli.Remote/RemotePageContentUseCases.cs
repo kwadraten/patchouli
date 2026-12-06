@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Patchouli.Core.Documents;
@@ -17,7 +18,7 @@ internal sealed class RemotePageContentUseCases(
     Func<long> generation,
     Func<string?> connectionError,
     Action<string> disconnected,
-    TimeProvider clock) : IPageContentUseCases
+    TimeProvider clock) : IPageContentUseCases, IPeerPageDraftRecovery
 {
     private sealed class Owner(
         Guid id,
@@ -31,17 +32,32 @@ internal sealed class RemotePageContentUseCases(
         internal readonly PeerPageOwnerFrameReader Reader = reader;
         internal Task Monitor = Task.CompletedTask;
         internal PageEditSession? Session;
-        internal volatile bool Active = true;
+        private int _active = 1;
+
+        internal bool Active => Volatile.Read(ref _active) == 1;
+
+        internal bool Deactivate()
+        {
+            return Interlocked.Exchange(ref _active, 0) == 1;
+        }
     }
 
     private readonly object _gate = new();
+    private readonly HttpClient _http = SetClientSessionHeader(http);
     private readonly Dictionary<PageEditSessionId, Owner> _sessions = [];
     private readonly HashSet<Owner> _owners = [];
     private readonly HashSet<PageEditSessionId> _activeHints = [];
     private readonly Dictionary<PageId, (long Generation, PageContentSnapshot Snapshot)> _cache = [];
     private bool _stopping;
     private Task? _stop;
+    private (Guid InstanceId, long Epoch)? _peerHost;
     private TaskCompletionSource _invalidated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static HttpClient SetClientSessionHeader(HttpClient client)
+    {
+        client.DefaultRequestHeaders.Add(CatalogPeerProtocol.ClientSessionIdHeader, Guid.NewGuid().ToString());
+        return client;
+    }
 
     internal Task CacheInvalidated
     {
@@ -84,7 +100,7 @@ internal sealed class RemotePageContentUseCases(
             _activeHints.Clear();
             foreach (Owner owner in _owners)
             {
-                owner.Active = false;
+                owner.Deactivate();
                 owner.Stop.Cancel();
             }
         }
@@ -163,7 +179,7 @@ internal sealed class RemotePageContentUseCases(
             }
         }
 
-        if (session is not null && (owner is null || !owner.Active))
+        if (owner?.Active == false || (session is not null && owner is null))
         {
             return Failure<T>(PageEditConcurrencyErrors.EndedSession);
         }
@@ -247,6 +263,12 @@ internal sealed class RemotePageContentUseCases(
             return Failure<Owner>(SessionErrorCodes.CapabilityUnavailable);
         }
 
+        if (connectionError() is { } error)
+        {
+            return Failure<Owner>(error);
+        }
+
+        long generationAtOpen = generation();
         CancellationTokenSource stop = new();
         Guid id = Guid.NewGuid();
         HttpResponseMessage? response = null;
@@ -259,7 +281,7 @@ internal sealed class RemotePageContentUseCases(
                 CancellationTokenSource.CreateLinkedTokenSource(token, stop.Token, deadline.Token);
             using HttpRequestMessage request = new(HttpMethod.Get,
                 PeerPageContentProtocol.OwnerPath + "?owner=" + id + "&library=" + library());
-            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 return Failure<Owner>(SessionErrorCodes.AuthenticationFailed);
@@ -271,6 +293,11 @@ internal sealed class RemotePageContentUseCases(
                 return Failure<Owner>(SessionErrorCodes.Unavailable);
             }
 
+            if (!TryReadPeerHost(response, out (Guid InstanceId, long Epoch)? peerHost))
+            {
+                return Failure<Owner>(SessionErrorCodes.InvalidResponse);
+            }
+
             reader = new PeerPageOwnerFrameReader(await response.Content.ReadAsStreamAsync(linked.Token));
             string? line = await reader.ReadLineAsync(linked.Token);
             PeerPageOwnerHello? hello = line is null
@@ -279,14 +306,30 @@ internal sealed class RemotePageContentUseCases(
             if (hello is null || hello.OwnerId != id || hello.LibraryId != library() ||
                 hello.Expires <= clock.GetUtcNow())
             {
-                reader.Dispose();
                 return Failure<Owner>(SessionErrorCodes.InvalidResponse);
             }
 
             Owner owner = new(id, stop, response, reader);
+            bool hostChanged;
             lock (_gate)
             {
-                _owners.Add(owner);
+                if (_stopping || generationAtOpen != generation())
+                {
+                    return Failure<Owner>(SessionErrorCodes.Unavailable);
+                }
+
+                hostChanged = _peerHost is not null && _peerHost != peerHost;
+                if (!hostChanged)
+                {
+                    _peerHost = peerHost;
+                    _owners.Add(owner);
+                }
+            }
+
+            if (hostChanged)
+            {
+                disconnected(SessionErrorCodes.Disconnected);
+                return Failure<Owner>(SessionErrorCodes.Disconnected);
             }
 
             handedToMonitor = true;
@@ -310,6 +353,30 @@ internal sealed class RemotePageContentUseCases(
                 stop.Dispose();
             }
         }
+    }
+
+    private static bool TryReadPeerHost(HttpResponseMessage response, out (Guid InstanceId, long Epoch)? peerHost)
+    {
+        peerHost = null;
+        bool hasInstance = response.Headers.TryGetValues(CatalogPeerProtocol.HostInstanceIdHeader,
+            out IEnumerable<string>? instances);
+        bool hasEpoch = response.Headers.TryGetValues(CatalogPeerProtocol.HostEpochHeader,
+            out IEnumerable<string>? epochs);
+        if (!hasInstance && !hasEpoch)
+        {
+            return true; // Older peers omit both fields.
+        }
+
+        if (instances is null || epochs is null ||
+            !Guid.TryParseExact(string.Join(",", instances), "D", out Guid instance) || instance == Guid.Empty ||
+            !long.TryParse(string.Join(",", epochs), NumberStyles.None, CultureInfo.InvariantCulture, out long epoch) ||
+            epoch <= 0)
+        {
+            return false;
+        }
+
+        peerHost = (instance, epoch);
+        return true;
     }
 
     private async Task Monitor(Owner owner)
@@ -366,7 +433,7 @@ internal sealed class RemotePageContentUseCases(
         }
         finally
         {
-            owner.Active = false;
+            owner.Deactivate();
             Clear();
             owner.Stop.Cancel();
             owner.Reader.Dispose();
@@ -377,18 +444,32 @@ internal sealed class RemotePageContentUseCases(
     public Task<Result<PageEditStart>> BeginPageEditAsync(DocumentInstanceId documentId, PageId pageId,
         CancellationToken cancellationToken = default)
     {
-        return BeginPageEditCoreAsync(documentId, pageId, null, cancellationToken);
+        return BeginPageEditCoreAsync(documentId, pageId, null, null, cancellationToken);
     }
 
     public Task<Result<PageEditStart>> BeginPageEditAtRevisionAsync(DocumentInstanceId documentId, PageId pageId,
         DocumentTreeRevisionId expectedRevision, CancellationToken cancellationToken = default)
     {
-        return BeginPageEditCoreAsync(documentId, pageId, expectedRevision, cancellationToken);
+        return BeginPageEditCoreAsync(documentId, pageId, expectedRevision, null, cancellationToken);
+    }
+
+    public Task<Result<PageEditStart>> RecoverPageEditAsync(DocumentInstanceId documentId, PageId pageId,
+        PageEditSessionId draftSessionId, DocumentTreeRevisionId? expectedRevision = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (draftSessionId.Value == Guid.Empty)
+        {
+            return Task.FromResult(Failure<PageEditStart>(CatalogPeerProtocol.InvalidRequest));
+        }
+
+        return BeginPageEditCoreAsync(documentId, pageId, expectedRevision, draftSessionId, cancellationToken);
     }
 
     private async Task<Result<PageEditStart>> BeginPageEditCoreAsync(DocumentInstanceId documentId, PageId pageId,
-        DocumentTreeRevisionId? expectedRevision, CancellationToken cancellationToken)
+        DocumentTreeRevisionId? expectedRevision, PageEditSessionId? recoverSessionId,
+        CancellationToken cancellationToken)
     {
+        long generationAtBegin = generation();
         Result<Owner> opened = await OpenOwner(cancellationToken);
         if (opened.IsFailure)
         {
@@ -399,7 +480,8 @@ internal sealed class RemotePageContentUseCases(
         bool published = false;
         try
         {
-            Result<PageEditStart> result = await Call<PageEditStart>("begin", null,
+            string operation = recoverSessionId is null ? "begin" : CatalogPeerProtocol.RecoverPageDraftOperation;
+            Result<PageEditStart> result = await Call<PageEditStart>(operation, recoverSessionId,
                 new PeerPageLocation(documentId, pageId, expectedRevision), cancellationToken, owner);
             if (result.IsFailure)
             {
@@ -409,6 +491,7 @@ internal sealed class RemotePageContentUseCases(
             PageEditStart start = result.Value;
             if (start.Session.DocumentInstanceId != documentId || start.Session.PageId != pageId ||
                 start.Session.SessionId.Value == Guid.Empty ||
+                (recoverSessionId is { } expectedSession && start.Session.SessionId != expectedSession) ||
                 start.Session.DraftRevisionId != start.Baseline.RevisionId || !Valid(start.Baseline,
                     new PageContentRead(documentId, pageId, start.Session.DraftRevisionId, start.Session.SessionId)))
             {
@@ -425,6 +508,11 @@ internal sealed class RemotePageContentUseCases(
 
             lock (_gate)
             {
+                if (_stopping || !owner.Active || generationAtBegin != generation())
+                {
+                    return Failure<PageEditStart>(PageEditConcurrencyErrors.EndedSession);
+                }
+
                 _sessions[start.Session.SessionId] = owner;
                 _activeHints.Add(start.Session.SessionId);
                 _cache[pageId] = (generation(), start.Baseline);
@@ -437,8 +525,7 @@ internal sealed class RemotePageContentUseCases(
         {
             if (!published)
             {
-                owner.Stop.Cancel();
-                await owner.Monitor.ConfigureAwait(false);
+                await CloseOwner(owner, true).ConfigureAwait(false);
             }
         }
     }
@@ -677,13 +764,21 @@ internal sealed class RemotePageContentUseCases(
         lock (_gate)
         {
             owner = _sessions[id];
-            owner.Active = false;
         }
 
+        await CloseOwner(owner, preserve).ConfigureAwait(false);
+    }
+
+    private async Task CloseOwner(Owner owner, bool preserve)
+    {
         try
         {
-            await peer.InvokeAsync<PeerPageAck>(PeerPageContentProtocol.Path, preserve ? "seal-owner" : "end-owner",
-                new PeerPageCall(owner.Id, id, JsonSerializer.SerializeToElement(new { })), CancellationToken.None);
+            if (owner.Deactivate() && connectionError() is null)
+            {
+                await peer.InvokeAsync<PeerPageAck>(PeerPageContentProtocol.Path, preserve ? "seal-owner" : "end-owner",
+                    new PeerPageCall(owner.Id, owner.Session?.SessionId, JsonSerializer.SerializeToElement(new { })),
+                    CancellationToken.None);
+            }
         }
         finally
         {
@@ -712,20 +807,7 @@ internal sealed class RemotePageContentUseCases(
 
         foreach (Owner owner in owners)
         {
-            try
-            {
-                if (connectionError() is null && owner.Active)
-                {
-                    await peer.InvokeAsync<PeerPageAck>(PeerPageContentProtocol.Path, "end-owner",
-                        new PeerPageCall(owner.Id, owner.Session?.SessionId,
-                            JsonSerializer.SerializeToElement(new { })), CancellationToken.None);
-                }
-            }
-            finally
-            {
-                owner.Stop.Cancel();
-                await owner.Monitor.ConfigureAwait(false);
-            }
+            await CloseOwner(owner, false).ConfigureAwait(false);
         }
     }
 }

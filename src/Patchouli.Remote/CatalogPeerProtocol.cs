@@ -6,6 +6,7 @@ using Patchouli.Core.Results;
 using Patchouli.Core.Search;
 using Patchouli.UseCases;
 using Patchouli.UseCases.Catalog;
+using Patchouli.UseCases.Documents;
 using Patchouli.UseCases.Media;
 using Patchouli.UseCases.Search;
 
@@ -15,7 +16,14 @@ namespace Patchouli.Remote;
 public static class CatalogPeerProtocol
 {
     public const int Version = 1;
+
     public const string SessionPath = "/peer/catalog/v1/session";
+
+    // Clients sending this header can read the optional Host identity fields in the v1 descriptor.
+    public const string ClientSessionIdHeader = "X-Patchouli-Client-Session-Id";
+    public const string HostInstanceIdHeader = "X-Patchouli-Host-Instance-Id";
+    public const string HostEpochHeader = "X-Patchouli-Host-Epoch";
+    public const string RecoverPageDraftOperation = "recover-draft";
     public const string BrowsePath = "/peer/catalog/v1/browse";
     public const string ChangesPath = "/peer/catalog/v1/changes";
     public const string DocumentPageCountPath = "/peer/catalog/v1/media/page-count";
@@ -87,7 +95,19 @@ public static class CatalogPeerProtocol
 public sealed record CatalogPeerSession(
     int Version,
     LibraryCatalogIdentity Identity,
-    LibrarySessionCapabilities Capabilities);
+    LibrarySessionCapabilities Capabilities,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    string? HostInstanceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    long HostEpoch = 0);
+
+/// <summary>Recovers an identified detached draft using an authenticated PageEdit connection.</summary>
+public interface IPeerPageDraftRecovery
+{
+    Task<Result<PageEditStart>> RecoverPageEditAsync(DocumentInstanceId documentId, PageId pageId,
+        PageEditSessionId draftSessionId, DocumentTreeRevisionId? expectedRevision = null,
+        CancellationToken cancellationToken = default);
+}
 
 public sealed record CatalogPeerBrowse(LibraryId LibraryId, LibraryCatalogBrowseRequest Request);
 

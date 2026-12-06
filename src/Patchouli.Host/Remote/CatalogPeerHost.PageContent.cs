@@ -1,5 +1,10 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
 using Patchouli.Core.Documents;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
@@ -13,6 +18,10 @@ namespace Patchouli.Host.Remote;
 
 public sealed partial class CatalogPeerHost
 {
+    private sealed record PeerHostIdentity(string InstanceId, long Epoch);
+
+    private static readonly ConditionalWeakTable<IServer, PeerHostIdentity> PeerHostIdentities = new();
+    private static long _nextPeerHostEpoch = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private readonly object _pageOwnerGate = new();
     private readonly Dictionary<Guid, PageOwner> _pageOwners = [];
     private readonly HashSet<Guid> _sealedPageOwners = [];
@@ -22,12 +31,15 @@ public sealed partial class CatalogPeerHost
     // The table NEVER owns/disposes a Library lease. The stream handler is its sole lexical holder.
     private sealed class PageOwner(
         Guid id,
+        Guid? clientSessionId,
         string credential,
         LibraryId library,
         long generation,
         IPageContentUseCases port)
     {
         internal readonly Guid Id = id;
+        internal readonly Guid? ClientSessionId = clientSessionId;
+        internal readonly Guid OwnershipToken = Guid.NewGuid();
         internal readonly string Credential = credential;
         internal readonly LibraryId Library = library;
         internal readonly long Generation = generation;
@@ -37,7 +49,6 @@ public sealed partial class CatalogPeerHost
         internal readonly TaskCompletionSource Removed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal PageEditSession? Session;
         internal bool Started;
-        internal bool Adopted;
         internal bool Ended;
         private readonly object _endGate = new();
         private Task? _end;
@@ -57,7 +68,8 @@ public sealed partial class CatalogPeerHost
             await EndAsync(true).ConfigureAwait(false);
             if (Session is { } session && Port is LocalPageContentUseCases local)
             {
-                Result result = await local.ForceDiscardRemoteOwnershipAsync(session.SessionId).ConfigureAwait(false);
+                Result result = await local.EndRemoteOwnershipAsync(session.SessionId, OwnershipToken,
+                    false).ConfigureAwait(false);
                 if (result.IsFailure)
                 {
                     throw new InvalidOperationException("Remote force-discard failed: " + result.ErrorCode);
@@ -71,17 +83,20 @@ public sealed partial class CatalogPeerHost
             await Gate.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (Session is { } session && !Ended)
+                if (Session is { } session)
                 {
                     bool preserve;
                     lock (_endGate)
                     {
-                        preserve = Adopted && !_forceDiscard;
+                        preserve = !_forceDiscard;
                     }
 
                     Result result = Port is LocalPageContentUseCases local
-                        ? await local.EndRemoteOwnershipAsync(session.SessionId, preserve).ConfigureAwait(false)
-                        : await Port.DiscardPageEditAsync(session.SessionId).ConfigureAwait(false);
+                        ? await local.EndRemoteOwnershipAsync(session.SessionId, OwnershipToken, preserve)
+                            .ConfigureAwait(false)
+                        : Ended
+                            ? Result.Success()
+                            : await Port.DiscardPageEditAsync(session.SessionId).ConfigureAwait(false);
                     if (result.IsFailure)
                     {
                         throw new InvalidOperationException("Remote page ownership cleanup failed: " +
@@ -98,6 +113,42 @@ public sealed partial class CatalogPeerHost
         }
     }
 
+    private static bool TryReadClientSessionId(HttpContext context, out Guid? clientSessionId)
+    {
+        clientSessionId = null;
+        if (!context.Request.Headers.TryGetValue(CatalogPeerProtocol.ClientSessionIdHeader, out StringValues values))
+        {
+            return true;
+        }
+
+        if (values.Count != 1 || !Guid.TryParseExact(values[0], "D", out Guid id) || id == Guid.Empty)
+        {
+            return false;
+        }
+
+        clientSessionId = id;
+        return true;
+    }
+
+    private static PeerHostIdentity GetPeerHostIdentity(HttpContext context)
+    {
+        // Each Kestrel listener instance has its own lifetime, including across Stop/Start.
+        return PeerHostIdentities.GetValue(context.RequestServices.GetRequiredService<IServer>(), static _ =>
+            new PeerHostIdentity(Guid.NewGuid().ToString(), Interlocked.Increment(ref _nextPeerHostEpoch)));
+    }
+
+    private static Task ReplyAsync(HttpContext context, int status, CatalogPeerReply<CatalogPeerSession> reply)
+    {
+        if (reply.Value is { } descriptor && TryReadClientSessionId(context, out Guid? clientSessionId) &&
+            clientSessionId is not null)
+        {
+            PeerHostIdentity host = GetPeerHostIdentity(context);
+            reply = reply with { Value = descriptor with { HostInstanceId = host.InstanceId, HostEpoch = host.Epoch } };
+        }
+
+        return ReplyAsync(context, status, (object)reply);
+    }
+
     private async Task StreamPageOwnerAsync(HttpContext context, CatalogPeerCredentials.Grant grant,
         CancellationToken shutdown)
     {
@@ -111,6 +162,12 @@ public sealed partial class CatalogPeerHost
             !_credentials.Validate(grant, new LibraryId(libraryGuid)))
         {
             await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+            return;
+        }
+
+        if (!TryReadClientSessionId(context, out Guid? clientSessionId))
+        {
+            await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
             return;
         }
 
@@ -135,7 +192,8 @@ public sealed partial class CatalogPeerHost
             return;
         }
 
-        PageOwner owner = new(id, grant.Handle, identity.Value.LibraryId, lease.Generation, lease.UseCases.PageContent);
+        PageOwner owner = new(id, clientSessionId, grant.Handle, identity.Value.LibraryId, lease.Generation,
+            lease.UseCases.PageContent);
         bool admitted;
         lock (_pageOwnerGate)
         {
@@ -176,6 +234,14 @@ public sealed partial class CatalogPeerHost
         {
             context.Response.StatusCode = 200;
             context.Response.ContentType = "application/x-ndjson";
+            if (clientSessionId is not null)
+            {
+                PeerHostIdentity host = GetPeerHostIdentity(context);
+                context.Response.Headers[CatalogPeerProtocol.HostInstanceIdHeader] = host.InstanceId;
+                context.Response.Headers[CatalogPeerProtocol.HostEpochHeader] =
+                    host.Epoch.ToString(CultureInfo.InvariantCulture);
+            }
+
             await context.Response.WriteAsync(
                 JsonSerializer.Serialize(new PeerPageOwnerHello(id, owner.Library, _clock.GetUtcNow() + lifetime),
                     CatalogPeerProtocol.Json) + "\n", ended.Token);
@@ -259,8 +325,17 @@ public sealed partial class CatalogPeerHost
         }
 
         PeerPageCall call = Decode<PeerPageCall>(request.Payload);
+        PageContentRead? read = request.Operation == "read" ? Decode<PageContentRead>(call.Data) : null;
+        if (read is not null && read.EditSessionId != call.SessionId)
+        {
+            await ErrorAsync(context, 400, PageEditConcurrencyErrors.EndedSession);
+            return;
+        }
+
+        bool recovering = request.Operation == CatalogPeerProtocol.RecoverPageDraftOperation;
+        bool opening = request.Operation == "begin" || recovering;
         bool needsOwner = request.Operation is not ("current" or "history" or "revert" or "put-target") &&
-                          (request.Operation != "read" || Decode<PageContentRead>(call.Data).EditSessionId is not null);
+                          (read is null || read.EditSessionId is not null);
         PageOwner? owner = null;
         if (needsOwner)
         {
@@ -275,7 +350,9 @@ public sealed partial class CatalogPeerHost
                 return;
             }
 
-            if (owner.Credential != grant.Handle || owner.Library != request.LibraryId)
+            if (owner.Credential != grant.Handle || owner.Library != request.LibraryId ||
+                !TryReadClientSessionId(context, out Guid? clientSessionId) ||
+                owner.ClientSessionId != clientSessionId)
             {
                 await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
                 return;
@@ -319,7 +396,7 @@ public sealed partial class CatalogPeerHost
                 : CancellationTokenSource.CreateLinkedTokenSource(token, owner.Closing.Token);
             CancellationToken ct = linked?.Token ?? token;
             IPageContentUseCases port = owner?.Port ?? lease.UseCases.PageContent;
-            if (owner is not null && request.Operation != "begin" &&
+            if (owner is not null && !opening &&
                 (owner.Session is null || owner.Session.SessionId != call.SessionId))
             {
                 await ErrorAsync(context, 400, PageEditConcurrencyErrors.EndedSession);
@@ -352,22 +429,45 @@ public sealed partial class CatalogPeerHost
                             SafeSourceError(cleanup.ErrorCode, cleanup.ErrorMessage))));
                     break;
                 case "read":
-                    await InteractionReply(context, await port.ReadAsync(Decode<PageContentRead>(call.Data), ct));
+                    await InteractionReply(context, await port.ReadAsync(read!, ct));
                     break;
                 case "begin":
+                case CatalogPeerProtocol.RecoverPageDraftOperation:
                     if (owner!.Started)
                     {
                         await ErrorAsync(context, 400, PageEditConcurrencyErrors.EndedSession);
                         break;
                     }
 
+                    if (recovering && (owner.ClientSessionId is null ||
+                                       call.SessionId is not { } draftId || draftId.Value == Guid.Empty))
+                    {
+                        await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
+                        break;
+                    }
+
                     owner.Started = true;
                     PeerPageLocation location = Decode<PeerPageLocation>(call.Data);
-                    Result<PageEditStart> begun =
-                        location.RevisionId is { } expectedRevision
+                    Result<PageEditStart> begun;
+                    if (port is LocalPageContentUseCases local)
+                    {
+                        begun = await local.BeginRemotePageEditAsync(location.DocumentId, location.PageId,
+                            location.RevisionId, recovering ? call.SessionId : null, owner.OwnershipToken,
+                            owner.Credential, owner.ClientSessionId is not null, ct);
+                    }
+                    else if (recovering)
+                    {
+                        begun = Result<PageEditStart>.Failure(AppErrorCodes.UnsupportedOperation,
+                            "Remote draft recovery is unavailable.");
+                    }
+                    else
+                    {
+                        begun = location.RevisionId is { } expectedRevision
                             ? await port.BeginPageEditAtRevisionAsync(location.DocumentId, location.PageId,
                                 expectedRevision, ct)
                             : await port.BeginPageEditAsync(location.DocumentId, location.PageId, ct);
+                    }
+
                     if (begun.IsSuccess)
                     {
                         owner.Session = begun.Value.Session;
@@ -382,13 +482,7 @@ public sealed partial class CatalogPeerHost
                     await InteractionReply(context, begun);
                     break;
                 case "adopt":
-                    Result adopted = port.AdoptPageEdit(call.SessionId!.Value);
-                    if (adopted.IsSuccess)
-                    {
-                        owner!.Adopted = true;
-                    }
-
-                    await PageAck(context, adopted);
+                    await PageAck(context, port.AdoptPageEdit(call.SessionId!.Value));
                     break;
                 case "commit":
                     Result<DocumentTreeRevision> commit = await port.CommitPageEditAsync(call.SessionId!.Value, ct);
