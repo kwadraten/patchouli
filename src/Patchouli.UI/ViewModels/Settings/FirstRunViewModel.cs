@@ -2,23 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Files;
 using Patchouli.Core.Import;
+using Patchouli.Host.Composition;
 using Patchouli.Host.Import;
 using Patchouli.Infrastructure.Workflows;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
-using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels;
 
 public sealed partial class FirstRunViewModel : ViewModelBase
 {
-    private FirstRunWorkflow? _workflow;
-    private PdfDiscoveryService? _discovery;
-    private LibraryImportOrchestrator? _orchestrator;
-    private readonly Func<string, Task<LibraryImportOrchestrator?>>? _openDatabase;
+    private readonly IDeviceFirstRunWorkflow? _standaloneWorkflow;
+    private IDeviceFirstRunWorkflow? _openedWorkflow;
+    private readonly Func<string, Task<IDeviceFirstRunWorkflow?>>? _openDatabase;
     private readonly IModalOperationRunner? _modalOperations;
     public Action<string>? OnError { get; set; }
     public Action<string>? OnProgress { get; set; }
@@ -65,8 +66,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
 
     public FirstRunViewModel(FirstRunWorkflow workflow, PdfDiscoveryService discovery)
     {
-        _workflow = workflow;
-        _discovery = discovery;
+        // The legacy workflow already owns PDF discovery.
+        _standaloneWorkflow = new StandaloneWorkflow(workflow);
         _state = new FirstRunWorkflowState(FirstRunStep.Library, "Create a library identity.", null, null, null, null,
             null, null, false);
         OpenDatabaseCommand = new AsyncCommand(OpenDatabaseAsync);
@@ -82,7 +83,7 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         IModalOperationRunner? modalOperations = null,
         Func<Task>? complete = null)
     {
-        _openDatabase = openDatabase;
+        _openDatabase = async path => MainWindowViewModel.AdaptFirstRunOrchestrator(await openDatabase(path));
         _modalOperations = modalOperations;
         _state = FirstRunWorkflowState.Initial();
         OpenDatabaseCommand = new AsyncCommand(OpenDatabaseAsync);
@@ -214,7 +215,7 @@ public sealed partial class FirstRunViewModel : ViewModelBase
             {
                 string databasePath = DatabasePath;
                 ExistingDatabaseSetup setup =
-                    await Task.Run(() => ExistingDatabaseSetupInspector.InspectAsync(databasePath));
+                    await Task.Run(() => MainWindowViewModel.InspectFirstRunDatabaseAsync(databasePath));
                 if (DatabasePath != databasePath)
                 {
                     return;
@@ -233,7 +234,7 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         IsBusy = true;
         try
         {
-            _orchestrator = await _openDatabase(DatabasePath);
+            _openedWorkflow = await _openDatabase(DatabasePath);
             State = _existingDatabaseSetup is null
                 ? new FirstRunWorkflowState(FirstRunStep.Library, "数据库已就绪。请创建资料库身份。", null, null, null, null, null,
                     null, false)
@@ -252,7 +253,7 @@ public sealed partial class FirstRunViewModel : ViewModelBase
 
     public void Resume(LibraryImportOrchestrator orchestrator, ExistingDatabaseSetup? setup)
     {
-        _orchestrator = orchestrator;
+        _openedWorkflow = MainWindowViewModel.AdaptFirstRunOrchestrator(orchestrator);
         State = setup is null
             ? new FirstRunWorkflowState(FirstRunStep.Library, "数据库已就绪。请创建资料库身份。", null,
                 null, null, null, null, null, false)
@@ -266,9 +267,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
             return;
         }
 
-        LibraryImportOrchestrator? orchestrator = _orchestrator;
-        FirstRunWorkflow? workflow = _workflow;
-        if (orchestrator is null && workflow is null)
+        IDeviceFirstRunWorkflow? workflow = _openedWorkflow ?? _standaloneWorkflow;
+        if (workflow is null)
         {
             SetWorkflowMissingError();
             return;
@@ -278,10 +278,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         try
         {
             string name = LibraryName;
-            FirstRunWorkflowState state = await Task.Run(() => orchestrator is not null
-                ? orchestrator.CreateFirstRunLibraryAsync(name)
-                : workflow!.CreateLibraryAsync(name));
-            if (ReferenceEquals(orchestrator, _orchestrator) && ReferenceEquals(workflow, _workflow))
+            FirstRunWorkflowState state = await Task.Run(() => workflow.CreateLibraryAsync(name));
+            if (ReferenceEquals(workflow, _openedWorkflow ?? _standaloneWorkflow))
             {
                 State = state;
             }
@@ -299,9 +297,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
             return;
         }
 
-        LibraryImportOrchestrator? orchestrator = _orchestrator;
-        FirstRunWorkflow? workflow = _workflow;
-        if (orchestrator is null && workflow is null)
+        IDeviceFirstRunWorkflow? workflow = _openedWorkflow ?? _standaloneWorkflow;
+        if (workflow is null)
         {
             SetWorkflowMissingError();
             return;
@@ -317,37 +314,15 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         {
             SelectedFileSearchRoot scanRoot = SelectedScanRoot;
             string? libraryId = _state.CreatedLibraryId;
-            FirstRunImportResult result;
-            if (orchestrator is not null)
-            {
-                result = _modalOperations is null
-                    ? await Task.Run(() => orchestrator.ScanDirectoryAndImportAsync(scanRoot, libraryId))
-                    : await _modalOperations.RunAsync(
-                        new ModalOperationOptions(
-                            "初次扫描与导入",
-                            "正在扫描所选目录并导入 PDF 题录。",
-                            true),
-                        context => orchestrator.ScanDirectoryAndImportAsync(
-                            scanRoot,
-                            libraryId,
-                            context.CancellationToken,
-                            context.Report));
-            }
-            else
-            {
-                result = _modalOperations is null
-                    ? await Task.Run(() => workflow!.ScanAndImportAsync(scanRoot, libraryId))
-                    : await _modalOperations.RunAsync(
-                        new ModalOperationOptions(
-                            "初次扫描与导入",
-                            "正在扫描所选目录并导入 PDF 题录。",
-                            true),
-                        context => workflow!.ScanAndImportAsync(
-                            scanRoot,
-                            libraryId,
-                            context.CancellationToken,
-                            context.Report));
-            }
+            DeviceFirstRunImportResult result = _modalOperations is null
+                ? await Task.Run(() => workflow.ScanAndImportAsync(scanRoot, libraryId))
+                : await _modalOperations.RunAsync(
+                    new ModalOperationOptions(
+                        "初次扫描与导入",
+                        "正在扫描所选目录并导入 PDF 题录。",
+                        true),
+                    context => workflow.ScanAndImportAsync(scanRoot, libraryId, context.CancellationToken,
+                        context.Report));
 
             State = result.State;
             PdfCandidates.Clear();
@@ -385,9 +360,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
             return;
         }
 
-        LibraryImportOrchestrator? orchestrator = _orchestrator;
-        FirstRunWorkflow? workflow = _workflow;
-        if (orchestrator is null && workflow is null)
+        IDeviceFirstRunWorkflow? workflow = _openedWorkflow ?? _standaloneWorkflow;
+        if (workflow is null)
         {
             SetWorkflowMissingError();
             return;
@@ -397,28 +371,14 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         try
         {
             PdfImportRequest request = new(SelectedPdf.Path, ItemTitle, ItemAuthors, null);
-            if (orchestrator is not null)
-            {
-                State = _modalOperations is null
-                    ? await Task.Run(() => orchestrator.ImportFirstRunPdfAsync(request))
-                    : await _modalOperations.RunAsync(
-                        new ModalOperationOptions(
-                            "导入 PDF 题录",
-                            "正在读取 PDF 并创建题录。",
-                            true),
-                        context => orchestrator.ImportFirstRunPdfAsync(request, context.CancellationToken));
-            }
-            else
-            {
-                State = _modalOperations is null
-                    ? await Task.Run(() => workflow!.ImportPdfAsync(request))
-                    : await _modalOperations.RunAsync(
-                        new ModalOperationOptions(
-                            "导入 PDF 题录",
-                            "正在读取 PDF 并创建题录。",
-                            true),
-                        context => workflow!.ImportPdfAsync(request, context.CancellationToken));
-            }
+            State = _modalOperations is null
+                ? await Task.Run(() => workflow.ImportPdfAsync(request))
+                : await _modalOperations.RunAsync(
+                    new ModalOperationOptions(
+                        "导入 PDF 题录",
+                        "正在读取 PDF 并创建题录。",
+                        true),
+                    context => workflow.ImportPdfAsync(request, context.CancellationToken));
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
@@ -499,5 +459,41 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowCompleteStep));
         OnPropertyChanged(nameof(ProgressPercent));
         OnPropertyChanged(nameof(StepProgressText));
+    }
+
+    private sealed class StandaloneWorkflow(FirstRunWorkflow workflow) : IDeviceFirstRunWorkflow
+    {
+        public Task<FirstRunWorkflowState> CreateLibraryAsync(string name, CancellationToken cancellationToken)
+        {
+            return workflow.CreateLibraryAsync(name, cancellationToken);
+        }
+
+        public async Task<DeviceFirstRunImportResult> ScanAndImportAsync(SelectedFileSearchRoot root,
+            string? libraryId, CancellationToken cancellationToken, Action<int?, int?, string, string?>? progress)
+        {
+            FirstRunImportResult result = await workflow
+                .ScanAndImportAsync(root, libraryId, cancellationToken, progress)
+                .ConfigureAwait(false);
+            return new DeviceFirstRunImportResult(result.State, result.ScanResult, result.ImportedCount,
+                result.FailedCount);
+        }
+
+        public Task<FirstRunWorkflowState> ImportPdfAsync(PdfImportRequest request, CancellationToken cancellationToken)
+        {
+            return workflow.ImportPdfAsync(request, cancellationToken);
+        }
+    }
+}
+
+public sealed partial class MainWindowViewModel
+{
+    internal static IDeviceFirstRunWorkflow? AdaptFirstRunOrchestrator(LibraryImportOrchestrator? orchestrator)
+    {
+        return HostServices.AdaptDeviceFirstRunWorkflow(orchestrator);
+    }
+
+    internal static Task<ExistingDatabaseSetup> InspectFirstRunDatabaseAsync(string databasePath)
+    {
+        return HostServices.InspectDeviceFirstRunDatabaseAsync(databasePath);
     }
 }

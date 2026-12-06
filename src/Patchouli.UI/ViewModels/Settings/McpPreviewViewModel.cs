@@ -1,24 +1,6 @@
-using System.ComponentModel;
-using System.Collections.ObjectModel;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
-using System.Windows.Input;
-using Avalonia.Media;
-using Dapper;
-using Patchouli.Core.Credentials;
-using Patchouli.Core.Documents;
-using Patchouli.Core.Files;
-using Patchouli.Core.Ids;
-using Patchouli.Core.Import;
-using Patchouli.Core.Layout;
 using Patchouli.Core.Results;
-using Patchouli.Infrastructure.Snapshots;
-using Patchouli.Infrastructure.Workflows;
-using Patchouli.Mcp;
-using Patchouli.McpServer;
-using Patchouli.Ocr;
-using Patchouli.Core.Search;
 using Patchouli.Host.Composition;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -39,18 +21,16 @@ public sealed class McpPreviewViewModel : ViewModelBase
         SearchCommand = new AsyncCommand(async () =>
         {
             string query = Query;
-            HostServices services = await _main.ServicesAsync();
-            int generation = _main.LibraryGeneration;
-            Result<McpSearchLibraryResponse> r =
-                await Task.Run(() => services.Mcp.SearchLibraryAsync(new McpSearchLibraryRequest(query)));
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            (IDeviceMcpPreview preview, Func<bool> isCurrent) = await _main.OpenMcpPreviewAsync();
+            Result<string> result = await Task.Run(() => preview.SearchLibraryJsonAsync(query));
+            if (!isCurrent())
             {
                 return;
             }
 
-            Output = r.IsSuccess
-                ? JsonSerializer.Serialize(r.Value, new JsonSerializerOptions { WriteIndented = true })
-                : $"ERROR {r.ErrorCode}: {r.ErrorMessage}";
+            Output = result.IsSuccess
+                ? result.Value
+                : $"ERROR {result.ErrorCode}: {result.ErrorMessage}";
             Raise(nameof(Output));
         });
         SafetyCommand = new AsyncCommand(() =>
@@ -74,5 +54,25 @@ public sealed class McpPreviewViewModel : ViewModelBase
             Raise(nameof(Safety));
             return Task.CompletedTask;
         });
+    }
+}
+
+public sealed partial class MainWindowViewModel
+{
+    internal async Task<(IDeviceMcpPreview Preview, Func<bool> IsCurrent)> OpenMcpPreviewAsync()
+    {
+        HostServices services = await ServicesAsync();
+        int generation = LibraryGeneration;
+        return (services, () => IsCurrentLibraryContext(services, generation));
+    }
+
+    internal async Task<(IDeviceCslStyles Styles, Func<bool> IsCurrent)> OpenCslStylesAsync(
+        Func<string, IDeviceDownloadObservation, Task<Result>, Task> showProgress,
+        Func<HttpClient>? httpClientFactory)
+    {
+        HostServices services = await ServicesAsync();
+        int generation = LibraryGeneration;
+        return (services.CreateDeviceCslStyles(showProgress, httpClientFactory),
+            () => IsCurrentLibraryContext(services, generation));
     }
 }
