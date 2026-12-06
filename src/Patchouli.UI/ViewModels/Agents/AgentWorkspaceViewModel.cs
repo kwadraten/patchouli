@@ -11,6 +11,7 @@ using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Mcp;
 using Patchouli.Terminal;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels.Dialogs;
 
 namespace Patchouli.UI.ViewModels.Agents;
@@ -282,7 +283,8 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
             }
 
             _services = services;
-            AgentIntegrationAppSettings settings = services.AgentSettings.Normalize();
+            IDeviceAgentRuntime runtime = services.CreateDeviceAgentRuntime();
+            AgentIntegrationAppSettings settings = runtime.Settings.Normalize();
             AgentCatalogEntry? entry = AgentCatalog.Find(settings.SelectedAgentId) ?? AgentCatalog.Default;
             if (entry is null)
             {
@@ -298,8 +300,7 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
                 return;
             }
 
-            AgentDetectionResult detection = await services.AgentDetection.DetectAsync(
-                entry, settings, forceDetection);
+            AgentDetectionResult detection = await runtime.DetectAsync(entry, settings, forceDetection);
             ApplyDetection(entry, detection);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -336,7 +337,8 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
         {
             HostServices services = await _main.ServicesAsync();
             _services = services;
-            AgentIntegrationAppSettings settings = services.AgentSettings.Normalize();
+            IDeviceAgentRuntime runtime = services.CreateDeviceAgentRuntime();
+            AgentIntegrationAppSettings settings = runtime.Settings.Normalize();
             if (!settings.Enabled)
             {
                 ApplyDisabledState();
@@ -353,7 +355,7 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
             SelectedAgent = entry;
             AgentDisplayName = entry.DisplayName;
             AgentLaunchContext context = await CreateLaunchContextAsync(services);
-            Result<AgentLaunchSpec> prepared = await services.AgentLauncher.PrepareLaunchAsync(
+            Result<AgentLaunchSpec> prepared = await runtime.PrepareLaunchAsync(
                 entry.Id, settings, context);
             if (prepared.IsFailure)
             {
@@ -438,7 +440,7 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
             }
 
             HostServices services = await _main.ServicesAsync();
-            services.UpdateAgentSettings(_main.DeviceSettingsOwner.PresentedSettings.Agents);
+            services.CreateDeviceAgentRuntime().UpdateSettings(_main.DeviceSettingsOwner.PresentedSettings.Agents);
             await RefreshAsync(false);
             _isSwitching = false;
             if (CanStart)
@@ -968,9 +970,11 @@ public sealed partial class AgentWorkspaceViewModel : ViewModelBase
         RaiseDerivedState();
         try
         {
-            AgentMcpConfigDocument document = services.AgentMcpConfig.Generate(
+            IDeviceAgentRuntime runtime = services.CreateDeviceAgentRuntime();
+            DeviceAgentMcpConfiguration configuration = runtime.PrepareMcpConfiguration(
                 entry, new AgentMcpConnection(endpoint, _mcpToken));
-            string workspace = Path.GetFullPath(services.AgentWorkspace.EnsureWorkspaceDirectory());
+            AgentMcpConfigDocument document = configuration.Document;
+            string workspace = Path.GetFullPath(configuration.WorkspaceDirectory);
             string target = ResolveMcpConfigTarget(document, workspace, spec.McpConfigPath);
             string preview = document.ContentWithComments ?? document.Content;
             List<string> notes = [.. document.PermissionNotes];
