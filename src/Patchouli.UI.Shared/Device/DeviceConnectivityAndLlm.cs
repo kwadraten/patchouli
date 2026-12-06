@@ -30,6 +30,15 @@ public interface IDeviceNetworkProxy
     Task<DeviceNetworkConnectionResult> TestConnectionAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>Authentication identifiers used by <see cref="DeviceLlmProviderSettings" />.</summary>
+public static class DeviceLlmAuthenticationModes
+{
+    public const string ApiKey = "api-key";
+    public const string Subscription = "subscription";
+}
+
+public sealed record DeviceLlmSubscriptionProvider(string DisplayName);
+
 public sealed record DeviceLlmSubscriptionAccount(string Email, string Plan);
 
 public sealed record DeviceLlmSubscriptionModel(string Id, bool IsDefault);
@@ -51,6 +60,20 @@ public interface IDeviceLlmConnectivity
 {
     /// <summary>Opens a subscription session. Dispose its transport after all operations complete.</summary>
     (IDeviceLlmSubscription Service, IDisposable Transport) OpenSubscription(ICredentialStore credentials);
+}
+
+public sealed record DeviceOcrMultimodalDefaults(
+    string PpDocLayoutV3,
+    string DocLayoutYolo,
+    int DefaultConcurrency,
+    int MaxConcurrency);
+
+public interface IDeviceOcrMultimodalLegacySettings
+{
+    DeviceOcrMultimodalDefaults Defaults { get; }
+
+    Dictionary<string, string> CreateSeedValues(DeviceLlmSettings legacy,
+        (string ProviderId, string Model) ocrSelection);
 }
 
 public sealed record DeviceTranslationEngineSource(string Id, string Name, string Fingerprint, string Description);

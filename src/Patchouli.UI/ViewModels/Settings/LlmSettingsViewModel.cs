@@ -12,7 +12,6 @@ using Patchouli.Core.Credentials;
 using Patchouli.Core.Results;
 using Patchouli.Core.Translation;
 using Patchouli.Host.Composition;
-using Patchouli.Llm;
 using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 
@@ -339,23 +338,29 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     [ObservableProperty] public partial string OcrModel { get; set; } = "";
 
+    internal static IDeviceOcrMultimodalLegacySettings LegacyOcrSettings =>
+        HostServices.DeviceOcrMultimodalLegacySettings;
 
     [ExcludeFromDerivedGeneration]
     public IReadOnlyList<OcrLayoutModelOption> OcrLayoutModelOptions { get; } =
     [
-        new(OcrLayoutModelIds.PpDocLayoutV3, "PP-DocLayoutV3"),
-        new(OcrLayoutModelIds.DocLayoutYolo, "DocLayout-YOLO")
+        new(LegacyOcrSettings.Defaults.PpDocLayoutV3, "PP-DocLayoutV3"),
+        new(LegacyOcrSettings.Defaults.DocLayoutYolo, "DocLayout-YOLO")
     ];
 
     [ObservableProperty] public partial bool OcrUseLocalLayout { get; set; } = true;
 
-    [ObservableProperty] public partial int OcrConcurrency { get; set; } = OcrPerformanceSettings.DefaultConcurrency;
+    [ObservableProperty]
+    public partial int OcrConcurrency { get; set; } = LegacyOcrSettings.Defaults.DefaultConcurrency;
 
     partial void OnOcrConcurrencyChanged(int value)
     {
         if (!IsWaitingForDraftSync())
         {
-            _current = _current with { OcrConcurrency = Math.Clamp(value, 1, OcrPerformanceSettings.MaxConcurrency) };
+            _current = _current with
+            {
+                OcrConcurrency = Math.Clamp(value, 1, LegacyOcrSettings.Defaults.MaxConcurrency)
+            };
             MarkDirty("有未保存的更改");
         }
     }
@@ -539,11 +544,10 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         return connectivity.OpenSubscription(store);
     }
 
-    internal void UseSubscriptionService(ILlmSubscriptionService service, Action<Uri> openBrowser)
+    internal void UseSubscriptionService(IDeviceLlmSubscription service, Action<Uri> openBrowser)
     {
-        IDeviceLlmSubscription subscription = HostServices.AdaptDeviceLlmSubscription(service);
         _subscriptionServiceFactory =
-            () => Task.FromResult<(IDeviceLlmSubscription, IDisposable?)>((subscription, null));
+            () => Task.FromResult<(IDeviceLlmSubscription, IDisposable?)>((service, null));
         _openSubscriptionBrowser = openBrowser;
     }
 
@@ -579,8 +583,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     {
         DeviceLlmProvider entry = _catalog.Describe(settings.ProviderId.Trim(),
             string.IsNullOrWhiteSpace(settings.DisplayName) ? settings.ProviderId.Trim() : settings.DisplayName.Trim());
+        DeviceLlmSubscriptionProvider? subscription = HostServices.FindDeviceLlmSubscriptionProvider(entry.ProviderId);
         LlmProviderSettingsRowViewModel row = new(entry, OnProviderRowChanged, OnRemoveApiKeyAsync,
-            OnSubscriptionActionAsync);
+            OnSubscriptionActionAsync, subscription);
         row.RemoveConnectionCommand = new AsyncCommand(() => RemoveConnectionAsync(row));
         row.SyncFromSettings(settings);
         return row;
@@ -1758,13 +1763,15 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
     internal LlmProviderSettingsRowViewModel(DeviceLlmProvider entry,
         Action<LlmProviderSettingsRowViewModel> onChanged,
         Func<LlmProviderSettingsRowViewModel, Task> onRemoveApiKey,
-        Func<LlmProviderSettingsRowViewModel, string, CancellationToken, Task> onSubscriptionAction)
+        Func<LlmProviderSettingsRowViewModel, string, CancellationToken, Task> onSubscriptionAction,
+        DeviceLlmSubscriptionProvider? subscription = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(onChanged);
         ArgumentNullException.ThrowIfNull(onRemoveApiKey);
 
         Entry = entry;
+        SupportsSubscription = subscription is not null;
         _onChanged = onChanged;
         _onRemoveApiKey = onRemoveApiKey;
         _onSubscriptionAction = onSubscriptionAction;
@@ -1777,15 +1784,9 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
         RefreshSubscriptionModelsCommand.PropertyChanged += (_, _) => Raise(nameof(IsSubscriptionBusy));
         LogoutSubscriptionCommand.PropertyChanged += (_, _) => Raise(nameof(IsSubscriptionBusy));
         SubscriptionModels.CollectionChanged += (_, _) => Raise(nameof(SelectedSubscriptionModel));
-        if (LlmSubscriptionCatalog.Find(entry.ProviderId) is { } subscription)
-        {
-            AuthenticationOptions.Add(new LlmSelectionOption(LlmAuthenticationModes.Subscription,
-                subscription.DisplayName));
-        }
-        else
-        {
-            AuthenticationOptions.Add(new LlmSelectionOption(LlmAuthenticationModes.ApiKey, "API key"));
-        }
+        AuthenticationOptions.Add(subscription is null
+            ? new LlmSelectionOption(DeviceLlmAuthenticationModes.ApiKey, "API key")
+            : new LlmSelectionOption(DeviceLlmAuthenticationModes.Subscription, subscription.DisplayName));
     }
 
     public DeviceLlmProvider Entry { get; }
@@ -1821,7 +1822,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(IsSubscription))]
     [NotifyPropertyChangedFor(nameof(CredentialStatusText))]
     [NotifyPropertyChangedFor(nameof(SelectedAuthenticationOption))]
-    public partial string AuthenticationMode { get; set; } = LlmAuthenticationModes.ApiKey;
+    public partial string AuthenticationMode { get; set; } = DeviceLlmAuthenticationModes.ApiKey;
 
     [ExcludeFromDerivedGeneration]
     public LlmSelectionOption? SelectedAuthenticationOption
@@ -1849,11 +1850,10 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
         }
     }
 
-    [ExcludeFromDerivedGeneration]
-    public bool SupportsSubscription => LlmSubscriptionCatalog.Find(ProviderId) is not null;
+    [ExcludeFromDerivedGeneration] public bool SupportsSubscription { get; }
 
     [ExcludeFromDerivedGeneration]
-    public bool IsSubscription => AuthenticationMode == LlmAuthenticationModes.Subscription;
+    public bool IsSubscription => AuthenticationMode == DeviceLlmAuthenticationModes.Subscription;
 
     [ExcludeFromDerivedGeneration]
     public bool IsSubscriptionBusy => LoginSubscriptionCommand.IsRunning ||

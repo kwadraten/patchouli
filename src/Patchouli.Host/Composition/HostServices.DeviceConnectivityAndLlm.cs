@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Patchouli.Core.Credentials;
 using Patchouli.Core.Mcp;
@@ -54,6 +55,13 @@ public sealed partial class HostServices : IDeviceNetworkProxy, IDeviceLlmConnec
         return new DeviceNetworkConnectionResult(kind, result.HttpStatus);
     }
 
+    public static DeviceLlmSubscriptionProvider? FindDeviceLlmSubscriptionProvider(string providerId)
+    {
+        return LlmSubscriptionCatalog.Find(providerId) is { } provider
+            ? new DeviceLlmSubscriptionProvider(provider.DisplayName)
+            : null;
+    }
+
     (IDeviceLlmSubscription Service, IDisposable Transport) IDeviceLlmConnectivity.OpenSubscription(
         ICredentialStore credentials)
     {
@@ -94,6 +102,36 @@ public sealed partial class HostServices : IDeviceNetworkProxy, IDeviceLlmConnec
         public Task LogoutAsync(string providerId, CancellationToken cancellationToken = default)
         {
             return service.LogoutAsync(providerId, cancellationToken);
+        }
+    }
+
+    public static IDeviceOcrMultimodalLegacySettings DeviceOcrMultimodalLegacySettings { get; } =
+        new OcrMultimodalLegacySettingsView();
+
+    private sealed class OcrMultimodalLegacySettingsView : IDeviceOcrMultimodalLegacySettings
+    {
+        public DeviceOcrMultimodalDefaults Defaults { get; } = new(OcrLayoutModelIds.PpDocLayoutV3,
+            OcrLayoutModelIds.DocLayoutYolo, OcrPerformanceSettings.DefaultConcurrency,
+            OcrPerformanceSettings.MaxConcurrency);
+
+        public Dictionary<string, string> CreateSeedValues(DeviceLlmSettings legacy,
+            (string ProviderId, string Model) ocrSelection)
+        {
+            ArgumentNullException.ThrowIfNull(legacy);
+            (string providerId, string model) = ocrSelection;
+            return new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                // Match the model picker JSON. An unresolved pair follows the provider default.
+                ["model"] = providerId.Length == 0 && model.Length == 0
+                    ? ""
+                    : JsonSerializer.Serialize(new { providerId, model }),
+                ["model-id"] = model,
+                ["use-local-layout"] = legacy.OcrUseLocalLayout ? "true" : "false",
+                ["layout-model"] = OcrLayoutModelIds.Normalize(legacy.OcrLayoutModel),
+                ["concurrency"] = Math.Clamp(legacy.OcrConcurrency, 1, Defaults.MaxConcurrency)
+                    .ToString(CultureInfo.InvariantCulture),
+                ["reasoning-effort"] = OcrPerformanceSettings.NormalizeReasoning(legacy.OcrReasoningEffort)
+            };
         }
     }
 

@@ -1,15 +1,12 @@
 using System;
-using System.Collections.ObjectModel;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Collections.ObjectModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Translation;
 using Patchouli.Extensions.Contracts;
-using Patchouli.Llm;
 using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
@@ -99,7 +96,7 @@ public sealed partial class LlmSettingsViewModel
 /// <c>ocr.multimodal</c> FSX configuration (screenshot revision): the seed is written only when
 /// the component has never been configured (revision 0 with no saved values) so explicit OCR
 /// provider/model, reasoning effort, concurrency and local-layout choices survive the settings
-/// move. Values written here use the same keys the package's attributed schema declares.
+/// move.
 /// </summary>
 internal static class OcrMultimodalLegacySeed
 {
@@ -135,22 +132,6 @@ internal static class OcrMultimodalLegacySeed
     internal static Dictionary<string, string> CreateValues(DeviceLlmSettings legacy,
         (string ProviderId, string Model) ocrSelection)
     {
-        ArgumentNullException.ThrowIfNull(legacy);
-        (string providerId, string model) = ocrSelection;
-        string layoutModel = OcrLayoutModelIds.Normalize(legacy.OcrLayoutModel);
-        return new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            // Same {providerId, model} JSON shape ExtensionConfigFieldViewModel writes; an
-            // unresolved pair stays empty so the model field follows the provider default.
-            ["model"] = providerId.Length == 0 && model.Length == 0
-                ? ""
-                : JsonSerializer.Serialize(new { providerId, model }),
-            ["model-id"] = model,
-            ["use-local-layout"] = legacy.OcrUseLocalLayout ? "true" : "false",
-            ["layout-model"] = layoutModel,
-            ["concurrency"] = Math.Clamp(legacy.OcrConcurrency, 1, OcrPerformanceSettings.MaxConcurrency)
-                .ToString(CultureInfo.InvariantCulture),
-            ["reasoning-effort"] = OcrPerformanceSettings.NormalizeReasoning(legacy.OcrReasoningEffort)
-        };
+        return LlmSettingsViewModel.LegacyOcrSettings.CreateSeedValues(legacy, ocrSelection);
     }
 }
