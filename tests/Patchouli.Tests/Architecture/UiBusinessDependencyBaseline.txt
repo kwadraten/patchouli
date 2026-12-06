@@ -1,4 +1,4 @@
-# Issue #84 / ADR 0058 business UI dependency baseline. Only-shrink ratchet; do not add lines.
+﻿# Issue #84 / ADR 0058 business UI dependency baseline. Only-shrink ratchet; do not add lines.
 # One compiled dependency per line: <owning top-level Patchouli.UI type> -> <assembly>!<referenced type>.
 # Produced from Patchouli.UI.dll IL/metadata by UiBusinessBoundaryTests (aliases, full names, inferred
 # locals, lambdas and generic arguments included). When a dependency is removed, delete its line; the
@@ -10,8 +10,6 @@ Patchouli.UI.App -> Patchouli.Host!Patchouli.UI.PatchouliAppSettings
 Patchouli.UI.CitationInterop.DesktopCitationBridge -> Patchouli.Host!Patchouli.Host.CitationInterop.ICitationDesktopBridge
 Patchouli.UI.MainWindow -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.Reading.BookReadingStream -> Patchouli.Host!Patchouli.Host.Composition.HostServices
-Patchouli.UI.Services.DesktopUriActivation -> Patchouli.Mcp!Patchouli.Mcp.McpResourceUris
-Patchouli.UI.Services.DesktopUriActivation -> Patchouli.Mcp!Patchouli.Mcp.McpUriParseResult
 Patchouli.UI.Services.DialogBiblatexImportPrompt -> Patchouli.Host!Patchouli.Host.Import.BiblatexBatchConfirmRequest
 Patchouli.UI.Services.DialogBiblatexImportPrompt -> Patchouli.Host!Patchouli.Host.Import.BiblatexEntryPickRequest
 Patchouli.UI.Services.DialogBiblatexImportPrompt -> Patchouli.Host!Patchouli.Host.Import.IBiblatexImportPrompt
@@ -36,7 +34,6 @@ Patchouli.UI.ViewModels.LibraryShellViewModel -> Patchouli.Host!Patchouli.Host.I
 Patchouli.UI.ViewModels.LibraryShellViewModel -> Patchouli.Host!Patchouli.Host.Import.OcrEnqueueItem
 Patchouli.UI.ViewModels.LibraryShellViewModel -> Patchouli.Host!Patchouli.Host.Import.OcrEnqueueSummary
 Patchouli.UI.ViewModels.LibraryShellViewModel -> Patchouli.Host!Patchouli.UI.LibrarySettingCoordinator
-Patchouli.UI.ViewModels.LibraryShellViewModel -> Patchouli.Ocr!Patchouli.Ocr.OcrQueueTask
 Patchouli.UI.ViewModels.LibrarySidebarViewModel -> Patchouli.Host!Patchouli.Host.Caching.LibraryItemCache
 Patchouli.UI.ViewModels.LibrarySidebarViewModel -> Patchouli.Host!Patchouli.Host.Caching.TagCountsSnapshot
 Patchouli.UI.ViewModels.LibraryViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
@@ -63,8 +60,6 @@ Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.Devic
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.LibrarySettingCoordinator
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.PatchouliAppSettings
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Host!Patchouli.UI.SyncAppSettings
-Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Migrations.MigrationProgress
-Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Infrastructure!Patchouli.Infrastructure.Workflows.ExistingDatabaseSetupInspector
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Mcp!Patchouli.Mcp.IMcpPluginApi
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginMountInfo
 Patchouli.UI.ViewModels.MainWindowViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
@@ -74,23 +69,12 @@ Patchouli.UI.ViewModels.ManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Down
 Patchouli.UI.ViewModels.ManagedFileDialogs -> Patchouli.Host!Patchouli.Host.ManagedFiles.ManagedFilesPlan
 Patchouli.UI.ViewModels.MetadataLookupUiBridge -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.OcrQueueTaskViewModel -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskStatus
-Patchouli.UI.ViewModels.OcrQueueTaskViewModel -> Patchouli.Ocr!Patchouli.Ocr.OcrQueueTask
-Patchouli.UI.ViewModels.OcrQueueTaskViewModel -> Patchouli.Ocr!Patchouli.Ocr.OcrTaskProgressReport
 Patchouli.UI.ViewModels.OcrQueueViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.OcrQueueViewModel -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskHandle
 Patchouli.UI.ViewModels.OcrQueueViewModel -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskService
 Patchouli.UI.ViewModels.OcrQueueViewModel -> Patchouli.Host!Patchouli.Host.Downloads.DownloadTaskStatus
 Patchouli.UI.ViewModels.PdfBBoxViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Mcp!Patchouli.Mcp.IMcpPluginApi
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginMountInfo
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpResourceUris
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpUriKind
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Mcp!Patchouli.Mcp.McpUriParseResult
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Ocr!Patchouli.Ocr.OcrRegionCandidate
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Ocr!Patchouli.Ocr.PageRenderRequest
-Patchouli.UI.ViewModels.PdfWorkspaceViewModel -> Patchouli.Ocr!Patchouli.Ocr.PdfPagePixelBufferLease
 Patchouli.UI.ViewModels.PluginManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.PluginManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Plugins.IPluginManagedFileInteraction
 Patchouli.UI.ViewModels.PluginManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Plugins.PluginManagedFilesPlan
@@ -121,9 +105,6 @@ Patchouli.UI.ViewModels.Settings.OcrComponentCatalogSettingsViewModel -> Patchou
 Patchouli.UI.ViewModels.Settings.OcrManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.Settings.OcrManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Extensions.ExtensionManagedFilesPlan
 Patchouli.UI.ViewModels.Settings.OcrManagedFileDialogs -> Patchouli.Host!Patchouli.Host.Extensions.IExtensionManagedFileInteraction
-Patchouli.UI.ViewModels.Settings.OcrPresetCompositionRowViewModel -> Patchouli.Host!Patchouli.Host.OcrPresetComposition
-Patchouli.UI.ViewModels.Settings.OcrPresetCompositionRowViewModel -> Patchouli.Ocr!Patchouli.Ocr.OcrPreset
-Patchouli.UI.ViewModels.Settings.OcrPresetCompositionRowViewModel -> Patchouli.Ocr!Patchouli.Ocr.OcrPresetVersion
 Patchouli.UI.ViewModels.Settings.OcrProviderSettingsViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.Settings.SearchRewriteRuleRowViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
 Patchouli.UI.ViewModels.Settings.SearchRewriteSettingsViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
@@ -132,4 +113,3 @@ Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Host!Patchou
 Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Host!Patchouli.UI.PatchouliAppSettings
 Patchouli.UI.ViewModels.Settings.SyncSettingsViewModel -> Patchouli.Host!Patchouli.UI.SyncAppSettings
 Patchouli.UI.ViewModels.SnapshotViewModel -> Patchouli.Host!Patchouli.Host.Composition.HostServices
-Patchouli.UI.Views.PluginViewWindow -> Patchouli.Mcp!Patchouli.Mcp.McpPluginViewInfo
