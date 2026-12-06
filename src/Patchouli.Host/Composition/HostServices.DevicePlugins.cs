@@ -13,6 +13,8 @@ namespace Patchouli.Host.Composition;
 
 public sealed partial class HostServices
 {
+    public IDevicePluginFiles? DevicePluginFiles => Plugins as IDevicePluginFiles;
+
     /// <summary>Creates plugin tooling over the local device registry and managed-file root.</summary>
     public static (IDevicePluginStore Store, IDevicePluginFiles? Files) CreateDevicePlugins(
         string? settingsPath = null, IAppPaths? appPaths = null, HostInfrastructureOptions? infrastructure = null,

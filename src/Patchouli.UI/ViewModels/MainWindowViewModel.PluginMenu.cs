@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -9,7 +9,7 @@ namespace Patchouli.UI.ViewModels;
 /// The 扩展功能 top-level menu: a fixed 插件与扩展管理 entry followed by one flat row per
 /// declared independent plugin view, rebuilt on every submenu open — plugins can be installed,
 /// enabled, disabled or removed between opens, so the rows are enumerated fresh from
-/// <see cref="IMcpPluginApi"/> each time. Only tab/window views appear here; pdf-sidebar views
+/// <see cref="IDevicePluginViews"/> each time. Only tab/window views appear here; pdf-sidebar views
 /// belong to the PDF workspace sidebar's own menu. With no eligible view the menu shows only the
 /// management entry — no placeholder row.
 /// </summary>
@@ -58,10 +58,10 @@ public sealed partial class MainWindowViewModel
     public async Task RefreshExtensionMenuAsync()
     {
         int epoch = ++_extensionMenuEpoch;
-        IMcpPluginApi plugins;
+        IDevicePluginViews plugins;
         try
         {
-            plugins = await PluginsAsync();
+            plugins = await DevicePluginViewsAsync();
         }
         catch (OperationCanceledException)
         {
@@ -69,7 +69,7 @@ public sealed partial class MainWindowViewModel
         }
 
         List<PluginViewMenuSource> sources = [];
-        foreach (McpPluginMountInfo mount in plugins.Mounts)
+        foreach (DevicePluginMountInfo mount in plugins.Mounts)
         {
             if (string.Equals(mount.State, "failed", StringComparison.Ordinal) ||
                 !plugins.AllowsVerb(mount.PluginId, PluginViewSession.RequiredVerb))
@@ -77,7 +77,7 @@ public sealed partial class MainWindowViewModel
                 continue;
             }
 
-            List<McpPluginViewInfo> views = plugins.Views(mount.PluginId)
+            List<DevicePluginViewInfo> views = plugins.Views(mount.PluginId)
                 .Where(view => view.Placement is PluginViewPlacementTab or PluginViewPlacementWindow)
                 .ToList();
             if (views.Count > 0)
@@ -101,7 +101,7 @@ public sealed partial class MainWindowViewModel
             bool multiplePlugins = sources.Count > 1;
             foreach (PluginViewMenuSource source in sources)
             {
-                foreach (McpPluginViewInfo view in source.Views)
+                foreach (DevicePluginViewInfo view in source.Views)
                 {
                     string header = multiplePlugins
                         ? $"{source.DisplayName} · {view.Title}"
@@ -121,7 +121,7 @@ public sealed partial class MainWindowViewModel
     private sealed record PluginViewMenuSource(
         string PluginId,
         string? Name,
-        IReadOnlyList<McpPluginViewInfo> Views)
+        IReadOnlyList<DevicePluginViewInfo> Views)
     {
         /// <summary>The plugin's manifest name, falling back to the id when the name is blank.</summary>
         public string DisplayName =>

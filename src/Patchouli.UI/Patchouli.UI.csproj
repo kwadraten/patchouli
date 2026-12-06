@@ -23,9 +23,6 @@
     <ProjectReference Include="..\Patchouli.Core\Patchouli.Core.csproj" />
     <ProjectReference Include="..\Patchouli.UI.Shared\Patchouli.UI.Shared.csproj" />
     <ProjectReference Include="..\Patchouli.Extensions.Contracts\Patchouli.Extensions.Contracts.csproj" />
-    <ProjectReference Include="..\Patchouli.Infrastructure\Patchouli.Infrastructure.csproj" />
-    <ProjectReference Include="..\Patchouli.Ocr\Patchouli.Ocr.csproj" />
-    <ProjectReference Include="..\Patchouli.Mcp\Patchouli.Mcp.csproj" />
     <ProjectReference Include="..\Patchouli.McpServer\Patchouli.McpServer.csproj" />
     <ProjectReference Include="..\Patchouli.Host\Patchouli.Host.csproj" />
     <ProjectReference Include="..\Patchouli.Reading\Patchouli.Reading.csproj" />

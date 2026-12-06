@@ -1,7 +1,6 @@
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Watching;
-using Patchouli.Mcp;
 using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
@@ -16,12 +15,7 @@ public sealed class PluginViewViewModel : ViewModelBase
     private readonly MainWindowViewModel _main;
     private int _loadStarted;
 
-    public PluginViewViewModel(MainWindowViewModel main, string pluginId, McpPluginViewInfo view)
-        : this(main, pluginId, MainWindowViewModel.ProjectDevicePluginView(view))
-    {
-    }
-
-    internal PluginViewViewModel(MainWindowViewModel main, string pluginId, DevicePluginViewInfo view)
+    public PluginViewViewModel(MainWindowViewModel main, string pluginId, DevicePluginViewInfo view)
     {
         ArgumentNullException.ThrowIfNull(main);
         _main = main;
@@ -46,7 +40,7 @@ public sealed class PluginViewViewModel : ViewModelBase
         try
         {
             IDevicePluginViews plugins = await _main.DevicePluginViewsAsync();
-            if (await Session.LoadDeviceViewAsync(plugins))
+            if (await Session.LoadAsync(plugins))
             {
                 _main.Report($"已打开插件视图：{Title}");
             }
@@ -78,21 +72,6 @@ public sealed partial class MainWindowViewModel
     internal static IDeviceVirtualAddressParser GetDeviceVirtualAddressParser()
     {
         return HostServices.DeviceVirtualAddresses;
-    }
-
-    internal static DevicePluginViewInfo ProjectDevicePluginView(McpPluginViewInfo view)
-    {
-        return HostServices.ProjectDevicePluginView(view);
-    }
-
-    internal static IDevicePluginViews AdaptDevicePluginViews(IMcpPluginApi plugins)
-    {
-        return HostServices.AdaptDevicePluginViews(plugins);
-    }
-
-    internal async Task<IDevicePluginViews> DevicePluginViewsAsync()
-    {
-        return AdaptDevicePluginViews(await PluginsAsync());
     }
 
     internal async Task<IDeviceLibrarySearchRoots> DeviceLibrarySearchRootsAsync()

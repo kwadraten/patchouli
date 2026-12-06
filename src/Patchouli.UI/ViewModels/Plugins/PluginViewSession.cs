@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Results;
-using Patchouli.Mcp;
 using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
@@ -33,12 +32,7 @@ public sealed partial class PluginViewSession : ViewModelBase
     private readonly SemaphoreSlim _requestSlots = new(MaxPendingRequests, MaxPendingRequests);
     private bool _live;
 
-    public PluginViewSession(string pluginId, McpPluginViewInfo view)
-        : this(pluginId, MainWindowViewModel.ProjectDevicePluginView(view))
-    {
-    }
-
-    internal PluginViewSession(string pluginId, DevicePluginViewInfo view)
+    public PluginViewSession(string pluginId, DevicePluginViewInfo view)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
         ArgumentNullException.ThrowIfNull(view);
@@ -89,18 +83,13 @@ public sealed partial class PluginViewSession : ViewModelBase
     [ObservableProperty]
     public partial string? PageUri { get; internal set; }
 
-    public async Task<bool> LoadAsync(IMcpPluginApi plugins, CancellationToken cancellationToken = default)
-    {
-        return await LoadDeviceViewAsync(MainWindowViewModel.AdaptDevicePluginViews(plugins), cancellationToken);
-    }
-
     /// <summary>
     /// Permission gate + content fetch. Rejects when the device registry does not grant the
     /// "view" verb, then fetches <see cref="DevicePluginViewInfo.SourcePath"/> from the plugin.
     /// A superseding call or <see cref="Release"/> discards the in-flight result so a stale
     /// load can never repopulate a closed/reused session.
     /// </summary>
-    internal async Task<bool> LoadDeviceViewAsync(IDevicePluginViews plugins,
+    public async Task<bool> LoadAsync(IDevicePluginViews plugins,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plugins);
@@ -149,7 +138,7 @@ public sealed partial class PluginViewSession : ViewModelBase
     }
 
     /// <summary>
-    /// Host-side failure surface for errors that occur outside <see cref="LoadDeviceViewAsync"/> —
+    /// Host-side failure surface for errors that occur outside <see cref="LoadAsync"/> —
     /// e.g. the native web view could not be materialized (missing runtime, denied data
     /// folder). Reporting here keeps the failure visible in the hosting container instead
     /// of crashing the process.

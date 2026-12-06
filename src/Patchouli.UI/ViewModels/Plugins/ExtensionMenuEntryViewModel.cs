@@ -1,4 +1,4 @@
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -30,7 +30,7 @@ public sealed class ExtensionMenuEntryViewModel
     }
 
     /// <summary>One clickable view row routing to the declared container via <paramref name="open"/>.</summary>
-    public static ExtensionMenuEntryViewModel View(string pluginId, McpPluginViewInfo view,
+    public static ExtensionMenuEntryViewModel View(string pluginId, DevicePluginViewInfo view,
         string header, Func<string, string, Task> open)
     {
         ArgumentNullException.ThrowIfNull(view);

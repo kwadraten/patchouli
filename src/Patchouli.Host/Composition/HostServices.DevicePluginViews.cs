@@ -11,6 +11,22 @@ namespace Patchouli.Host.Composition;
 
 public sealed partial class HostServices
 {
+    public IDevicePluginViews CreateDevicePluginViews()
+    {
+        return AdaptDevicePluginViews(Plugins);
+    }
+
+    /// <summary>Adapts the plugin double supplied through the UI's test seam.</summary>
+    public static IDevicePluginViews ResolveDevicePluginViews(object pluginApi)
+    {
+        return pluginApi switch
+        {
+            IDevicePluginViews views => views,
+            IMcpPluginApi plugins => AdaptDevicePluginViews(plugins),
+            _ => throw new ArgumentException("The plugin API does not provide plugin views.", nameof(pluginApi))
+        };
+    }
+
     public static IDevicePluginViews AdaptDevicePluginViews(IMcpPluginApi plugins)
     {
         ArgumentNullException.ThrowIfNull(plugins);
@@ -51,6 +67,21 @@ public sealed partial class HostServices
 
     private sealed class DevicePluginViews(IMcpPluginApi plugins) : IDevicePluginViews
     {
+        public IReadOnlyList<DevicePluginMountInfo> Mounts => plugins.Mounts
+            .Select(static mount => new DevicePluginMountInfo(mount.PluginId, mount.Name, mount.State))
+            .ToArray();
+
+        public IReadOnlyList<DevicePluginViewInfo> Views(string pluginId)
+        {
+            return plugins.Views(pluginId).Select(ProjectDevicePluginView).ToArray();
+        }
+
+        public DevicePluginViewInfo? FindView(string pluginId, string viewId)
+        {
+            McpPluginViewInfo? view = plugins.FindView(pluginId, viewId);
+            return view is null ? null : ProjectDevicePluginView(view);
+        }
+
         public bool AllowsVerb(string pluginId, string verb)
         {
             return plugins.AllowsVerb(pluginId, verb);

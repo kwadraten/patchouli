@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using FluentAssertions;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
+using Patchouli.Host.Composition;
 using Patchouli.Mcp;
 using Patchouli.UI;
 using Patchouli.UI.Themes;
@@ -171,9 +172,9 @@ public sealed class PluginViewTests
         api.Allow("demo", "view");
         api.FetchResult = Result<McpPluginFetchContent>.Success(
             new McpPluginFetchContent("text/html", ViewHtml));
-        PluginViewSession session = new("demo", TabView);
+        PluginViewSession session = new("demo", HostServices.ProjectDevicePluginView(TabView));
 
-        (await session.LoadAsync(api)).Should().BeTrue();
+        (await session.LoadAsync(HostServices.AdaptDevicePluginViews(api))).Should().BeTrue();
 
         session.Html.Should().Be(ViewHtml);
         session.ErrorText.Should().BeNull();
@@ -185,9 +186,9 @@ public sealed class PluginViewTests
     public async Task Session_load_reports_when_the_view_verb_is_denied()
     {
         FakePluginApi api = new();
-        PluginViewSession session = new("demo", TabView);
+        PluginViewSession session = new("demo", HostServices.ProjectDevicePluginView(TabView));
 
-        (await session.LoadAsync(api)).Should().BeFalse();
+        (await session.LoadAsync(HostServices.AdaptDevicePluginViews(api))).Should().BeFalse();
 
         session.Html.Should().BeNull();
         session.ErrorText.Should().Contain("view");
@@ -200,9 +201,9 @@ public sealed class PluginViewTests
         FakePluginApi api = new();
         api.Allow("demo", "view");
         api.FetchResult = Result<McpPluginFetchContent>.Failure(AppErrorCodes.NotFound, "missing");
-        PluginViewSession session = new("demo", TabView);
+        PluginViewSession session = new("demo", HostServices.ProjectDevicePluginView(TabView));
 
-        (await session.LoadAsync(api)).Should().BeFalse();
+        (await session.LoadAsync(HostServices.AdaptDevicePluginViews(api))).Should().BeFalse();
 
         session.Html.Should().BeNull();
         session.ErrorText.Should().Contain("missing");
@@ -215,8 +216,8 @@ public sealed class PluginViewTests
         api.Allow("demo", "view");
         api.FetchResult = Result<McpPluginFetchContent>.Success(
             new McpPluginFetchContent("text/html", ViewHtml));
-        PluginViewSession session = new("demo", SidebarView);
-        await session.LoadAsync(api);
+        PluginViewSession session = new("demo", HostServices.ProjectDevicePluginView(SidebarView));
+        await session.LoadAsync(HostServices.AdaptDevicePluginViews(api));
         session.PageUri = "patchouli://texts/d/page-1.xml";
 
         session.Release();
@@ -362,7 +363,7 @@ public sealed class PluginViewTests
             .Which.Title.Should().Be("页面检查器");
         workspace.HasNoPluginSidebarViews.Should().BeFalse();
 
-        await workspace.ActivatePluginViewAsync(SidebarView);
+        await workspace.ActivatePluginViewAsync(HostServices.ProjectDevicePluginView(SidebarView));
 
         workspace.ActiveSidebarTab.Should().Be(SidebarTab.Plugin);
         workspace.IsPluginTabActive.Should().BeTrue();
@@ -393,7 +394,7 @@ public sealed class PluginViewTests
         DocumentInstanceId documentId = DocumentInstanceId.New();
         using PdfWorkspaceViewModel workspace = new(main, Item(documentId));
         MarkDocumentLoaded(workspace, documentId);
-        await workspace.ActivatePluginViewAsync(SidebarView);
+        await workspace.ActivatePluginViewAsync(HostServices.ProjectDevicePluginView(SidebarView));
 
         typeof(PdfWorkspaceViewModel).GetProperty("PageCount")!
             .SetValue(workspace, 3);
@@ -595,12 +596,12 @@ public sealed class PluginViewTests
         await main.NavigateToVfsUriAsync("patchouli://plugin/demo/views/palette");
         await main.NavigateToVfsUriAsync("patchouli://plugin/other/views/panel");
         PluginViewSession demoWindowSession = windows.Single().Session;
-        await demoWindowSession.LoadAsync(api);
+        await demoWindowSession.LoadAsync(HostServices.AdaptDevicePluginViews(api));
         main.RuntimeDatabasePath = settings.CreateDatabasePath("runtime");
         DocumentInstanceId documentId = DocumentInstanceId.New();
         using PdfWorkspaceViewModel workspace = new(main, Item(documentId));
         MarkDocumentLoaded(workspace, documentId);
-        await workspace.ActivatePluginViewAsync(SidebarView);
+        await workspace.ActivatePluginViewAsync(HostServices.ProjectDevicePluginView(SidebarView));
         PluginViewSession demoSidebarSession = workspace.ActivePluginSession!;
         demoSidebarSession.Html.Should().Be(ViewHtml);
         WorkspaceTabViewModel demoPdfTab = new(WorkspaceTabKind.PdfWorkspace,
@@ -611,7 +612,7 @@ public sealed class PluginViewTests
             "patchouli://plugin/other/ui/side.html", "ui/side.html");
         using PdfWorkspaceViewModel otherWorkspace = new(main, Item(DocumentInstanceId.New()));
         MarkDocumentLoaded(otherWorkspace, DocumentInstanceId.New());
-        await otherWorkspace.ActivatePluginViewAsync(otherSidebar);
+        await otherWorkspace.ActivatePluginViewAsync(HostServices.ProjectDevicePluginView(otherSidebar));
         PluginViewSession otherSidebarSession = otherWorkspace.ActivePluginSession!;
         otherSidebarSession.Html.Should().Be(ViewHtml);
         WorkspaceTabViewModel otherPdfTab = new(WorkspaceTabKind.PdfWorkspace,

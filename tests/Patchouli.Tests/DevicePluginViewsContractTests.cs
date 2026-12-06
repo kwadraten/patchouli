@@ -25,7 +25,7 @@ public sealed class DevicePluginViewsContractTests
     }
 
     [Fact]
-    public void Migrated_ui_types_keep_only_the_restricted_dependencies_required_by_legacy_signatures()
+    public void Migrated_ui_types_have_no_restricted_dependencies()
     {
         string session = typeof(PluginViewSession).FullName!;
         string tab = typeof(PluginViewViewModel).FullName!;
@@ -34,12 +34,7 @@ public sealed class DevicePluginViewsContractTests
         AssemblyDependencyScanner.Scan(typeof(PluginViewSession).Assembly.Location,
                 UiBusinessBoundaryTests.RestrictedAssemblies)
             .Where(edge => edge.Owner == session || edge.Owner == tab || edge.Owner == library)
-            .Should().BeEquivalentTo(new TypeDependency[]
-            {
-                new(session, "Patchouli.Mcp", typeof(IMcpPluginApi).FullName!),
-                new(session, "Patchouli.Mcp", typeof(McpPluginViewInfo).FullName!),
-                new(tab, "Patchouli.Mcp", typeof(McpPluginViewInfo).FullName!)
-            });
+            .Should().BeEmpty();
     }
 
     [Fact]

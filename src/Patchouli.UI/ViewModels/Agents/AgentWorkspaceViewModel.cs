@@ -9,9 +9,9 @@ using Patchouli.Core.Library;
 using Patchouli.Core.Mcp;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
-using Patchouli.Mcp;
 using Patchouli.Terminal;
 using Patchouli.UI.Device;
+using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels.Dialogs;
 
 namespace Patchouli.UI.ViewModels.Agents;
@@ -24,7 +24,8 @@ public sealed class AgentItemReferenceViewModel
         ArgumentNullException.ThrowIfNull(row);
         ItemId = row.ItemId;
         ItemIdText = row.ItemId.ToString();
-        CanonicalUri = McpResourceUris.ItemUri(row.ItemId);
+        string itemUri = $"patchouli://items/{ItemIdText}.yml";
+        CanonicalUri = PatchouliUriNavigationParser.ParseInput(itemUri).Target?.CanonicalUri ?? itemUri;
         Title = string.IsNullOrWhiteSpace(row.Title) ? "未命名题录" : row.Title.Trim();
         ItemType = row.ItemType;
         Authors = row.Authors;

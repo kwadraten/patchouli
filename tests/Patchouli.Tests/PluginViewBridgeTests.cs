@@ -1,7 +1,9 @@
 using System.Text.Json;
 using FluentAssertions;
 using Patchouli.Core.Results;
+using Patchouli.Host.Composition;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 
 namespace Patchouli.Tests;
@@ -13,7 +15,7 @@ namespace Patchouli.Tests;
 /// </summary>
 public sealed class PluginViewBridgeTests
 {
-    private static readonly McpPluginViewInfo TabView = new(
+    private static readonly DevicePluginViewInfo TabView = new(
         "main", "视图", "tab",
         "patchouli://plugin/demo/views/main",
         "patchouli://plugin/demo/ui/main.html", "ui/main.html");
@@ -24,7 +26,7 @@ public sealed class PluginViewBridgeTests
         FakeBridgeApi api, string pluginId = "demo")
     {
         PluginViewSession session = new(pluginId, TabView);
-        (await session.LoadAsync(api)).Should().BeTrue();
+        (await session.LoadAsync(HostServices.AdaptDevicePluginViews(api))).Should().BeTrue();
         api.FetchCalls.Clear(); // the view-source load fetch is not bridge traffic
         return session;
     }

@@ -48,7 +48,7 @@ public sealed partial class MainWindowViewModel
 
         HostServices? library = Volatile.Read(ref _services);
         IDevicePluginFiles? files = library is not null && IsCurrentLibraryContext(library, LibraryGeneration)
-            ? library.Plugins as IDevicePluginFiles
+            ? library.DevicePluginFiles
             : GetDevicePlugins().Files;
         return Task.FromResult(files);
     }

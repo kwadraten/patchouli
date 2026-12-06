@@ -5,6 +5,8 @@ using Patchouli.Core.Results;
 
 namespace Patchouli.UI.Device;
 
+public sealed record DevicePluginMountInfo(string PluginId, string Name, string State);
+
 public sealed record DevicePluginViewInfo(
     string ViewId,
     string Title,
@@ -17,9 +19,12 @@ public sealed record DevicePluginViewContent(string ContentType, string Content)
 
 public sealed record DevicePluginViewSendOutcome(string State, object? Result);
 
-/// <summary>Plugin view content and document requests behind the device registry's verb grants.</summary>
+/// <summary>Mounted plugin view declarations and grant-gated content and document requests.</summary>
 public interface IDevicePluginViews
 {
+    IReadOnlyList<DevicePluginMountInfo> Mounts { get; }
+    IReadOnlyList<DevicePluginViewInfo> Views(string pluginId);
+    DevicePluginViewInfo? FindView(string pluginId, string viewId);
     bool AllowsVerb(string pluginId, string verb);
 
     Task<Result<DevicePluginViewContent>> FetchAsync(string pluginId, string relativePath,
