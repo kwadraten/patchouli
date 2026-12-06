@@ -38,6 +38,7 @@ using Patchouli.Host.Import;
 using Patchouli.Host.Mcp;
 using Patchouli.Host.Watching;
 using Patchouli.UseCases;
+using Patchouli.UseCases.Ocr;
 using Patchouli.UseCases.Search;
 using System.Reactive;
 using System.Reactive.Concurrency;
@@ -3400,6 +3401,87 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await OcrQueue.RefreshAsync();
     }
 
+    [ObservableProperty] public partial bool IsOcrMenuOpen { get; set; }
+
+    partial void OnIsOcrMenuOpenChanged(bool value)
+    {
+        if (value)
+        {
+            UnexpectedExceptionBoundary.RunAsync(RefreshProcessingMenuAsync, "ocr-preset-menu-refresh")
+                .Observe("ui-event", "ocr-preset-menu-refresh");
+        }
+    }
+
+    private async Task RefreshProcessingMenuAsync()
+    {
+        if (!IsRemoteSession)
+        {
+            await RefreshOcrPresetMenuAsync();
+            return;
+        }
+
+        int epoch = ++_presetMenuEpoch;
+        ILibraryUseCases useCases = await UseCasesAsync();
+        int generation = LibraryGeneration;
+        if (epoch != _presetMenuEpoch || !IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (generation != _presetMenuEntriesGeneration)
+        {
+            ClearPresetMenuEntries();
+        }
+
+        if (!useCases.Capabilities.OcrPresets)
+        {
+            ReportError($"文献加工菜单不可用：{SessionErrorCodes.CapabilityUnavailable}");
+            return;
+        }
+
+        ILibraryOcrPresetUseCases presets = useCases.OcrPresets;
+        Result defaults = await presets.EnsureDefaultsAsync();
+        Result<OcrPresetSelectionData> selections = await presets.ReadSelectionsAsync();
+        Result<IReadOnlyList<OcrPresetOptionData>> options = await presets.ListActivePresetsAsync();
+        if (epoch != _presetMenuEpoch || !IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (defaults.IsFailure && defaults.ErrorCode != "insufficient_scope")
+        {
+            ReportError($"无法初始化 OCR 引擎默认预设：{defaults.ErrorMessage}");
+        }
+
+        if (selections.IsSuccess)
+        {
+            _presetMenuSelections = selections.Value;
+            _presetMenuSelectionsGeneration = generation;
+        }
+        else
+        {
+            ReportError(selections.ErrorMessage ?? "无法读取当前文献库的 OCR 预设选择。");
+            if (generation != _presetMenuSelectionsGeneration)
+            {
+                _presetMenuSelections = OcrPresetSelectionData.Empty;
+            }
+        }
+
+        if (options.IsFailure)
+        {
+            ReportError(options.ErrorMessage ?? "无法列出当前文献库的 OCR 预设。");
+            return;
+        }
+
+        PopulatePresetMenu(DocumentOcrPresetMenuEntries, OcrScope.Document, options.Value,
+            _presetMenuSelections.DocumentPresetId, generation);
+        PopulatePresetMenu(PageOcrPresetMenuEntries, OcrScope.Page, options.Value,
+            _presetMenuSelections.PagePresetId, generation);
+        PopulatePresetMenu(RegionOcrPresetMenuEntries, OcrScope.Region, options.Value,
+            _presetMenuSelections.RegionPresetId, generation);
+        _presetMenuEntriesGeneration = generation;
+    }
+
     /// <summary>
     /// Opens the Agent integration page. The entry stays available without a database and with the
     /// integration disabled; the page itself renders the corresponding empty state.
@@ -3875,7 +3957,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RunSelectedItemOcrAsync()
     {
-        if (!Shell.CanModifyLibraryItems)
+        bool canRunOcr = IsRemoteSession
+            ? Shell.IsSearchSelectionActive || Shell.Sidebar.IsActiveSelected
+            : Shell.CanModifyLibraryItems;
+        if (!canRunOcr)
         {
             Report("回收站中的题录不可运行 OCR。");
             return;
@@ -3892,8 +3977,69 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        int generation = LibraryGeneration;
         await ActivateTabAsync(WorkspaceTabKind.Library, "Library", LibraryTabTitle, "Database", false, () => Shell);
-        await Shell.RunOcrBatchAsync(items);
+        if (generation != LibraryGeneration)
+        {
+            return;
+        }
+
+        if (!IsRemoteSession)
+        {
+            await Shell.RunOcrBatchAsync(items);
+            return;
+        }
+
+        ILibraryUseCases useCases = await UseCasesAsync();
+        if (!IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (!useCases.Capabilities.OcrQueue)
+        {
+            ReportError($"OCR 队列不可用：{SessionErrorCodes.CapabilityUnavailable}");
+            return;
+        }
+
+        int enqueued = 0;
+        int skipped = 0;
+        List<string> failures = [];
+        foreach (LibraryItemViewModel item in items)
+        {
+            if (!Guid.TryParse(item.DocumentInstanceId, out Guid documentId) || documentId == Guid.Empty)
+            {
+                skipped++;
+                continue;
+            }
+
+            Result<DocumentOcrEnqueueResult> result = await useCases.OcrQueue.EnqueueDocumentOcrAsync(
+                new DocumentOcrEnqueueRequest(new DocumentInstanceId(documentId),
+                    Priority: DocumentOcrPriority.BatchCollection));
+            if (!IsCurrentSnapshotUseCases(useCases, generation))
+            {
+                return;
+            }
+
+            if (result.IsSuccess)
+            {
+                enqueued++;
+            }
+            else
+            {
+                failures.Add($"{item.Title}：{result.ErrorMessage ?? result.ErrorCode}");
+            }
+        }
+
+        string summary = $"所选题录 OCR：成功入队 {enqueued}，失败 {failures.Count}，无可用文档 {skipped}。";
+        if (failures.Count > 0)
+        {
+            ReportError($"{summary}{string.Join("；", failures)}");
+        }
+        else
+        {
+            Report(summary);
+        }
     }
 
     private Task ActivateExistingTabAsync(WorkspaceTabKind kind)
@@ -4096,11 +4242,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        HostServices services = await ServicesAsync();
+        ILibraryUseCases useCases = await UseCasesAsync();
         int generation = LibraryGeneration;
         Result<CslRenderResult> rendered =
-            await Task.Run(() => services.CslRenderer.RenderAsync(new CslRenderRequest(itemIds)));
-        if (!IsCurrentLibraryContext(services, generation))
+            await useCases.Citations.RenderBibliographyAsync(new CslRenderRequest(itemIds));
+        if (!IsCurrentSnapshotUseCases(useCases, generation))
         {
             return;
         }

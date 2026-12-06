@@ -29,6 +29,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
     private readonly IQueuePageOwner _owner;
     private readonly Func<Task<ILibraryUseCases>> _useCases;
+    private readonly Func<bool>? _isRemoteSession;
     private readonly IScheduler _timingScheduler;
     private readonly IScheduler _uiScheduler;
     private readonly TimeSpan _refreshThrottle;
@@ -425,12 +426,18 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
         await RefreshAfterControlAsync();
     }
 
-    private async Task ApplyTranslationControlAsync(Func<ITranslationTaskControls, Task<Result>> action)
+    private async Task ApplyTranslationControlAsync(ILibraryUseCases useCases, int generation,
+        Func<ITranslationTaskControls, Task<Result>> action)
     {
-        IDeviceQueueContext services = await _owner.ServicesAsync();
-        if (services.TranslationRuns is ITranslationTaskControls controls)
+        if (useCases.Kind != LibrarySessionKind.Local || !_owner.IsCurrentLibraryContext(useCases, generation))
         {
-            int generation = _owner.LibraryGeneration;
+            return;
+        }
+
+        IDeviceQueueContext services = await _owner.ServicesAsync();
+        if (_owner.IsCurrentLibraryContext(services, generation) &&
+            services.TranslationRuns is ITranslationTaskControls controls)
+        {
             Result result = await Task.Run(() => action(controls));
             if (!_owner.IsCurrentLibraryContext(services, generation))
             {
@@ -445,8 +452,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     }
 
     public OcrQueueViewModel(MainWindowViewModel main)
-        : this(
-            main.UseCasesAsync, new NativePageOwner(main),
+        : this(main,
             TaskPoolScheduler.Default,
             SynchronizationContext.Current is { } synchronizationContext
                 ? new SynchronizationContextScheduler(synchronizationContext)
@@ -524,7 +530,8 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
     internal OcrQueueViewModel(MainWindowViewModel main, IScheduler timingScheduler, IScheduler uiScheduler,
         TimeSpan? refreshThrottle = null)
-        : this(main.UseCasesAsync, new NativePageOwner(main), timingScheduler, uiScheduler, refreshThrottle)
+        : this(main.UseCasesAsync, new NativePageOwner(main), timingScheduler, uiScheduler, refreshThrottle,
+            () => main.IsRemoteSession)
     {
     }
 
@@ -537,11 +544,12 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     }
 
     internal OcrQueueViewModel(Func<Task<ILibraryUseCases>> useCases, IQueuePageOwner owner, IScheduler timingScheduler,
-        IScheduler uiScheduler, TimeSpan? refreshThrottle = null)
+        IScheduler uiScheduler, TimeSpan? refreshThrottle = null, Func<bool>? isRemoteSession = null)
     {
         using IDisposable commandActivityTracker = AsyncCommand.UseActivityTracker(owner.ActivityTracker);
         _owner = owner;
         _useCases = useCases;
+        _isRemoteSession = isRemoteSession;
         _timingScheduler = timingScheduler;
         _uiScheduler = uiScheduler;
         _refreshThrottle = refreshThrottle ?? DefaultRefreshThrottle;
@@ -725,13 +733,14 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
     private async Task SetQueueRunningAsync(bool running)
     {
-        ILibraryOcrQueueUseCases? queue = await GetQueueAsync();
+        ILibraryUseCases available = await _useCases();
+        int generation = _owner.LibraryGeneration;
+        ILibraryOcrQueueUseCases? queue = GetQueue(available, generation);
         if (queue is null)
         {
             return;
         }
 
-        int generation = _owner.LibraryGeneration;
         Result result = await Task.Run(() => running ? queue.StartAsync() : queue.StopAsync());
         if (_owner.LibraryGeneration != generation)
         {
@@ -740,7 +749,8 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
         if (result.IsSuccess)
         {
-            await ApplyTranslationControlAsync(controls => controls.SetQueueRunningAsync(running));
+            await ApplyTranslationControlAsync(available, generation,
+                controls => controls.SetQueueRunningAsync(running));
             if (_owner.LibraryGeneration != generation)
             {
                 return;
@@ -760,37 +770,41 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     private async Task RetryFailedAsync()
     {
         ILibraryUseCases available = await _useCases();
-        if (available.Kind != LibrarySessionKind.Local)
+        int generation = _owner.LibraryGeneration;
+        IDeviceQueueContext? services = available.Kind == LibrarySessionKind.Local
+            ? await _owner.ServicesAsync()
+            : null;
+        if (!IsCurrentQueueContext(available, services, generation))
         {
-            ApplyQueueUnavailable(MissingQueueCapabilityMessage);
             return;
         }
 
-        IDeviceQueueContext services = await _owner.ServicesAsync();
-        int generation = _owner.LibraryGeneration;
         int retried = 0;
         int failed = 0;
-        foreach (Guid id in _downloads.Where(pair => pair.Value.CanRetry).Select(pair => pair.Key).ToArray())
+        if (services is not null)
         {
-            await RetryDownloadAsync(id, generation, services);
+            foreach (Guid id in _downloads.Where(pair => pair.Value.CanRetry).Select(pair => pair.Key).ToArray())
+            {
+                await RetryDownloadAsync(id, generation, services);
 
-            if (!_owner.IsCurrentLibraryContext(services, generation))
-            {
-                return;
-            }
+                if (!_owner.IsCurrentLibraryContext(services, generation))
+                {
+                    return;
+                }
 
-            if (_downloads.TryGetValue(id, out OcrQueueTaskViewModel? row) && row.RetryStarted)
-            {
-                retried++;
-            }
-            else
-            {
-                failed++;
+                if (_downloads.TryGetValue(id, out OcrQueueTaskViewModel? row) && row.RetryStarted)
+                {
+                    retried++;
+                }
+                else
+                {
+                    failed++;
+                }
             }
         }
 
-        ILibraryOcrQueueUseCases? queue = await GetQueueAsync();
-        if (!_owner.IsCurrentLibraryContext(services, generation))
+        ILibraryOcrQueueUseCases? queue = GetQueue(available, generation);
+        if (queue is null && services is null)
         {
             return;
         }
@@ -799,7 +813,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
         {
             Result<IReadOnlyList<QueueTaskData>> tasks =
                 await Task.Run(() => queue.ListTasksAsync());
-            if (!_owner.IsCurrentLibraryContext(services, generation))
+            if (!IsCurrentQueueContext(available, services, generation))
             {
                 return;
             }
@@ -807,6 +821,11 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             if (tasks.IsFailure)
             {
                 ReportQueueFailure("读取失败 OCR 任务失败", tasks.ErrorCode, tasks.ErrorMessage);
+                if (services is null)
+                {
+                    await RefreshAfterControlAsync();
+                    return;
+                }
             }
             else
             {
@@ -814,7 +833,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
                              task.State is "failed" or "blocked"))
                 {
                     Result<QueueTaskData> result = await Task.Run(() => queue.RetryTaskAsync(task.TaskId));
-                    if (!_owner.IsCurrentLibraryContext(services, generation))
+                    if (!IsCurrentQueueContext(available, services, generation))
                     {
                         return;
                     }
@@ -831,12 +850,12 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             }
         }
 
-        if (services.TranslationRuns is ITranslationTaskControls controls)
+        if (services?.TranslationRuns is ITranslationTaskControls controls)
         {
             foreach (Guid id in _translations.Where(pair => pair.Value.CanRetry).Select(pair => pair.Key).ToArray())
             {
                 Result<TranslationRunStatus> result = await Task.Run(() => controls.RetryAsync(id));
-                if (!_owner.IsCurrentLibraryContext(services, generation))
+                if (!IsCurrentQueueContext(available, services, generation))
                 {
                     return;
                 }
@@ -853,22 +872,25 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             }
         }
 
-        foreach (Guid id in _metadataRuns.Where(pair => pair.Value.CanRetry).Select(pair => pair.Key).ToArray())
+        if (services is not null)
         {
-            Result<MetadataBatchRunStatus> result = await Task.Run(() => services.MetadataRuns.RetryAsync(id));
-            if (!_owner.IsCurrentLibraryContext(services, generation))
+            foreach (Guid id in _metadataRuns.Where(pair => pair.Value.CanRetry).Select(pair => pair.Key).ToArray())
             {
-                return;
-            }
+                Result<MetadataBatchRunStatus> result = await Task.Run(() => services.MetadataRuns.RetryAsync(id));
+                if (!_owner.IsCurrentLibraryContext(services, generation))
+                {
+                    return;
+                }
 
-            if (result.IsSuccess)
-            {
-                _retriedMetadataRuns.Add(id);
-                retried++;
-            }
-            else
-            {
-                failed++;
+                if (result.IsSuccess)
+                {
+                    _retriedMetadataRuns.Add(id);
+                    retried++;
+                }
+                else
+                {
+                    failed++;
+                }
             }
         }
 
@@ -915,21 +937,18 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     private async Task ClearFinishedAsync()
     {
         ILibraryUseCases available = await _useCases();
-        if (available.Kind != LibrarySessionKind.Local)
-        {
-            ApplyQueueUnavailable(MissingQueueCapabilityMessage);
-            return;
-        }
-
-        IDeviceQueueContext services = await _owner.ServicesAsync();
         int generation = _owner.LibraryGeneration;
-        if (!await ClearFinishedDownloadsAsync(services, generation))
+        IDeviceQueueContext? services = available.Kind == LibrarySessionKind.Local
+            ? await _owner.ServicesAsync()
+            : null;
+        if (!IsCurrentQueueContext(available, services, generation) ||
+            (services is not null && !await ClearFinishedDownloadsAsync(services, generation)))
         {
             return;
         }
 
-        ILibraryOcrQueueUseCases? queue = await GetQueueAsync();
-        if (!_owner.IsCurrentLibraryContext(services, generation))
+        ILibraryOcrQueueUseCases? queue = GetQueue(available, generation);
+        if (!IsCurrentQueueContext(available, services, generation) || (queue is null && services is null))
         {
             return;
         }
@@ -937,7 +956,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
         if (queue is not null)
         {
             Result result = await queue.ClearFinishedAsync();
-            if (!_owner.IsCurrentLibraryContext(services, generation))
+            if (!IsCurrentQueueContext(available, services, generation))
             {
                 return;
             }
@@ -948,16 +967,19 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             }
         }
 
-        foreach (Guid id in _translations.Where(pair => !pair.Value.IsActive).Select(pair => pair.Key).ToArray())
+        if (services is not null)
         {
-            _hiddenTranslations.Add(id);
-            _translations.Remove(id);
-        }
+            foreach (Guid id in _translations.Where(pair => !pair.Value.IsActive).Select(pair => pair.Key).ToArray())
+            {
+                _hiddenTranslations.Add(id);
+                _translations.Remove(id);
+            }
 
-        foreach (Guid id in _metadataRuns.Where(pair => !pair.Value.IsActive).Select(pair => pair.Key).ToArray())
-        {
-            _hiddenMetadataRuns.Add(id);
-            _metadataRuns.Remove(id);
+            foreach (Guid id in _metadataRuns.Where(pair => !pair.Value.IsActive).Select(pair => pair.Key).ToArray())
+            {
+                _hiddenMetadataRuns.Add(id);
+                _metadataRuns.Remove(id);
+            }
         }
 
         ApplyTaskFilter();
@@ -967,13 +989,14 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
     internal async Task PauseAsync(string scope, string? target = null)
     {
-        ILibraryOcrQueueUseCases? queue = await GetQueueAsync();
+        ILibraryUseCases available = await _useCases();
+        int generation = _owner.LibraryGeneration;
+        ILibraryOcrQueueUseCases? queue = GetQueue(available, generation);
         if (queue is null)
         {
             return;
         }
 
-        int generation = _owner.LibraryGeneration;
         Result result = await Task.Run(() => queue.PauseAsync(scope, target));
         if (_owner.LibraryGeneration != generation)
         {
@@ -982,7 +1005,12 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
         if (result.IsSuccess && scope == "global")
         {
-            await ApplyTranslationControlAsync(controls => controls.SetPausedAsync(true));
+            await ApplyTranslationControlAsync(available, generation, controls => controls.SetPausedAsync(true));
+        }
+
+        if (!_owner.IsCurrentLibraryContext(available, generation))
+        {
+            return;
         }
 
         if (result.IsSuccess)
@@ -999,13 +1027,14 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
     internal async Task ResumeAsync(string scope, string? target = null)
     {
-        ILibraryOcrQueueUseCases? queue = await GetQueueAsync();
+        ILibraryUseCases available = await _useCases();
+        int generation = _owner.LibraryGeneration;
+        ILibraryOcrQueueUseCases? queue = GetQueue(available, generation);
         if (queue is null)
         {
             return;
         }
 
-        int generation = _owner.LibraryGeneration;
         Result result = await Task.Run(() => queue.ResumeAsync(scope, target));
         if (_owner.LibraryGeneration != generation)
         {
@@ -1014,7 +1043,12 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
         if (result.IsSuccess && scope == "global")
         {
-            await ApplyTranslationControlAsync(controls => controls.SetPausedAsync(false));
+            await ApplyTranslationControlAsync(available, generation, controls => controls.SetPausedAsync(false));
+        }
+
+        if (!_owner.IsCurrentLibraryContext(available, generation))
+        {
+            return;
         }
 
         if (result.IsSuccess)
@@ -1176,7 +1210,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
         // Poll/event-driven cycles must never open the runtime database implicitly; demand stays
         // marked until a real context exists.
-        if (!_owner.HasOpenRuntimeDatabase)
+        if (!_owner.HasOpenRuntimeDatabase && _isRemoteSession?.Invoke() != true)
         {
             lock (_refreshGate)
             {
@@ -1278,22 +1312,9 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             }
 
             ILibraryUseCases useCases = await _useCases().ConfigureAwait(false);
-            if (useCases.Kind != LibrarySessionKind.Local)
-            {
-                await OnUiAsync(() =>
-                {
-                    if (!load.IsCancellationRequested && _visibilityEpoch == epoch &&
-                        _owner.IsCurrentLibraryContext(useCases, _owner.LibraryGeneration))
-                    {
-                        ApplyQueueUnavailable(MissingQueueCapabilityMessage);
-                    }
-
-                    return true;
-                }).ConfigureAwait(false);
-                return;
-            }
-
-            IDeviceQueueContext services = await _owner.ServicesAsync().ConfigureAwait(false);
+            IDeviceQueueContext? services = useCases.Kind == LibrarySessionKind.Local
+                ? await _owner.ServicesAsync().ConfigureAwait(false)
+                : null;
             QueueSnapshotContext? context = await OnUiAsync(() =>
             {
                 int generation = _owner.LibraryGeneration;
@@ -1308,13 +1329,16 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
                     }
                 }
 
-                if (!_owner.IsCurrentLibraryContext(services, generation) ||
-                    !_owner.IsCurrentLibraryContext(useCases, generation))
+                if (!IsCurrentQueueContext(useCases, services, generation))
                 {
                     return null;
                 }
 
-                SubscribeDownloads(services, generation);
+                if (services is not null)
+                {
+                    SubscribeDownloads(services, generation);
+                }
+
                 return new QueueSnapshotContext(
                     services, useCases,
                     generation,
@@ -1410,35 +1434,38 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     private static async Task<OcrQueueSnapshot> LoadSnapshotAsync(
         QueueSnapshotContext context, CancellationToken cancellationToken)
     {
-        IDeviceQueueContext services = context.Services;
+        IDeviceQueueContext? services = context.Services;
         DateTimeOffset now = DateTimeOffset.UtcNow;
         cancellationToken.ThrowIfCancellationRequested();
-        IReadOnlyList<DownloadQueueRowData> downloads = ReadDownloads(services);
-
+        IReadOnlyList<DownloadQueueRowData> downloads = [];
         IReadOnlyList<TranslationRunStatus>? translations = null;
         string? translationsError = null;
-        Result<IReadOnlyList<TranslationRunStatus>> translationResult =
-            await services.TranslationRuns.ListAsync(cancellationToken);
-        if (translationResult.IsSuccess)
-        {
-            translations = translationResult.Value;
-        }
-        else
-        {
-            translationsError = translationResult.ErrorMessage;
-        }
-
         IReadOnlyList<MetadataBatchRunStatus>? metadataRuns = null;
         string? metadataError = null;
-        Result<IReadOnlyList<MetadataBatchRunStatus>> metadataResult =
-            await services.MetadataRuns.ListAsync(cancellationToken);
-        if (metadataResult.IsSuccess)
+        if (services is not null)
         {
-            metadataRuns = metadataResult.Value;
-        }
-        else
-        {
-            metadataError = metadataResult.ErrorMessage;
+            downloads = ReadDownloads(services);
+            Result<IReadOnlyList<TranslationRunStatus>> translationResult =
+                await services.TranslationRuns.ListAsync(cancellationToken);
+            if (translationResult.IsSuccess)
+            {
+                translations = translationResult.Value;
+            }
+            else
+            {
+                translationsError = translationResult.ErrorMessage;
+            }
+
+            Result<IReadOnlyList<MetadataBatchRunStatus>> metadataResult =
+                await services.MetadataRuns.ListAsync(cancellationToken);
+            if (metadataResult.IsSuccess)
+            {
+                metadataRuns = metadataResult.Value;
+            }
+            else
+            {
+                metadataError = metadataResult.ErrorMessage;
+            }
         }
 
         QueueStatusData? status = null;
@@ -1480,14 +1507,17 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
 
         List<string> resolvedTitleDocuments = [];
         List<string> resolvedLabelDocuments = [];
-        await ResolveTitlesAsync(context, translations, metadataRuns, now,
-            translationTitles, itemTitles, resolvedTitleDocuments, cancellationToken);
-        if (activeRows is not null || finishedRows is not null)
+        if (services is not null)
         {
-            await ResolvePageLabelsAsync(context,
-                (activeRows ?? Enumerable.Empty<QueueRowData>()).Concat(
-                    finishedRows ?? Enumerable.Empty<QueueRowData>()),
-                now, pageLabels, resolvedLabelDocuments, cancellationToken);
+            await ResolveTitlesAsync(services, context, translations, metadataRuns, now,
+                translationTitles, itemTitles, resolvedTitleDocuments, cancellationToken);
+            if (activeRows is not null || finishedRows is not null)
+            {
+                await ResolvePageLabelsAsync(services, context,
+                    (activeRows ?? Enumerable.Empty<QueueRowData>()).Concat(
+                        finishedRows ?? Enumerable.Empty<QueueRowData>()),
+                    now, pageLabels, resolvedLabelDocuments, cancellationToken);
+            }
         }
 
         return new OcrQueueSnapshot(
@@ -1518,6 +1548,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     /// title edits surface.
     /// </summary>
     private static async Task ResolveTitlesAsync(
+        IDeviceQueueContext services,
         QueueSnapshotContext context,
         IReadOnlyList<TranslationRunStatus>? translations,
         IReadOnlyList<MetadataBatchRunStatus>? metadataRuns,
@@ -1540,7 +1571,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             if (staleDocuments.Length > 0)
             {
                 Result<IReadOnlyDictionary<DocumentInstanceId, ItemId>> pairs =
-                    await context.Services.LibraryItems
+                    await services.LibraryItems
                         .GetDocumentItemIdsAsync(staleDocuments, cancellationToken);
                 if (pairs.IsSuccess)
                 {
@@ -1570,7 +1601,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
         }
 
         Result<IReadOnlyList<Patchouli.Core.Library.LibraryItemRow>> rows =
-            await context.Services.LibraryItems.GetRowsByIdsAsync(itemIds.ToArray(), cancellationToken);
+            await services.LibraryItems.GetRowsByIdsAsync(itemIds.ToArray(), cancellationToken);
         if (rows.IsFailure)
         {
             return;
@@ -1597,6 +1628,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     /// surface.
     /// </summary>
     private static async Task ResolvePageLabelsAsync(
+        IDeviceQueueContext services,
         QueueSnapshotContext context,
         IEnumerable<QueueRowData> rows,
         DateTimeOffset now,
@@ -1613,7 +1645,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             .ToArray();
         foreach (string documentId in documentIds)
         {
-            Result<IReadOnlyList<Patchouli.Core.Layout.Page>> pages = await context.Services.Pages
+            Result<IReadOnlyList<Patchouli.Core.Layout.Page>> pages = await services.Pages
                 .ListPagesAsync(DocumentInstanceId.Parse(documentId), cancellationToken);
             if (pages.IsFailure)
             {
@@ -1636,8 +1668,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
         // demand stays a dirty mark and never touches collections.
         if (_queueDisposed || _isDetached || _refreshSuspended ||
             context.VisibilityEpoch != _visibilityEpoch ||
-            !_owner.IsCurrentLibraryContext(context.Services, context.LibraryGeneration) ||
-            !_owner.IsCurrentLibraryContext(context.UseCases, context.LibraryGeneration))
+            !IsCurrentQueueContext(context.UseCases, context.Services, context.LibraryGeneration))
         {
             lock (_refreshGate)
             {
@@ -1677,23 +1708,26 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
             _pageLabelsResolvedUtc[documentKey] = appliedUtc;
         }
 
-        ApplyDownloads(snapshot.Downloads, context.Services);
-        if (snapshot.Translations is not null)
+        if (context.Services is { } services)
         {
-            UpdateTranslations(snapshot.Translations, context.Services.TranslationRuns);
-        }
-        else if (snapshot.TranslationsError is not null)
-        {
-            _owner.ReportError($"读取翻译任务失败：{snapshot.TranslationsError}");
-        }
+            ApplyDownloads(snapshot.Downloads, services);
+            if (snapshot.Translations is not null)
+            {
+                UpdateTranslations(snapshot.Translations, services.TranslationRuns);
+            }
+            else if (snapshot.TranslationsError is not null)
+            {
+                _owner.ReportError($"读取翻译任务失败：{snapshot.TranslationsError}");
+            }
 
-        if (snapshot.MetadataRuns is not null)
-        {
-            UpdateMetadataRuns(snapshot.MetadataRuns, context.Services.MetadataRuns);
-        }
-        else if (snapshot.MetadataError is not null)
-        {
-            _owner.ReportError($"读取元数据任务失败：{snapshot.MetadataError}");
+            if (snapshot.MetadataRuns is not null)
+            {
+                UpdateMetadataRuns(snapshot.MetadataRuns, services.MetadataRuns);
+            }
+            else if (snapshot.MetadataError is not null)
+            {
+                _owner.ReportError($"读取元数据任务失败：{snapshot.MetadataError}");
+            }
         }
 
         if (snapshot.Queue is not null && snapshot.QueueErrorCode != SessionErrorCodes.CapabilityUnavailable)
@@ -1710,7 +1744,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
         if (snapshot.RowsError is not null || snapshot.Status is null ||
             snapshot.ActiveRows is null || snapshot.FinishedRows is null)
         {
-            if (_owner.IsCurrentLibraryContext(context.Services, context.LibraryGeneration))
+            if (IsCurrentQueueContext(context.UseCases, context.Services, context.LibraryGeneration))
             {
                 _owner.ReportError($"读取队列状态失败：{snapshot.RowsError ?? "未知错误"}");
             }
@@ -1792,20 +1826,31 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     private async Task<ILibraryOcrQueueUseCases?> GetQueueAsync()
     {
         ILibraryUseCases useCases = await _useCases();
-        int generation = _owner.LibraryGeneration;
+        return GetQueue(useCases, _owner.LibraryGeneration);
+    }
+
+    private bool IsCurrentQueueContext(ILibraryUseCases useCases, IDeviceQueueContext? services, int generation)
+    {
+        return _owner.IsCurrentLibraryContext(useCases, generation) &&
+               (services is null || _owner.IsCurrentLibraryContext(services, generation));
+    }
+
+    private ILibraryOcrQueueUseCases? GetQueue(ILibraryUseCases useCases, int generation)
+    {
         if (!_owner.IsCurrentLibraryContext(useCases, generation))
         {
             return null;
         }
 
-        if (useCases.Kind != LibrarySessionKind.Local || !useCases.Capabilities.OcrQueue)
+        if (!useCases.Capabilities.OcrQueue)
         {
             ApplyQueueUnavailable(MissingQueueCapabilityMessage);
             return null;
         }
 
-        SubscribeQueue(useCases.OcrQueue);
-        return useCases.OcrQueue;
+        ILibraryOcrQueueUseCases queue = useCases.OcrQueue;
+        SubscribeQueue(queue);
+        return queue;
     }
 
     private void ReportQueueFailure(string operation, string? code, string? message)
@@ -2038,7 +2083,7 @@ public sealed partial class OcrQueueViewModel : ViewModelBase
     /// forever.
     /// </summary>
     private sealed record QueueSnapshotContext(
-        IDeviceQueueContext Services,
+        IDeviceQueueContext? Services,
         ILibraryUseCases UseCases,
         int LibraryGeneration,
         long VisibilityEpoch,

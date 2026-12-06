@@ -9,6 +9,7 @@
         xmlns:lucide="using:Patchouli.Lucide.Avalonia"
         xmlns:search="using:Patchouli.Core.Search"
         xmlns:controls="using:Patchouli.UI.Controls"
+        xmlns:converters="using:Avalonia.Data.Converters"
         x:DataType="local:MainWindowViewModel"
         Width="1280" Height="820" MinWidth="1040" MinHeight="680"
         WindowStartupLocation="CenterScreen"
@@ -90,11 +91,11 @@
     <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource OutlineVariantBrush}"
             BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto" Margin="12,0">
-        <Menu Classes="toolbar" VerticalAlignment="Center" Background="Transparent">
+        <Menu x:Name="MainMenu" Classes="toolbar" VerticalAlignment="Center" Background="Transparent">
           <MenuItem Header="书库">
             <MenuItem Header="打开其他书库…" Command="{Binding OpenOtherLibraryCommand}" />
             <MenuItem Header="连接远程书库…" Command="{Binding OpenRemoteLibraryCommand}" />
-            <MenuItem Header="任务队列" Command="{Binding OpenOcrQueueCommand}" IsEnabled="{Binding !IsRemoteSession}" />
+            <MenuItem Header="任务队列" Command="{Binding OpenOcrQueueCommand}" />
             <Separator />
             <MenuItem Header="侧边栏">
               <MenuItem Header="左侧边栏" ToggleType="CheckBox"
@@ -130,31 +131,60 @@
           </MenuItem>
           <MenuItem Header="题录"
                     DataContext="{Binding $parent[Window].((local:MainWindowViewModel)DataContext).Shell, FallbackValue={x:Null}}"
-                    x:DataType="local:LibraryShellViewModel" IsEnabled="{Binding CanUseLocalLibrary}">
-            <MenuItem Header="新建题录" Command="{Binding CreateItemMenuCommand}" />
+                    x:DataType="local:LibraryShellViewModel">
+            <MenuItem Header="新建题录" Command="{Binding CreateItemMenuCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}" />
             <MenuItem Header="编辑元数据" Command="{Binding EditSelectedItemCommand}"
-                      IsEnabled="{Binding IsSingleSelectionOrNone}"
-                      IsVisible="{Binding Sidebar.IsActiveSelected}" />
+                      IsVisible="{Binding Sidebar.IsActiveSelected}">
+              <MenuItem.IsEnabled>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                  <Binding Path="CanUseLocalLibrary" />
+                  <Binding Path="IsSingleSelectionOrNone" />
+                </MultiBinding>
+              </MenuItem.IsEnabled>
+            </MenuItem>
             <MenuItem Header="合并题录" Command="{Binding MergeSelectedItemsCommand}"
-                      IsEnabled="{Binding CanMergeSelectedItems}"
-                      IsVisible="{Binding Sidebar.IsActiveSelected}" />
+                      IsVisible="{Binding Sidebar.IsActiveSelected}">
+              <MenuItem.IsEnabled>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                  <Binding Path="CanUseLocalLibrary" />
+                  <Binding Path="CanMergeSelectedItems" />
+                </MultiBinding>
+              </MenuItem.IsEnabled>
+            </MenuItem>
             <MenuItem Header="检测重复题录"
                       Command="{Binding DetectDuplicatesCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="获取所选题录元数据"
                       Command="{Binding LookupMetadataBatchCommand}"
-                      IsEnabled="{Binding HasBatchSelection}"
-                      IsVisible="{Binding Sidebar.IsActiveSelected}" />
+                      IsVisible="{Binding Sidebar.IsActiveSelected}">
+              <MenuItem.IsEnabled>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                  <Binding Path="CanUseLocalLibrary" />
+                  <Binding Path="HasBatchSelection" />
+                </MultiBinding>
+              </MenuItem.IsEnabled>
+            </MenuItem>
             <MenuItem Header="取消批量获取元数据"
                       Command="{Binding CancelMetadataBatchCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding IsMetadataBatchBusy}" />
             <MenuItem Header="打开文档" Command="{Binding ShowReadingCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="添加到集合" IsVisible="{Binding Sidebar.IsActiveSelected}"
-                      IsEnabled="{Binding HasCollections}" ItemsSource="{Binding CollectionContextItems}"
+                      ItemsSource="{Binding CollectionContextItems}"
                       x:CompileBindings="False">
+              <MenuItem.IsEnabled>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                  <Binding Path="CanUseLocalLibrary" />
+                  <Binding Path="HasCollections" />
+                </MultiBinding>
+              </MenuItem.IsEnabled>
               <MenuItem.ItemTemplate>
                 <DataTemplate x:DataType="local:CollectionListItemViewModel">
                   <TextBlock Text="{Binding Name}" />
@@ -170,31 +200,45 @@
             </MenuItem>
             <MenuItem Header="从当前集合移除"
                       Command="{Binding RemoveSelectedItemsFromCurrentCollectionCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding HasSelectedCollectionFilter}" />
             <MenuItem Header="{Binding CopyCslBibliographyDescriptor.Label}"
                       Command="{Binding CopyCslBibliographyDescriptor}"
                       ToolTip.Tip="{Binding CopyCslBibliographyDescriptor.DisabledReason}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="删除" Command="{Binding DeleteSelectedItemsCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="还原" Command="{Binding RestoreSelectedItemsCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <MenuItem Header="永久删除" Command="{Binding PurgeSelectedItemsCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <MenuItem Header="永久删除（含本地文件）" Command="{Binding PurgeSelectedItemsWithLocalFilesCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <Separator />
             <MenuItem Header="{Binding ImportBiblatexBatchDescriptor.Label}"
-                      Command="{Binding ImportBiblatexBatchDescriptor}" />
+                      Command="{Binding ImportBiblatexBatchDescriptor}" IsEnabled="{Binding CanUseLocalLibrary}" />
             <MenuItem Header="{Binding ExportBiblatexDescriptor.Label}" Command="{Binding ExportBiblatexDescriptor}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding CopyBiblatexDescriptor.Label}" Command="{Binding CopyBiblatexDescriptor}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="管理 CSL 样式" Command="{Binding OpenCslStyleManagerCommand}" />
+            <MenuItem Header="管理 CSL 样式" Command="{Binding OpenCslStyleManagerCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}" />
           </MenuItem>
-          <MenuItem Header="文献加工" SubmenuOpened="OnOcrMenuOpened" IsEnabled="{Binding !IsRemoteSession}">
-            <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
-                      IsVisible="{Binding Shell.CanModifyLibraryItems}" />
+          <MenuItem Header="文献加工" IsSubMenuOpen="{Binding IsOcrMenuOpen, Mode=OneWayToSource}">
+            <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}">
+              <MenuItem.IsVisible>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
+                  <Binding Path="Shell.CanModifyLibraryItems" />
+                  <Binding Path="IsRemoteSession" />
+                </MultiBinding>
+              </MenuItem.IsVisible>
+            </MenuItem>
             <MenuItem Header="快速补全 OCR" Command="{Binding Shell.QuickFillOcrCommand}"
                       IsVisible="{Binding Shell.CanModifyLibraryItems}" />
             <MenuItem Header="选择 OCR 预设">
@@ -255,6 +299,7 @@
                       IsVisible="{Binding Shell.CanModifyLibraryItems}"
                       ToolTip.Tip="翻译当前所选题录主文档的全部页面" />
             <MenuItem Header="切换翻译引擎" Classes="translationEngine"
+                      IsVisible="{Binding !IsRemoteSession}"
                       ItemsSource="{Binding TranslationEngineMenuEntries}"
                       x:CompileBindings="False">
               <MenuItem.ItemTemplate>
@@ -272,13 +317,25 @@
               </MenuItem.Styles>
             </MenuItem>
             <Separator />
-            <MenuItem Header="文献加工设置" Command="{Binding OpenProcessingSettingsCommand}" />
+            <MenuItem Header="文献加工设置" Command="{Binding OpenProcessingSettingsCommand}"
+                      IsEnabled="{Binding !IsRemoteSession}" />
           </MenuItem>
-          <MenuItem Header="搜索" IsEnabled="{Binding !IsRemoteSession}">
+          <MenuItem Header="搜索" IsEnabled="{Binding IsSearchEnabled}">
+            <MenuItem Header="执行搜索" Command="{Binding RunToolbarSearchCommand}" />
+            <MenuItem Header="{Binding ToolbarSearchModeOptions[0].Label}" ToggleType="Radio"
+                      GroupName="MainSearchMode" IsChecked="{Binding IsToolbarBibliographicSearch, Mode=OneWay}"
+                      Command="{Binding SelectToolbarSearchModeCommand}"
+                      CommandParameter="{Binding ToolbarSearchModeOptions[0]}" />
+            <MenuItem Header="{Binding ToolbarSearchModeOptions[1].Label}" ToggleType="Radio"
+                      GroupName="MainSearchMode" IsChecked="{Binding IsToolbarFullTextSearch, Mode=OneWay}"
+                      Command="{Binding SelectToolbarSearchModeCommand}"
+                      CommandParameter="{Binding ToolbarSearchModeOptions[1]}" />
+            <Separator />
             <MenuItem Header="启用查询重写" ToggleType="CheckBox"
                       IsChecked="{Binding QueryRewriteEnabled, Mode=TwoWay}"
                       IsEnabled="{Binding HasOpenRuntimeDatabase}" />
-            <MenuItem Header="搜索重写设置…" Command="{Binding OpenSearchRewriteSettingsCommand}" />
+            <MenuItem Header="搜索重写设置…" Command="{Binding OpenSearchRewriteSettingsCommand}"
+                      IsEnabled="{Binding !IsRemoteSession}" />
             <Separator />
             <MenuItem Header="重建 FTS 索引" Command="{Binding RebuildSearchIndexCommand}" />
           </MenuItem>
