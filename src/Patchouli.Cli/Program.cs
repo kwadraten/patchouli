@@ -45,16 +45,8 @@ try
         }
     }
 
-    McpHttpClient client;
-    if (!mcpUrlWasExplicitlySet)
-    {
-        client = await RuntimeHostResolver.ConnectAsync(databasePath, mcpToken);
-    }
-    else
-    {
-        client = new McpHttpClient(mcpUrl, mcpToken);
-        await client.InitializeAsync();
-    }
+    McpHttpClient client = await RuntimeHostResolver.ConnectAsync(
+        databasePath, mcpToken, mcpEndpointOverride: mcpUrlWasExplicitlySet ? mcpUrl : null);
 
     using (client)
     {
