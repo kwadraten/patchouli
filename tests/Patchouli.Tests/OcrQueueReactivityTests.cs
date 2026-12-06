@@ -113,10 +113,9 @@ public sealed class OcrQueueReactivityTests : IDisposable
                 WithRuntimeDatabasePath(CreateMainWindow(), _settings.CreateDatabasePath("mixed-task-queue"));
             await main.OpenDatabaseCommand.ExecuteAsync();
             await main.Library.CreateCommand.ExecuteAsync();
-            HostServices services = await main.ServicesAsync();
-            IOcrQueueScheduler scheduler = (await services.GetOcrQueueAsync()).Value;
-            await scheduler.PauseAsync(OcrPauseScope.Global);
-            (await scheduler.EnqueueTestPagesAsync(DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()],
+            ILibraryOcrQueueUseCases ocrQueue = (await main.UseCasesAsync()).OcrQueue;
+            await ocrQueue.PauseAsync(OcrPauseScope.Global);
+            (await ocrQueue.EnqueueTestPagesAsync(DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()],
                 OcrQueuePriority.UserStartedDocument)).IsSuccess.Should().BeTrue();
             OcrQueueViewModel queue = main.OcrQueue;
             queue.StartObserving();
@@ -308,11 +307,11 @@ public sealed class OcrQueueReactivityTests : IDisposable
         return viewModel;
     }
 
-    private static OcrQueueTask CreateTask(
+    private static QueueTaskData CreateTask(
         string state = OcrQueueTaskState.Running,
         string? lastError = null)
     {
-        return new OcrQueueTask(
+        return new QueueTaskData(
             OcrQueueTaskId.New(),
             LibraryId.New(),
             DocumentInstanceId.New(),
@@ -331,6 +330,14 @@ public sealed class OcrQueueReactivityTests : IDisposable
             null,
             lastError is not null ? "err_test" : null,
             lastError,
+            null,
+            null,
+            0,
+            0,
+            null,
+            true,
+            null,
+            OcrQueueSource.Unknown,
             null);
     }
 
@@ -394,7 +401,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
     {
         MainWindowViewModel main = CreateMainWindow();
         OcrQueueViewModel queue = main.OcrQueue;
-        OcrQueueTask task = CreateTask(OcrQueueTaskState.Running);
+        QueueTaskData task = CreateTask(OcrQueueTaskState.Running);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         OcrQueueTaskViewModel taskVm = new(task, "Test Document", queue, null, null, null, now);
 
@@ -461,7 +468,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
         queue.ClearFinishedCommand.CanExecute(null).Should().BeFalse();
 
         // Add active task
-        OcrQueueTask runningTask = CreateTask(OcrQueueTaskState.Running);
+        QueueTaskData runningTask = CreateTask(OcrQueueTaskState.Running);
         OcrQueueTaskViewModel activeVm = new(runningTask, "Active Doc", queue, null, null, null, now);
         queue.ActiveTaskRows.Add(activeVm);
 
@@ -471,7 +478,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
         queue.NoActiveTasks.Should().BeFalse();
 
         // Add succeeded finished task
-        OcrQueueTask succeededTask = CreateTask(OcrQueueTaskState.Succeeded);
+        QueueTaskData succeededTask = CreateTask(OcrQueueTaskState.Succeeded);
         OcrQueueTaskViewModel succeededVm = new(succeededTask, "Done Doc", queue, null, null, null, now);
         queue.FinishedTaskRows.Add(succeededVm);
 
@@ -484,7 +491,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
         queue.ClearFinishedCommand.CanExecute(null).Should().BeTrue();
 
         // Add failed finished task (terminal task enters)
-        OcrQueueTask failedTask = CreateTask(OcrQueueTaskState.Failed, "Network failed");
+        QueueTaskData failedTask = CreateTask(OcrQueueTaskState.Failed, "Network failed");
         OcrQueueTaskViewModel failedVm = new(failedTask, "Failed Doc", queue, null, null, null, now);
         queue.FinishedTaskRows.Add(failedVm);
 
@@ -519,18 +526,17 @@ public sealed class OcrQueueReactivityTests : IDisposable
             await main.OpenDatabaseCommand.ExecuteAsync();
             await main.Library.CreateCommand.ExecuteAsync();
 
-            HostServices services = await main.ServicesAsync();
-            IOcrQueueScheduler scheduler = (await services.GetOcrQueueAsync()).Value;
-            await scheduler.PauseAsync(OcrPauseScope.Global);
+            ILibraryOcrQueueUseCases ocrQueue = (await main.UseCasesAsync()).OcrQueue;
+            await ocrQueue.PauseAsync(OcrPauseScope.Global);
 
-            Result<OcrQueueTask> enqueued = await scheduler.EnqueueTestPagesAsync(
+            Result<QueueTaskData> enqueued = await ocrQueue.EnqueueTestPagesAsync(
                 DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()], OcrQueuePriority.UserStartedDocument);
             enqueued.IsSuccess.Should().BeTrue();
 
             TestScheduler timingScheduler = new();
             TimeSpan throttle = TimeSpan.FromMilliseconds(50);
             OcrQueueViewModel queue = new(main, timingScheduler, ImmediateScheduler.Instance, throttle);
-            queue.ObserveQueue((await main.UseCasesAsync()).OcrQueue);
+            queue.ObserveQueue(ocrQueue);
             // The page starts suspended: events only mark dirty until the page becomes visible.
             queue.StartObserving();
 
@@ -586,11 +592,10 @@ public sealed class OcrQueueReactivityTests : IDisposable
             await main.OpenDatabaseCommand.ExecuteAsync();
             await main.Library.CreateCommand.ExecuteAsync();
 
-            HostServices services = await main.ServicesAsync();
-            IOcrQueueScheduler scheduler = (await services.GetOcrQueueAsync()).Value;
-            await scheduler.PauseAsync(OcrPauseScope.Global);
+            ILibraryOcrQueueUseCases ocrQueue = (await main.UseCasesAsync()).OcrQueue;
+            await ocrQueue.PauseAsync(OcrPauseScope.Global);
 
-            Result<OcrQueueTask> enqueued = await scheduler.EnqueueTestPagesAsync(
+            Result<QueueTaskData> enqueued = await ocrQueue.EnqueueTestPagesAsync(
                 DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()], OcrQueuePriority.UserStartedDocument);
             enqueued.IsSuccess.Should().BeTrue();
 
@@ -606,7 +611,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
             row.ResumeCommand.CanExecute(null).Should().BeFalse();
 
             // Pause the task via scheduler
-            await scheduler.PauseAsync(OcrPauseScope.Task, row.TaskId);
+            await ocrQueue.PauseAsync(OcrPauseScope.Task, row.TaskId);
             await queue.RefreshAsync();
 
             row.IsPaused.Should().BeTrue();
@@ -614,7 +619,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
             row.ResumeCommand.CanExecute(null).Should().BeTrue();
 
             // Resume the task via scheduler
-            await scheduler.ResumeAsync(OcrPauseScope.Task, row.TaskId);
+            await ocrQueue.ResumeAsync(OcrPauseScope.Task, row.TaskId);
             await queue.RefreshAsync();
 
             row.IsPaused.Should().BeFalse();
@@ -636,15 +641,14 @@ public sealed class OcrQueueReactivityTests : IDisposable
         TimeSpan throttle = TimeSpan.FromMilliseconds(50);
         OcrQueueViewModel queue = new(main, timingScheduler, ImmediateScheduler.Instance, throttle);
 
-        HostServices services = await main.ServicesAsync();
-        IOcrQueueScheduler scheduler = (await services.GetOcrQueueAsync()).Value;
-        queue.ObserveQueue((await main.UseCasesAsync()).OcrQueue);
+        ILibraryOcrQueueUseCases ocrQueue = (await main.UseCasesAsync()).OcrQueue;
+        queue.ObserveQueue(ocrQueue);
 
         // Dispose the queue view model
         queue.Dispose();
 
         // Fire a change on the scheduler
-        Result<OcrQueueTask> enqueued = await scheduler.EnqueueTestPagesAsync(
+        Result<QueueTaskData> enqueued = await ocrQueue.EnqueueTestPagesAsync(
             DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()], OcrQueuePriority.UserStartedDocument);
         enqueued.IsSuccess.Should().BeTrue();
 
@@ -665,14 +669,13 @@ public sealed class OcrQueueReactivityTests : IDisposable
             await main.OpenDatabaseCommand.ExecuteAsync();
             await main.Library.CreateCommand.ExecuteAsync();
 
-            HostServices services = await main.ServicesAsync();
-            IOcrQueueScheduler scheduler = (await services.GetOcrQueueAsync()).Value;
-            await scheduler.PauseAsync(OcrPauseScope.Global);
+            ILibraryOcrQueueUseCases ocrQueue = (await main.UseCasesAsync()).OcrQueue;
+            await ocrQueue.PauseAsync(OcrPauseScope.Global);
 
             DocumentInstanceId docId = DocumentInstanceId.New();
-            Result<OcrQueueTask> task1 = await scheduler.EnqueueTestPagesAsync(
+            Result<QueueTaskData> task1 = await ocrQueue.EnqueueTestPagesAsync(
                 docId, OcrPresetId.New(), [PageId.New()], OcrQueuePriority.UserStartedDocument);
-            Result<OcrQueueTask> task2 = await scheduler.EnqueueTestPagesAsync(
+            Result<QueueTaskData> task2 = await ocrQueue.EnqueueTestPagesAsync(
                 docId, OcrPresetId.New(), [PageId.New()], OcrQueuePriority.UserStartedDocument);
 
             task1.IsSuccess.Should().BeTrue();
@@ -695,19 +698,19 @@ public sealed class OcrQueueReactivityTests : IDisposable
         OcrQueueViewModel queue = main.OcrQueue;
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
-        OcrQueueTask runningTask = CreateTask(OcrQueueTaskState.Running);
-        OcrQueueProgress pageProgress100 = new(10, 10, 0, 0);
+        QueueTaskData runningTask = CreateTask(OcrQueueTaskState.Running);
+        QueueProgressData pageProgress100 = new(10, 10, 0, 0);
 
         OcrQueueTaskViewModel vm = new(runningTask, "Doc", queue, pageProgress100, null, null, now);
         vm.ProgressValue.Should().Be(99.0);
 
         // Even with fraction = 1.0 during Indexing stage
-        OcrTaskProgressReport indexingStage = new(runningTask.TaskId, OcrTaskStage.Indexing, 1.0, null);
+        QueueStageData indexingStage = new(runningTask.TaskId, OcrTaskStage.Indexing, 1.0, null, null);
         vm.Update(runningTask, "Doc", pageProgress100, indexingStage, null, now);
         vm.ProgressValue.Should().Be(99.0);
 
         // When succeeded, progress reaches 100
-        OcrQueueTask succeededTask = runningTask with { State = OcrQueueTaskState.Succeeded };
+        QueueTaskData succeededTask = runningTask with { State = OcrQueueTaskState.Succeeded };
         vm.Update(succeededTask, "Doc", pageProgress100, null, now, now);
         vm.ProgressValue.Should().Be(100.0);
     }
@@ -718,15 +721,15 @@ public sealed class OcrQueueReactivityTests : IDisposable
         MainWindowViewModel main = CreateMainWindow();
         OcrQueueViewModel queue = main.OcrQueue;
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        OcrQueueTask runningTask = CreateTask(OcrQueueTaskState.Running);
+        QueueTaskData runningTask = CreateTask(OcrQueueTaskState.Running);
 
         OcrQueueTaskViewModel vm = new(runningTask, "Doc", queue, null, null, null, now);
 
-        OcrTaskProgressReport adoptingStage = new(runningTask.TaskId, OcrTaskStage.Adopting, 0.5, "pages:2/5");
+        QueueStageData adoptingStage = new(runningTask.TaskId, OcrTaskStage.Adopting, 0.5, "pages:2/5", null);
         vm.Update(runningTask, "Doc", null, adoptingStage, null, now);
         vm.StageText.Should().Be("采纳结果 · 2/5 页");
 
-        OcrTaskProgressReport indexingStage = new(runningTask.TaskId, OcrTaskStage.Indexing, 0.5, null);
+        QueueStageData indexingStage = new(runningTask.TaskId, OcrTaskStage.Indexing, 0.5, null, null);
         vm.Update(runningTask, "Doc", null, indexingStage, null, now);
         vm.StageText.Should().Be("更新索引");
     }
@@ -739,7 +742,7 @@ public sealed class OcrQueueReactivityTests : IDisposable
         await session.Dispatch<int>(async () =>
         {
             await using MainWindowViewModel main = CreateMainWindow();
-            OcrQueueTask task = CreateTask();
+            QueueTaskData task = CreateTask();
             DateTimeOffset now = DateTimeOffset.UtcNow;
             OcrQueueTaskViewModel row = new(task, "Live progress", main.OcrQueue, null, null, null, now);
             main.OcrQueue.AddOcrRowForTesting(row);
@@ -751,8 +754,8 @@ public sealed class OcrQueueReactivityTests : IDisposable
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 row.Update(task, "Live progress", null,
-                    new OcrTaskProgressReport(task.TaskId, OcrTaskStage.Recognizing, 0.5,
-                        "pages:1/4;page:7;inputs:0/1;phase:region-ocr;units:3/8"), null, now);
+                    new QueueStageData(task.TaskId, OcrTaskStage.Recognizing, 0.5,
+                        "pages:1/4;page:7;inputs:0/1;phase:region-ocr;units:3/8", null), null, now);
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 row.StageText.Should().Be("逐页识别 · 1/4 页 · 当前第 7 页 · 输入 0/1 · 分区识别 3/8");
@@ -763,10 +766,11 @@ public sealed class OcrQueueReactivityTests : IDisposable
                     .Which.Value.Should().Be(42.5);
 
                 row.Update(task, "Live progress", null,
-                    new OcrTaskProgressReport(task.TaskId, OcrTaskStage.ParsingTextLayer, 0.5, "pages:2/4"), null, now);
+                    new QueueStageData(task.TaskId, OcrTaskStage.ParsingTextLayer, 0.5, "pages:2/4", null),
+                    null, now);
                 row.StageText.Should().Be("解析 PDF 文本层 · 2/4 页");
                 row.Update(task, "Live progress", null,
-                    new OcrTaskProgressReport(task.TaskId, OcrTaskStage.Importing, 0.5, "pages:2/4"), null, now);
+                    new QueueStageData(task.TaskId, OcrTaskStage.Importing, 0.5, "pages:2/4", null), null, now);
                 row.StageText.Should().Be("导入数据库 · 2/4 页");
             }
             finally

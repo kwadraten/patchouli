@@ -5,6 +5,7 @@ using Patchouli.Ocr;
 using Patchouli.UI;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
+using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.Tests;
 
@@ -139,8 +140,8 @@ public sealed class OcrQueuePresentationTests : IDisposable
         DateTimeOffset now = DateTimeOffset.UtcNow;
         OcrRunId runId = OcrRunId.New();
 
-        OcrQueueTask queuedRetry = CreateTask(runId: runId);
-        OcrQueueOutcome outcome = new("completed", true, 3, "failed");
+        QueueTaskData queuedRetry = CreateTask(runId: runId);
+        QueueOutcomeData outcome = new("completed", true, 3, "failed");
 
         // Retained run without live counters: the row shows the bound run + durable outcome,
         // and the stage stays an honest queue marker instead of a fabricated 0/N read.
@@ -155,7 +156,7 @@ public sealed class OcrQueuePresentationTests : IDisposable
         // Retained-run progress must survive: an adoption retry bound to a finished run keeps the
         // run's real page counters instead of being zeroed like a fresh queue entry.
         OcrQueueTaskViewModel withProgress = new(queuedRetry, "Doc", queue,
-            new OcrQueueProgress(3, 0, 0, 3), null, null, now, outcome);
+            new QueueProgressData(3, 0, 0, 3), null, null, now, outcome);
         withProgress.StageText.Should().Be("排队中 · 3/3 页");
     }
 
@@ -167,17 +168,17 @@ public sealed class OcrQueuePresentationTests : IDisposable
     {
         using MainWindowViewModel main = CreateMainWindow();
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        OcrQueueTask running = CreateTask(state: OcrQueueTaskState.Running,
+        QueueTaskData running = CreateTask(state: OcrQueueTaskState.Running,
             engine: OcrEngineIds.MinerU, updatedAt: now);
-        OcrTaskProgressReport waiting = new(running.TaskId, OcrTaskStage.WaitingCloud, null, "running");
-        OcrQueueProgress pages = new(1, 0, 0, 1);
+        QueueStageData waiting = new(running.TaskId, OcrTaskStage.WaitingCloud, null, "running", null);
+        QueueProgressData pages = new(1, 0, 0, 1);
         OcrQueueTaskViewModel row = new(running, "Doc", main.OcrQueue,
             pages, waiting, null, now);
 
         row.Update(running, "Doc", pages, waiting, null, now.AddSeconds(5));
         row.StageText.Should().Contain("已等待 5 秒");
 
-        OcrQueueTask finished = running with { State = finalState, UpdatedAt = now.AddSeconds(9) };
+        QueueTaskData finished = running with { State = finalState, UpdatedAt = now.AddSeconds(9) };
         row.Update(finished, "Doc", pages, waiting, finished.UpdatedAt, now.AddSeconds(9));
         string finishedStage = row.StageText;
         row.Update(finished, "Doc", pages, waiting, finished.UpdatedAt, now.AddMinutes(2));
@@ -273,7 +274,7 @@ public sealed class OcrQueuePresentationTests : IDisposable
             .Equal("New", "Middle", "Old");
     }
 
-    private static OcrQueueTask CreateTask(
+    private static QueueTaskData CreateTask(
         string kind = OcrQueueTaskKind.Pages,
         string state = OcrQueueTaskState.Queued,
         string engine = OcrEngineIds.NdlLite,
@@ -286,7 +287,7 @@ public sealed class OcrQueuePresentationTests : IDisposable
         OcrRunId? runId = null)
     {
         DateTimeOffset timestamp = updatedAt ?? DateTimeOffset.UtcNow;
-        return new OcrQueueTask(
+        return new QueueTaskData(
             OcrQueueTaskId.New(),
             LibraryId.New(),
             DocumentInstanceId.New(),
@@ -312,7 +313,8 @@ public sealed class OcrQueuePresentationTests : IDisposable
             region,
             commitOnCompletion,
             null,
-            source);
+            source,
+            null);
     }
 
     private MainWindowViewModel CreateMainWindow()

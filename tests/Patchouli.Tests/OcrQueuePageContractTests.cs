@@ -11,8 +11,6 @@ using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Translation;
 using Patchouli.Host.Downloads;
-using Patchouli.Host.UseCases;
-using Patchouli.Ocr;
 using Patchouli.UI;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
@@ -44,7 +42,7 @@ public sealed class OcrQueuePageContractTests
             page.FinishedTaskRows.Should().ContainSingle();
             OcrQueueTaskViewModel row = page.FinishedTaskRows.Single();
             row.DocumentTitle.Should().Be("Fake queue book");
-            row.State.Should().Be(OcrQueueTaskState.Failed);
+            row.State.Should().Be("failed");
             row.CanRetry.Should().BeTrue();
             page.StatusSummary.Should().Be("OCR 已停止；排队 0，运行 0，成功 0，失败 1，已取消 0，阻塞 0");
             queue.Commands.Should().BeEmpty("a visible page read cannot enqueue/cancel/start/materialise work");
@@ -139,7 +137,7 @@ public sealed class OcrQueuePageContractTests
         public int Reads;
         private bool _running;
         private bool _paused;
-        private readonly List<QueueTaskData> _tasks = [MakeTask(OcrQueueTaskState.Failed)];
+        private readonly List<QueueTaskData> _tasks = [MakeTask("failed")];
 
         public event EventHandler<QueueChangedData>? Changed;
 
@@ -150,12 +148,14 @@ public sealed class OcrQueuePageContractTests
 
         internal static QueueTaskData MakeTask(string state)
         {
-            return LocalLibraryOcrQueueUseCases.Map(new OcrQueueTask(OcrQueueTaskId.New(), LibraryId.New(),
-                DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()], OcrQueueTaskKind.Document,
-                "fake-engine", "local", null, OcrQueuePriority.UserStartedDocument, DateTimeOffset.UnixEpoch,
+            return new QueueTaskData(OcrQueueTaskId.New(), LibraryId.New(),
+                DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()], "document",
+                "fake-engine", "local", null, "user_started_document", DateTimeOffset.UnixEpoch,
                 DateTimeOffset.UnixEpoch, state, 1, 3, null,
-                state == OcrQueueTaskState.Failed ? "invalid_content" : null,
-                state == OcrQueueTaskState.Failed ? "existing failure" : null, null));
+                state == "failed" ? "invalid_content" : null,
+                state == "failed" ? "existing failure" : null,
+                null, null, 0, 0, null,
+                true, null, "unknown", null);
         }
 
         public Task<Result<QueueReadData>> ReadAsync(CancellationToken cancellationToken = default)

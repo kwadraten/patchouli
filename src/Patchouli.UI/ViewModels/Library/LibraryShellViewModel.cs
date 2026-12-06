@@ -3103,11 +3103,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             }
 
             Raise(nameof(InspectorStatus));
-            if (summary.Queue is not null)
-            {
-                _main.OcrQueue.ObserveQueue((await _main.UseCasesAsync()).OcrQueue);
-            }
-
+            _main.OcrQueue.ObserveQueue(useCases.OcrQueue);
             await _main.OcrQueue.RefreshAsync();
         }
         finally
@@ -3227,35 +3223,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     {
         _metadataBatchCancellation?.Cancel();
         return Task.CompletedTask;
-    }
-
-    public void ApplyOcrQueueRunningState(OcrQueueTask task)
-    {
-        LibraryItemViewModel? item = Items.FirstOrDefault(candidate =>
-            string.Equals(candidate.DocumentInstanceId, task.DocumentInstanceId.ToString(),
-                StringComparison.Ordinal));
-        if (item is null)
-        {
-            return;
-        }
-
-        item.ApplyPrimaryDocumentOcrIndexState(
-            PrimaryDocumentOcrIndexState.Resolve(true, "running", null, false, false));
-        Raise(nameof(InspectorStatus));
-    }
-
-    public void ApplyOcrQueueTerminalState(OcrQueueTask task)
-    {
-        LibraryItemViewModel? item = Items.FirstOrDefault(candidate =>
-            string.Equals(candidate.DocumentInstanceId, task.DocumentInstanceId.ToString(),
-                StringComparison.Ordinal));
-        if (item is null)
-        {
-            return;
-        }
-
-        ApplyDocumentChangeSetAsync([task.DocumentInstanceId])
-            .Observe("library-shell-ocr", "refresh-terminal-ocr-state");
     }
 
     public Task EditMetadataForItemAsync(LibraryItemViewModel item)
