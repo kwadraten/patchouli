@@ -40,10 +40,18 @@ public sealed class CatalogPeerCredentialGrant(string handle, string secret, Dat
 public interface ICatalogPeerControl
 {
     CatalogPeerStatus Status { get; }
+    string? PersistentToken { get; }
+    bool PersistentReadOnly { get; }
     Task StartAsync(int port, CancellationToken cancellationToken = default);
     Task StopAsync();
 
     Task<CatalogPeerCredentialGrant> IssueCredentialAsync(TimeSpan lifetime,
+        CancellationToken cancellationToken = default);
+
+    Task<CatalogPeerCredentialGrant> IssueCredentialAsync(TimeSpan lifetime, bool readOnly,
+        CancellationToken cancellationToken = default);
+
+    Task SetPersistentCredentialAsync(string? token, bool readOnly = false,
         CancellationToken cancellationToken = default);
 
     CatalogPeerRevokeResult RevokeCredential(string handle);

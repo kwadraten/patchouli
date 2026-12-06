@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Patchouli.Remote;
 using Patchouli.Core.Capture;
+using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Core.Library;
 using Patchouli.UseCases;
@@ -35,6 +36,9 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
 
     public CatalogPeerStatus Status =>
         Volatile.Read(ref _status) with { ActiveRequests = Volatile.Read(ref _activeRequests) };
+
+    public string? PersistentToken => _credentials.PersistentToken;
+    public bool PersistentReadOnly => _credentials.PersistentReadOnly;
 
     public CatalogPeerHost(ILibraryRequestSource requests, Action<Exception, string, string?> report,
         TimeProvider? clock = null, int requestsPerMinute = 60,
@@ -114,19 +118,79 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
     public Task<CatalogPeerCredentialGrant> IssueCredentialAsync(TimeSpan lifetime,
         CancellationToken cancellationToken = default)
     {
-        return IssueCredentialAsync(CatalogPeerScope.All, lifetime, cancellationToken);
+        return IssueCredentialAsync(lifetime, false, cancellationToken);
+    }
+
+    public Task<CatalogPeerCredentialGrant> IssueCredentialAsync(TimeSpan lifetime, bool readOnly,
+        CancellationToken cancellationToken = default)
+    {
+        return IssueCredentialAsync(readOnly ? CatalogPeerScope.Read : CatalogPeerScope.All, lifetime,
+            cancellationToken);
     }
 
     public async Task<CatalogPeerCredentialGrant> IssueCredentialAsync(CatalogPeerScope scope, TimeSpan lifetime,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        using ILibraryRequestLease? lease = _requests.TryAcquire();
-        if (lease is null || lease.UseCases.Kind != LibrarySessionKind.Local || !lease.UseCases.Capabilities.Catalog)
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            throw new InvalidOperationException("A local Catalog session is required.");
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            using ILibraryRequestLease lease = AcquireLocalCatalog();
+            LibraryId library = await GetCatalogIdentityAsync(lease, cancellationToken).ConfigureAwait(false);
+            return _credentials.Issue(library, lifetime, scope);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    public Task SetPersistentCredentialAsync(string? token, bool readOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        return UpdatePersistentCredentialAsync(token, readOnly, null, cancellationToken);
+    }
+
+    internal async Task UpdatePersistentCredentialAsync(string? token, bool readOnly,
+        Func<CancellationToken, Task>? persist, CancellationToken cancellationToken)
+    {
+        CatalogPeerCredentials.ValidatePersistentToken(token);
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            using ILibraryRequestLease? lease = string.IsNullOrWhiteSpace(token) ? null : AcquireLocalCatalog();
+            LibraryId library = lease is null
+                ? default
+                : await GetCatalogIdentityAsync(lease, cancellationToken).ConfigureAwait(false);
+            if (persist is not null)
+            {
+                await persist(cancellationToken).ConfigureAwait(false);
+            }
+
+            _credentials.SetPersistent(library, token, readOnly ? CatalogPeerScope.Read : CatalogPeerScope.All);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private ILibraryRequestLease AcquireLocalCatalog()
+    {
+        ILibraryRequestLease? lease = _requests.TryAcquire();
+        if (lease is not null && lease.UseCases is { Kind: LibrarySessionKind.Local, Capabilities.Catalog: true })
+        {
+            return lease;
         }
 
+        lease?.Dispose();
+        throw new InvalidOperationException("A local Catalog session is required.");
+    }
+
+    private static async Task<LibraryId> GetCatalogIdentityAsync(ILibraryRequestLease lease,
+        CancellationToken cancellationToken)
+    {
         Result<LibraryCatalogIdentity> identity =
             await lease.UseCases.Catalog.GetIdentityAsync(cancellationToken).ConfigureAwait(false);
         if (identity.IsFailure || !lease.IsCurrent)
@@ -134,7 +198,7 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
             throw new InvalidOperationException("Catalog identity is unavailable.");
         }
 
-        return _credentials.Issue(identity.Value.LibraryId, lifetime, scope);
+        return identity.Value.LibraryId;
     }
 
     public CatalogPeerRevokeResult RevokeCredential(string handle)

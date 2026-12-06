@@ -21,6 +21,7 @@ public sealed class LibraryDeviceRuntime : ILibraryDeviceRuntime, ILibraryReques
     private readonly object _gate = new();
     private AdmittedSession? _session;
     private readonly Func<HttpMessageHandler>? _remoteTransportFactory;
+    private readonly string _settingsPath;
     private readonly Patchouli.Core.Capture.IWebCaptureTargetProvider _captureTargets;
     private CancellationTokenSource? _invalidation;
     private TaskCompletionSource? _drained;
@@ -53,10 +54,10 @@ public sealed class LibraryDeviceRuntime : ILibraryDeviceRuntime, ILibraryReques
                                                         System.Diagnostics.Trace.WriteLine(
                                                             $"{boundary}/{operation}: {exception}"));
         IAppPaths? paths = configuration.AppPaths as IAppPaths;
-        string settingsPath = configuration.SettingsPath ?? paths?.Resolve().UserSettingsPath ??
+        _settingsPath = configuration.SettingsPath ?? paths?.Resolve().UserSettingsPath ??
             new PlatformAppPaths().Resolve().UserSettingsPath;
         Mcp = new McpServerHost(new McpServerHostDependencies(
-            new McpServerSettingsService(settingsPath, new SystemClock()), null,
+            new McpServerSettingsService(_settingsPath, new SystemClock()), null,
             new DeviceMcpServerInstanceFactory(this)), report);
         string staging = Path.Combine(paths?.Resolve().DataDirectory ??
                                       Path.Combine(Path.GetTempPath(), "patchouli"), "connector-uploads");
@@ -70,21 +71,113 @@ public sealed class LibraryDeviceRuntime : ILibraryDeviceRuntime, ILibraryReques
     public CitationInteropHost CitationInterop { get; }
     public CatalogPeerHost CatalogPeer { get; }
     CatalogPeerStatus ICatalogPeerControl.Status => CatalogPeer.Status;
+    string? ICatalogPeerControl.PersistentToken => CatalogPeer.PersistentToken;
+    bool ICatalogPeerControl.PersistentReadOnly => CatalogPeer.PersistentReadOnly;
 
-    Task ICatalogPeerControl.StartAsync(int port, CancellationToken cancellationToken)
+    async Task ICatalogPeerControl.StartAsync(int port, CancellationToken cancellationToken)
     {
-        return CatalogPeer.StartAsync(port, cancellationToken);
+        await _switchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (CatalogPeer.Status.State == CatalogPeerState.Listening)
+            {
+                await CatalogPeer.StartAsync(port, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            RemotePeerAppSettings? peer = PatchouliAppSettings.Load(_settingsPath).RemotePeer;
+            if (peer is not null && !string.IsNullOrWhiteSpace(peer.PersistentToken))
+            {
+                await CatalogPeer.SetPersistentCredentialAsync(peer.PersistentToken,
+                    peer.PersistentScope == "read", cancellationToken).ConfigureAwait(false);
+            }
+
+            try
+            {
+                await CatalogPeer.StartAsync(port, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await CatalogPeer.SetPersistentCredentialAsync(null).ConfigureAwait(false);
+                throw;
+            }
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
     }
 
-    Task ICatalogPeerControl.StopAsync()
+    async Task ICatalogPeerControl.StopAsync()
     {
-        return CatalogPeer.StopAsync();
+        await _switchGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await CatalogPeer.StopAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
     }
 
     Task<CatalogPeerCredentialGrant> ICatalogPeerControl.IssueCredentialAsync(TimeSpan lifetime,
         CancellationToken cancellationToken)
     {
         return CatalogPeer.IssueCredentialAsync(lifetime, cancellationToken);
+    }
+
+    Task<CatalogPeerCredentialGrant> ICatalogPeerControl.IssueCredentialAsync(TimeSpan lifetime, bool readOnly,
+        CancellationToken cancellationToken)
+    {
+        return CatalogPeer.IssueCredentialAsync(lifetime, readOnly, cancellationToken);
+    }
+
+    async Task ICatalogPeerControl.SetPersistentCredentialAsync(string? token, bool readOnly,
+        CancellationToken cancellationToken)
+    {
+        CatalogPeerCredentials.ValidatePersistentToken(token);
+        await _switchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            PatchouliAppSettings settings = PatchouliAppSettings.Load(_settingsPath);
+            RemotePeerAppSettings peer = settings.RemotePeer ?? new RemotePeerAppSettings();
+            PatchouliAppSettings updated = settings with
+            {
+                RemotePeer = peer with
+                {
+                    PersistentToken = string.IsNullOrWhiteSpace(token) ? "" : token,
+                    PersistentScope = readOnly ? "read" : "full"
+                }
+            };
+
+            if (CatalogPeer.Status.State == CatalogPeerState.Listening || string.IsNullOrWhiteSpace(token))
+            {
+                await CatalogPeer.UpdatePersistentCredentialAsync(token, readOnly, SaveAsync, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await SaveAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            async Task SaveAsync(CancellationToken saveCancellation)
+            {
+                SettingsSaveResult result = await updated.SaveFieldLevelAsync(_settingsPath,
+                    new HashSet<string>(StringComparer.Ordinal) { nameof(PatchouliAppSettings.RemotePeer) },
+                    saveCancellation).ConfigureAwait(false);
+                if (!result.IsSuccess)
+                {
+                    throw new IOException($"Could not save the remote peer settings ({result.ErrorCode}).");
+                }
+            }
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
     }
 
     CatalogPeerRevokeResult ICatalogPeerControl.RevokeCredential(string handle)

@@ -326,6 +326,22 @@ public sealed record SyncAppSettings(
     }
 }
 
+public sealed record RemotePeerAppSettings(
+    bool Enabled = false,
+    int Port = 4537,
+    string PersistentToken = "",
+    string PersistentScope = "full",
+    int ShortLivedTtlMinutes = 15,
+    string LastRemoteEndpoint = "http://127.0.0.1:4537",
+    string LastSshTarget = "",
+    string LastSshRemoteBinary = "")
+{
+    public override string ToString()
+    {
+        return "Remote peer settings";
+    }
+}
+
 public sealed record PatchouliAppSettings(
     AppRuntimeOptions Runtime,
     MinerUAppSettings MinerU,
@@ -339,6 +355,7 @@ public sealed record PatchouliAppSettings(
     public OcrEnginesAppSettings OcrEngines { get; init; } = OcrEnginesAppSettings.Default();
     public ImportAppSettings Import { get; init; } = ImportAppSettings.Default();
     public CitationInteropAppSettings CitationInterop { get; init; } = CitationInteropAppSettings.Default();
+    public RemotePeerAppSettings? RemotePeer { get; init; }
 
     /// <summary>Device-local optional external Translation Server. Never Library-synced or remotely administered.</summary>
     public Host.TranslationServer.TranslationServerOptions? TranslationServer { get; init; }
@@ -445,6 +462,7 @@ public sealed record PatchouliAppSettings(
             JsonElement? llm = GetSection(root, "Llm");
             JsonElement? agents = GetSection(root, "Agents") ?? GetSection(root, "AgentIntegration");
             JsonElement? citationInterop = GetSection(root, "CitationInterop");
+            JsonElement? remotePeer = GetSection(root, "RemotePeer");
             JsonElement? renderCache = GetSection(root, "RenderCache");
             JsonElement? network = GetSection(root, "Network");
 
@@ -492,6 +510,7 @@ public sealed record PatchouliAppSettings(
                 OcrEngines = ReadOcrEngines(ocrEngines, defaults.OcrEngines),
                 Import = ReadImport(import, defaults.Import),
                 CitationInterop = ReadCitationInterop(citationInterop, defaults.CitationInterop),
+                RemotePeer = ReadRemotePeer(remotePeer, defaults.RemotePeer),
                 TranslationServer = GetSection(root, "TranslationServer") is
                     { ValueKind: JsonValueKind.Object } translationServer
                     ? new Host.TranslationServer.TranslationServerOptions(ReadString(translationServer, "BaseUrl", ""),
@@ -735,6 +754,11 @@ public sealed record PatchouliAppSettings(
             });
             root[LlmProviderCatalog.SectionName] = SerializeLlm(Llm);
             root["Agents"] = SerializeAgents(Agents);
+            if (RemotePeer is not null)
+            {
+                root["RemotePeer"] = JsonSerializer.SerializeToNode(RemotePeer);
+            }
+
             root["TranslationServer"] = JsonSerializer.SerializeToNode(TranslationServer);
             root["CitationInterop"] = JsonSerializer.SerializeToNode(new
             {
@@ -1005,6 +1029,13 @@ public sealed record PatchouliAppSettings(
             if (saveAll || dirtyFields!.Contains("Agents"))
             {
                 root["Agents"] = SerializeAgents(Agents);
+            }
+
+            // A general settings save may hold a snapshot from before a credential rotation.
+            if (RemotePeer is not null && (dirtyFields?.Contains("RemotePeer") == true ||
+                                           (saveAll && root["RemotePeer"] is not JsonObject)))
+            {
+                root["RemotePeer"] = JsonSerializer.SerializeToNode(RemotePeer);
             }
 
             temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
@@ -1315,6 +1346,25 @@ public sealed record PatchouliAppSettings(
         return new ImportAppSettings(
             ImportAppSettings.ClampRatio(
                 ReadDouble(element, "MaxFailedPageRatio", fallback.MaxFailedPageRatio)));
+    }
+
+    private static RemotePeerAppSettings? ReadRemotePeer(JsonElement? section, RemotePeerAppSettings? fallback)
+    {
+        if (section is not { ValueKind: JsonValueKind.Object } element)
+        {
+            return fallback;
+        }
+
+        fallback ??= new RemotePeerAppSettings();
+        return new RemotePeerAppSettings(
+            ReadBool(element, "Enabled", fallback.Enabled),
+            ReadInt(element, "Port", fallback.Port),
+            ReadString(element, "PersistentToken", fallback.PersistentToken),
+            ReadString(element, "PersistentScope", fallback.PersistentScope),
+            ReadInt(element, "ShortLivedTtlMinutes", fallback.ShortLivedTtlMinutes),
+            ReadString(element, "LastRemoteEndpoint", fallback.LastRemoteEndpoint),
+            ReadString(element, "LastSshTarget", fallback.LastSshTarget),
+            ReadString(element, "LastSshRemoteBinary", fallback.LastSshRemoteBinary));
     }
 
     private static CitationInteropAppSettings ReadCitationInterop(JsonElement? section,

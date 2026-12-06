@@ -23,6 +23,29 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
 {
     private readonly object _gate = new();
     private readonly List<Grant> _grants = [];
+    private (Grant Grant, string Token)? _persistent;
+
+    internal string? PersistentToken
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _persistent?.Token;
+            }
+        }
+    }
+
+    internal bool PersistentReadOnly
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _persistent?.Grant.Scope == CatalogPeerScope.Read;
+            }
+        }
+    }
 
     internal CatalogPeerCredentialGrant Issue(LibraryId library, TimeSpan lifetime)
     {
@@ -31,7 +54,7 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
 
     internal CatalogPeerCredentialGrant Issue(LibraryId library, TimeSpan lifetime, CatalogPeerScope scope)
     {
-        if (lifetime < TimeSpan.FromSeconds(1) || lifetime > TimeSpan.FromHours(24))
+        if (lifetime < TimeSpan.FromSeconds(1) || lifetime > TimeSpan.FromDays(365))
         {
             throw new ArgumentOutOfRangeException(nameof(lifetime));
         }
@@ -59,6 +82,66 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
         }
     }
 
+    internal static void ValidatePersistentToken(string? token)
+    {
+        if (!string.IsNullOrWhiteSpace(token) && token.Length > 128)
+        {
+            throw new ArgumentOutOfRangeException(nameof(token),
+                "A persistent token can contain at most 128 characters.");
+        }
+    }
+
+    internal void SetPersistent(LibraryId library, string? token, CatalogPeerScope scope)
+    {
+        ValidatePersistentToken(token);
+        if ((scope & ~CatalogPeerScope.All) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scope));
+        }
+
+        Grant? outgoing;
+        Grant[] superseded = [];
+        lock (_gate)
+        {
+            outgoing = _persistent?.Grant;
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                _persistent = null;
+            }
+            else
+            {
+                if (outgoing is not null && outgoing.Library == library && outgoing.Scope == scope &&
+                    string.Equals(_persistent?.Token, token, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+                _persistent = (new Grant("", digest, library, DateTimeOffset.MaxValue, clock.GetUtcNow(), scope),
+                    token);
+                // A token promoted to persistent must lose its old scope when it is rotated or cleared.
+                superseded = _grants.Where(grant => !grant.Revoked &&
+                                                    CryptographicOperations.FixedTimeEquals(digest, grant.Digest))
+                    .ToArray();
+                foreach (Grant grant in superseded)
+                {
+                    grant.Revoked = true;
+                }
+            }
+
+            if (outgoing is not null)
+            {
+                outgoing.Revoked = true;
+            }
+        }
+
+        outgoing?.Invalidated.Cancel();
+        foreach (Grant grant in superseded)
+        {
+            grant.Invalidated.Cancel();
+        }
+    }
+
     internal Grant? Authenticate(string token)
     {
         if (token.Length is < 1 or > 128)
@@ -76,6 +159,12 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
                 {
                     match = grant;
                 }
+            }
+
+            if (_persistent is { Grant: var persistent } &&
+                CryptographicOperations.FixedTimeEquals(digest, persistent.Digest))
+            {
+                match = persistent;
             }
 
             return match is not null && !match.Revoked && match.Expires > clock.GetUtcNow() ? match : null;
@@ -131,7 +220,8 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
         Grant[] outgoing;
         lock (_gate)
         {
-            outgoing = _grants.ToArray();
+            outgoing = _persistent is { Grant: var persistent } ? [.. _grants, persistent] : _grants.ToArray();
+            _persistent = null;
             _grants.Clear();
             foreach (Grant grant in outgoing)
             {
