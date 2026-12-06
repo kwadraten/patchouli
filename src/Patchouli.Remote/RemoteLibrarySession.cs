@@ -11,6 +11,7 @@ using Patchouli.UseCases;
 using Patchouli.UseCases.Catalog;
 using Patchouli.UseCases.Citations;
 using Patchouli.UseCases.Media;
+using Patchouli.UseCases.Ocr;
 using Patchouli.UseCases.Search;
 
 namespace Patchouli.Remote;
@@ -41,6 +42,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
     private readonly RemotePageContentUseCases _pageContent;
     private readonly RemoteDocumentMediaUseCases _documentMedia;
     private readonly RemoteLibrarySearchUseCases _search;
+    private readonly RemoteOcrQueueUseCases _ocrQueue;
+    private readonly RemoteOcrPresetUseCases _ocrPresets;
     private AuthenticatedPeerDataCapabilities? _negotiatedData;
     AuthenticatedPeerDataCapabilities? IAuthenticatedPeerDataNegotiation.NegotiatedDataCapabilities => _negotiatedData;
 
@@ -57,6 +60,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         _itemRead = new RemoteItemReadUseCases(this, () => Identity.LibraryId, () => Capabilities?.ItemRead == true);
         _documentMedia = new RemoteDocumentMediaUseCases(this);
         _search = new RemoteLibrarySearchUseCases(this);
+        _ocrQueue = new RemoteOcrQueueUseCases(this, () => Capabilities.OcrQueue, () => Identity.LibraryId);
+        _ocrPresets = new RemoteOcrPresetUseCases(this, () => Capabilities.OcrPresets);
         _documentPageRead = new RemoteDocumentPageReadUseCases(this,
             () => _negotiatedData?.DocumentPageRead == true && Capabilities.DocumentPageRead);
         _itemWrite =
@@ -116,14 +121,11 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
     public UseCases.Snapshots.ILibrarySnapshotUseCases Snapshots =>
         global::Patchouli.UseCases.Snapshots.UnavailableLibrarySnapshots.Instance;
 
-    public UseCases.Ocr.ILibraryOcrQueueUseCases OcrQueue =>
-        global::Patchouli.UseCases.Ocr.UnavailableOcrQueue.Instance;
+    public ILibraryOcrQueueUseCases OcrQueue =>
+        Capabilities.OcrQueue ? _ocrQueue : UnavailableOcrQueue.Instance;
 
-    // ADR 0058: remote OCR presets materialize from the peer's device engine configuration; that
-    // transport does not exist yet, so this session delivers nothing and never falls back to the
-    // local Host's own settings or preset store.
-    public UseCases.Ocr.ILibraryOcrPresetUseCases OcrPresets =>
-        global::Patchouli.UseCases.Ocr.UnavailableOcrPresets.Instance;
+    public ILibraryOcrPresetUseCases OcrPresets =>
+        Capabilities.OcrPresets ? _ocrPresets : UnavailableOcrPresets.Instance;
 
     public ILibraryChangeUseCases Changes => _changes;
     public UseCases.Import.ILibraryImportUseCases Import => _imports;
@@ -193,8 +195,7 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
             session.Capabilities = connected.Value.Capabilities with
             {
                 DocumentExport = false, DocumentMapRead = false, TranslationRead = false, StyleRead = false,
-                LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false,
-                OcrPresets = false
+                LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false
             };
             session._negotiatedData = new AuthenticatedPeerDataCapabilities(session.Capabilities.ItemRead,
                 session.Capabilities.DocumentPageRead, session.Capabilities.ItemWrite,
@@ -226,7 +227,7 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
         Capabilities = result.Value.Capabilities with
         {
             DocumentExport = false, DocumentMapRead = false, TranslationRead = false, StyleRead = false,
-            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false, OcrPresets = false
+            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false
         };
         _negotiatedData = new AuthenticatedPeerDataCapabilities(Capabilities.ItemRead, Capabilities.DocumentPageRead,
             Capabilities.ItemWrite, Capabilities.PageContent);
@@ -378,7 +379,8 @@ public sealed class RemoteLibrarySession : ILibrarySessionHandle, ILibraryUseCas
                 request.Content = body is byte[] encodedBody
                     ? new ByteArrayContent(encodedBody)
                     : JsonContent.Create(body, body.GetType(), options: CatalogPeerProtocol.Json);
-                if (PeerInteractionProtocol.IsPath(path) || CatalogPeerProtocol.IsMediaSearchPath(path))
+                if (PeerInteractionProtocol.IsPath(path) || CatalogPeerProtocol.IsMediaSearchPath(path) ||
+                    PeerOcrProtocol.IsPath(path))
                 {
                     request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                     request.Headers.ExpectContinue = true;

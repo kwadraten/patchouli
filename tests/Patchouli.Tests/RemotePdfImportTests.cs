@@ -55,7 +55,7 @@ public sealed class RemotePdfImportTests
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
                     true, true) with
                 {
-                    DocumentMedia = true, Search = true
+                    OcrQueue = true, OcrPresets = true, DocumentMedia = true, Search = true
                 });
     }
 

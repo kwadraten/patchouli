@@ -160,7 +160,7 @@ public sealed class RemoteDataCapabilityTests
                 false, true, item, false, pageWrite, page, write,
                 false, false, false, false, false) with
             {
-                DocumentMedia = true, Search = true
+                OcrQueue = true, OcrPresets = true, DocumentMedia = true, Search = true
             });
         if (write || pageWrite)
         {

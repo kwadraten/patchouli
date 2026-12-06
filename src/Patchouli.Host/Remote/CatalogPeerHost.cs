@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Patchouli.Remote;
+using Patchouli.Core.Capture;
 using Patchouli.Core.Results;
 using Patchouli.Core.Library;
 using Patchouli.UseCases;
@@ -152,13 +153,15 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                                        HttpMethods.IsPost(context.Request.Method));
         bool uploading = context.Request.Path == PeerPdfUploadProtocol.Path &&
                          HttpMethods.IsPost(context.Request.Method);
+        bool ocr = HttpMethods.IsPost(context.Request.Method) &&
+                   PeerOcrProtocol.IsPath(context.Request.Path.Value ?? "");
         if (uploading && context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is
                 { IsReadOnly: false } bodyLimit)
         {
             bodyLimit.MaxRequestBodySize = _maxUploadBytes;
         }
 
-        if (PeerInteractionProtocol.IsPath(context.Request.Path.Value ?? "") &&
+        if ((ocr || PeerInteractionProtocol.IsPath(context.Request.Path.Value ?? "")) &&
             context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is
                 { IsReadOnly: false } interactionLimit)
         {
@@ -245,6 +248,12 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                     !lease.UseCases.Capabilities.Catalog)
                 {
                     await ErrorAsync(context, 503, SessionErrorCodes.Unavailable);
+                    return;
+                }
+
+                if (ocr)
+                {
+                    await HandleOcrAsync(context, grant, lease);
                     return;
                 }
 
@@ -390,6 +399,106 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
         }
     }
 
+    private async Task HandleOcrAsync(HttpContext context, CatalogPeerCredentials.Grant grant,
+        ILibraryRequestLease lease)
+    {
+        if (!string.Equals(context.Request.ContentType?.Split(';', 2)[0], "application/json",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
+            return;
+        }
+
+        if (context.Request.ContentLength > PeerInteractionProtocol.MaxRequestBytes)
+        {
+            await ErrorAsync(context, 413, WebCaptureErrorCodes.RequestTooLarge);
+            return;
+        }
+
+        if (!_credentials.AdmitInteraction(grant))
+        {
+            await ErrorAsync(context, 429, SessionErrorCodes.RateLimited);
+            return;
+        }
+
+        try
+        {
+            TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
+            if (remaining <= TimeSpan.Zero)
+            {
+                await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+                return;
+            }
+
+            using CancellationTokenSource invalidation = CancellationTokenSource.CreateLinkedTokenSource(
+                context.RequestAborted, lease.Invalidation, grant.Invalidated.Token);
+            invalidation.CancelAfter(remaining);
+            CancellationToken token = invalidation.Token;
+            try
+            {
+                // HandleAsync sets the Kestrel body limit before the first read, including chunked requests.
+                PeerInteractionRequest? request = await JsonSerializer.DeserializeAsync<PeerInteractionRequest>(
+                    context.Request.Body, CatalogPeerProtocol.Json, token);
+                if (request is null || request.Operation is not { Length: > 0 and <= 32 } ||
+                    request.Payload.ValueKind != JsonValueKind.Object)
+                {
+                    await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
+                    return;
+                }
+
+                if (!_credentials.Validate(grant, request.LibraryId))
+                {
+                    await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+                    return;
+                }
+
+                ILibraryUseCases useCases = lease.UseCases;
+                Result<LibraryCatalogIdentity> identity = await useCases.Catalog.GetIdentityAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (!lease.IsCurrent)
+                {
+                    await ErrorAsync(context, 503, SessionErrorCodes.Unavailable);
+                    return;
+                }
+
+                if (identity.IsFailure)
+                {
+                    await DomainErrorAsync(context, identity.ErrorCode);
+                    return;
+                }
+
+                if (identity.Value.LibraryId != request.LibraryId || !_credentials.Validate(grant, request.LibraryId))
+                {
+                    await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+                    return;
+                }
+
+                await OcrInteractionAsync(context, useCases, request, grant, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested &&
+                                                     !context.RequestAborted.IsCancellationRequested)
+            {
+                if (context.Response.HasStarted)
+                {
+                    context.Abort();
+                    return;
+                }
+
+                bool authorized = _credentials.Validate(grant, grant.Library);
+                await ErrorAsync(context, authorized ? 503 : 401,
+                    authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
+            }
+            catch (JsonException)
+            {
+                await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
+            }
+        }
+        finally
+        {
+            _credentials.EndInteraction(grant);
+        }
+    }
+
     private static LibrarySessionCapabilities DescribeCapabilities(LibrarySessionCapabilities capabilities,
         CatalogPeerCredentials.Grant grant)
     {
@@ -409,6 +518,8 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
             PageContent: capabilities.PageContent && grant.Allows(CatalogPeerScope.PageEdit),
             DocumentPageRead: capabilities.DocumentPageRead && read,
             ItemWrite: capabilities.ItemWrite && grant.Allows(CatalogPeerScope.ItemWrite),
+            OcrQueue: capabilities.OcrQueue && read,
+            OcrPresets: capabilities.OcrPresets && read,
             DocumentMedia: capabilities.DocumentMedia && read,
             Search: capabilities.Search && read);
     }

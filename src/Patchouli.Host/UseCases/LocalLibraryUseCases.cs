@@ -56,8 +56,7 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         _libraryAggregateRead = new LocalLibraryAggregateReadUseCases(services.Mcp);
         _legacyBibRead = new LocalLegacyBibReadUseCases(services.Items, services.Mcp, services.BiblatexImport);
         _snapshots = new LocalLibrarySnapshotUseCases(services.SnapshotSync);
-        _ocrQueue = new LocalLibraryOcrQueueUseCases(((Patchouli.Ocr.QueuedOcrRunCoordinator)services.Ocr).Queue,
-            services.GetOcrQueueRowsAsync);
+        _ocrQueue = new LocalLibraryOcrQueueUseCases(services);
         _ocrPresets = new LocalLibraryOcrPresetUseCases(services.OcrSelections, services.OcrPresets,
             services.OcrDefaults,
             () => services.OcrEngineSettings);
@@ -73,7 +72,8 @@ internal sealed class LocalLibraryUseCases : ILibraryUseCases
         _search = new LocalLibrarySearchUseCases(services.Search, services.VersionedEvidenceReader);
         Capabilities =
             new LibrarySessionCapabilities(true, true, true, true, true, true, _translation.IsConfigured, true, true,
-                true, true, true, true, true, true, true, true, true, true, true, true, true, true);
+                true, true, true, true, true, true, true, true, true, true, true,
+                true, true, true);
         _imports = new LocalLibraryImports(services);
         _catalog = new LocalCatalogUseCases(services.LibraryItems, services.Library);
         _changes = new LocalLibraryChanges(services.LibraryRevisions, _catalog, services.LibraryRevisionMonitor);

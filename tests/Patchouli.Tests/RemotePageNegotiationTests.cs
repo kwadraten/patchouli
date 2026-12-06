@@ -44,7 +44,7 @@ public sealed class RemotePageNegotiationTests
                 false, true, true, false, delivered, true, true,
                 false, false, false, false, false) with
             {
-                DocumentMedia = true, Search = true
+                OcrQueue = true, OcrPresets = true, DocumentMedia = true, Search = true
             });
         string putDescription = entries.Single(tool => tool.GetProperty("name").GetString() == "patchouli.put")
             .GetProperty("description").GetString()!;

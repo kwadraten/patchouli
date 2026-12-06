@@ -19,8 +19,7 @@ namespace Patchouli.Tests;
 public sealed class OcrQueueRemoteContractTests
 {
     [Fact]
-    public async Task
-        OCR_queue_remote_actual_page_commands_and_port_reject_before_ANY_catalog_descriptor_transport_or_device_lane()
+    public async Task Old_peer_without_queue_capability_rejects_queue_page_and_port_without_transport()
     {
         // Own/dispose peer resources INSIDE the live dispatcher, as the existing UI fixtures do.
         // Disposing the headless dispatcher before asynchronous host/session cleanup can strand its captured continuations.
@@ -36,12 +35,15 @@ public sealed class OcrQueueRemoteContractTests
                     await At(
                         RemoteLibrarySession.ConnectAsync(
                             new RemoteLibraryConnectionProfile(peer.Server.Endpoint!, peer.Token),
-                            () => new Attempts(transport(), attempts)), "connect remote");
+                            () => new Attempts(new PeerCapabilityOmissionHandler(transport(), "ocrQueue"), attempts)),
+                        "connect remote");
+                connected.IsSuccess.Should().BeTrue(connected.ErrorCode);
                 RemoteLibrarySession remote = connected.Value;
                 try
                 {
                     peer.Session.UseCases.Capabilities.OcrQueue.Should().BeTrue();
                     remote.Capabilities.OcrQueue.Should().BeFalse();
+                    remote.Capabilities.OcrPresets.Should().BeTrue();
                     using (HttpClient http = new())
                     {
                         using HttpRequestMessage request = new(HttpMethod.Get,
@@ -51,7 +53,7 @@ public sealed class OcrQueueRemoteContractTests
                         using HttpResponseMessage response = await At(http.SendAsync(request), "descriptor send");
                         JsonSerializer.Deserialize<CatalogPeerReply<CatalogPeerSession>>(
                             await At(response.Content.ReadAsStringAsync(), "descriptor body"),
-                            CatalogPeerProtocol.Json)!.Value!.Capabilities.OcrQueue.Should().BeFalse();
+                            CatalogPeerProtocol.Json)!.Value!.Capabilities.OcrQueue.Should().BeTrue();
                     }
 
                     int before = Volatile.Read(ref attempts.Value);
@@ -79,8 +81,11 @@ public sealed class OcrQueueRemoteContractTests
                     owner.Errors.Should().NotBeEmpty().And
                         .OnlyContain(error => error.Contains(SessionErrorCodes.CapabilityUnavailable));
                     ILibraryOcrQueueUseCases port = remote.OcrQueue;
+                    port.Should().BeSameAs(UnavailableOcrQueue.Instance);
                     (await port.ReadAsync()).ErrorCode.Should().Be(SessionErrorCodes.CapabilityUnavailable);
                     (await port.ListTasksAsync()).ErrorCode.Should().Be(SessionErrorCodes.CapabilityUnavailable);
+                    (await port.EnqueueDocumentOcrAsync(new DocumentOcrEnqueueRequest(DocumentInstanceId.New())))
+                        .ErrorCode.Should().Be(SessionErrorCodes.CapabilityUnavailable);
                     (await port.EnqueueTestPagesAsync(DocumentInstanceId.New(), OcrPresetId.New(), [PageId.New()],
                         "test")).ErrorCode.Should().Be(SessionErrorCodes.CapabilityUnavailable);
                     (await port.StartAsync()).ErrorCode.Should().Be(SessionErrorCodes.CapabilityUnavailable);
@@ -93,7 +98,7 @@ public sealed class OcrQueueRemoteContractTests
                         .Be(SessionErrorCodes.CapabilityUnavailable);
                     (await port.ClearFinishedAsync()).ErrorCode.Should().Be(SessionErrorCodes.CapabilityUnavailable);
                     Volatile.Read(ref attempts.Value).Should().Be(before,
-                        "No OCR-queue page MCP/peer entry exists; no catalog/descriptor/device fallback");
+                        "the descriptor omits the OCR queue capability");
                 }
                 finally
                 {

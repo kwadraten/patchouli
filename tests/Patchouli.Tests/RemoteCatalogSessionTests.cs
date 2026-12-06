@@ -46,14 +46,13 @@ public sealed class RemoteCatalogSessionTests
         remote.Capabilities.Should().Be(peer.Session.UseCases.Capabilities with
         {
             DocumentExport = false, DocumentMapRead = false, TranslationRead = false, StyleRead = false,
-            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false, OcrQueue = false,
-            OcrPresets = false
+            LibraryAggregateRead = false, LegacyBibRead = false, Snapshot = false
         });
         remote.Capabilities.Should()
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
                     true, true) with
                 {
-                    DocumentMedia = true, Search = true
+                    OcrQueue = true, OcrPresets = true, DocumentMedia = true, Search = true
                 });
         Result<LibraryCatalogIdentity> identity = await remote.Catalog.GetIdentityAsync();
         identity.Value.Should().Be((await peer.Session.UseCases.Catalog.GetIdentityAsync()).Value);
@@ -385,7 +384,7 @@ public sealed class RemoteCatalogSessionTests
             .Be(new LibrarySessionCapabilities(true, true, true, true, true, true, false, true, true, false, true,
                     true, true) with
                 {
-                    DocumentMedia = true, Search = true
+                    OcrQueue = true, OcrPresets = true, DocumentMedia = true, Search = true
                 });
         (await remote.UseCases.Citations.SearchAsync("Alpha")).IsSuccess.Should().BeTrue();
         (await remote.UseCases.Capture.GetCurrentTargetAsync()).Value.LibraryId.Should().Be(
