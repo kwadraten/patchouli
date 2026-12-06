@@ -1,166 +1,202 @@
 using Avalonia.Threading;
 using Patchouli.Core.Results;
 using Patchouli.Host.Downloads;
+using Patchouli.UI.Device;
+using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
 
-namespace Patchouli.UI.Services;
-
-public sealed class DownloadOperationRunner
+namespace Patchouli.UI.Services
 {
-    private readonly IDialogService _dialogs;
-
-    public DownloadOperationRunner(IDialogService dialogs)
+    public sealed class DownloadOperationRunner
     {
-        _dialogs = dialogs;
-    }
+        private readonly IDialogService _dialogs;
 
-    public async Task<Result> RunAsync(string title, DownloadTaskService service,
-        DownloadTaskHandle handle)
-    {
-        (DownloadOperationDialogViewModel viewModel, IDisposable observation, Task dialogTask) shown;
-        try
+        public DownloadOperationRunner(IDialogService dialogs)
         {
-            shown = await OnUiAsync(() => ShowObserved(title, service, handle.TaskId));
-        }
-        catch
-        {
-            await handle.Completion.ConfigureAwait(false);
-            throw;
+            _dialogs = dialogs;
         }
 
-        Task dialogLifetime = ObserveDialogLifetimeAsync(shown.dialogTask, shown.observation);
-        try
+        public async Task<Result> RunAsync(string title, DownloadTaskService service,
+            DownloadTaskHandle handle)
         {
-            Result result = await handle.Completion.ConfigureAwait(false);
-            await OnUiAsync<object?>(() =>
+            return await RunAsync(title, MainWindowViewModel.ObserveDeviceDownload(service, handle.TaskId),
+                    handle.Completion)
+                .ConfigureAwait(false);
+        }
+
+        internal async Task<Result> RunAsync(string title, IDeviceDownloadObservation source, Task<Result> completion)
+        {
+            (DownloadOperationDialogViewModel viewModel, DialogObservation observation, Task dialogTask) shown;
+            try
             {
-                if (!dialogLifetime.IsCompleted)
-                {
-                    DownloadTaskStatus? status =
-                        service.List().FirstOrDefault(task => task.TaskId == handle.TaskId);
-                    if (status is not null)
-                    {
-                        shown.viewModel.Apply(status);
-                    }
-
-                    if (result.IsSuccess)
-                    {
-                        shown.viewModel.RequestClose?.Invoke(null);
-                    }
-                }
-
-                return null;
-            });
-            await dialogLifetime.ConfigureAwait(false);
-            return result;
-        }
-        finally
-        {
-            shown.observation.Dispose();
-        }
-    }
-
-    public async Task ShowAsync(string title, DownloadTaskService service, Guid taskId)
-    {
-        (_, IDisposable observation, Task dialogTask) =
-            await OnUiAsync(() => ShowObserved(title, service, taskId));
-        await ObserveDialogLifetimeAsync(dialogTask, observation).ConfigureAwait(false);
-    }
-
-    private static async Task ObserveDialogLifetimeAsync(Task dialogTask, IDisposable observation)
-    {
-        try
-        {
-            await dialogTask.ConfigureAwait(false);
-        }
-        finally
-        {
-            observation.Dispose();
-        }
-    }
-
-    private (DownloadOperationDialogViewModel, IDisposable, Task) ShowObserved(
-        string title, DownloadTaskService service, Guid taskId)
-    {
-        DownloadOperationDialogViewModel viewModel = new(service, taskId) { Title = title };
-        bool posted = false;
-        bool disposed = false;
-
-        void OnChanged(object? sender, EventArgs args)
-        {
-            lock (viewModel)
+                shown = await OnUiAsync(() => ShowObserved(title, source));
+            }
+            catch
             {
-                if (posted || disposed)
-                {
-                    return;
-                }
-
-                posted = true;
+                await completion.ConfigureAwait(false);
+                throw;
             }
 
-            Dispatcher.UIThread.Post(() =>
+            Task dialogLifetime = ObserveDialogLifetimeAsync(shown.dialogTask, shown.observation);
+            try
             {
-                lock (viewModel)
+                Result result = await completion.ConfigureAwait(false);
+                await OnUiAsync<object?>(() =>
                 {
-                    posted = false;
-                    if (disposed)
+                    if (!dialogLifetime.IsCompleted)
+                    {
+                        shown.observation.ApplyCurrent();
+                        if (result.IsSuccess)
+                        {
+                            shown.viewModel.RequestClose?.Invoke(null);
+                        }
+                    }
+
+                    return null;
+                });
+                await dialogLifetime.ConfigureAwait(false);
+                return result;
+            }
+            finally
+            {
+                shown.observation.Dispose();
+            }
+        }
+
+        public async Task ShowAsync(string title, DownloadTaskService service, Guid taskId)
+        {
+            IDeviceDownloadObservation source = MainWindowViewModel.ObserveDeviceDownload(service, taskId);
+            (_, DialogObservation observation, Task dialogTask) = await OnUiAsync(() => ShowObserved(title, source));
+            await ObserveDialogLifetimeAsync(dialogTask, observation).ConfigureAwait(false);
+        }
+
+        private static async Task ObserveDialogLifetimeAsync(Task dialogTask, IDisposable observation)
+        {
+            try
+            {
+                await dialogTask.ConfigureAwait(false);
+            }
+            finally
+            {
+                observation.Dispose();
+            }
+        }
+
+        private (DownloadOperationDialogViewModel, DialogObservation, Task) ShowObserved(
+            string title, IDeviceDownloadObservation source)
+        {
+            DownloadOperationDialogViewModel viewModel = DownloadOperationDialogViewModel.CreateObserved(source, title);
+            DialogObservation observation = new(source, viewModel);
+            try
+            {
+                observation.ApplyCurrent();
+                return (viewModel, observation, _dialogs.ShowDialogAsync(viewModel));
+            }
+            catch
+            {
+                observation.Dispose();
+                throw;
+            }
+        }
+
+        private sealed class DialogObservation : IDisposable
+        {
+            private readonly object _gate = new();
+            private readonly IDeviceDownloadObservation _source;
+            private readonly DownloadOperationDialogViewModel _viewModel;
+            private readonly IDisposable _subscription;
+            private bool _posted;
+            private bool _disposed;
+
+            public DialogObservation(IDeviceDownloadObservation source, DownloadOperationDialogViewModel viewModel)
+            {
+                _source = source;
+                _viewModel = viewModel;
+                _subscription = source.Subscribe(OnChanged);
+            }
+
+            public void ApplyCurrent()
+            {
+                if (_source.GetStatus() is { } status)
+                {
+                    _viewModel.ApplyDeviceStatus(status);
+                }
+            }
+
+            private void OnChanged()
+            {
+                lock (_gate)
+                {
+                    if (_posted || _disposed)
+                    {
+                        return;
+                    }
+
+                    _posted = true;
+                }
+
+                Dispatcher.UIThread.Post(ApplyPosted);
+            }
+
+            private void ApplyPosted()
+            {
+                lock (_gate)
+                {
+                    _posted = false;
+                    if (_disposed)
                     {
                         return;
                     }
                 }
 
-                DownloadTaskStatus? status =
-                    service.List().FirstOrDefault(task => task.TaskId == taskId);
-                if (status is not null)
+                ApplyCurrent();
+            }
+
+            public void Dispose()
+            {
+                lock (_gate)
                 {
-                    viewModel.Apply(status);
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    _disposed = true;
                 }
+
+                _subscription.Dispose();
+            }
+        }
+
+        private static Task<T> OnUiAsync<T>(Func<T> action)
+        {
+            return Dispatcher.UIThread.CheckAccess()
+                ? Task.FromResult(action())
+                : Dispatcher.UIThread.InvokeAsync(action).GetTask();
+        }
+    }
+}
+
+namespace Patchouli.UI.ViewModels.Dialogs
+{
+    // Adapt the observation to the existing dialog's status and cancel APIs.
+    public sealed partial class DownloadOperationDialogViewModel
+    {
+        internal static DownloadOperationDialogViewModel CreateObserved(IDeviceDownloadObservation source, string title)
+        {
+            IDeviceDownloadObservation<DownloadTaskService> native =
+                (IDeviceDownloadObservation<DownloadTaskService>)source;
+            return new DownloadOperationDialogViewModel(native.Queue, source.TaskId) { Title = title };
+        }
+
+        internal void ApplyDeviceStatus(DeviceDownloadStatus status)
+        {
+            Apply(new DownloadTaskStatus(status.TaskId, status.DisplayName, status.State, status.Progress,
+                status.CreatedAt, status.UpdatedAt, status.FinishedAt, status.ErrorCode, status.ErrorMessage)
+            {
+                Files = status.Files,
+                IsIndeterminate = status.IsIndeterminate
             });
         }
-
-        service.Changed += OnChanged;
-        IDisposable observation = new Observation(service, OnChanged, () =>
-        {
-            lock (viewModel)
-            {
-                disposed = true;
-            }
-        });
-        try
-        {
-            DownloadTaskStatus? current =
-                service.List().FirstOrDefault(task => task.TaskId == taskId);
-            if (current is not null)
-            {
-                viewModel.Apply(current);
-            }
-
-            Task dialogTask = _dialogs.ShowDialogAsync(viewModel);
-            return (viewModel, observation, dialogTask);
-        }
-        catch
-        {
-            observation.Dispose();
-            throw;
-        }
-    }
-
-    private sealed class Observation(
-        DownloadTaskService service,
-        EventHandler handler,
-        Action markDisposed) : IDisposable
-    {
-        public void Dispose()
-        {
-            markDisposed();
-            service.Changed -= handler;
-        }
-    }
-
-    private static Task<T> OnUiAsync<T>(Func<T> action)
-    {
-        return Dispatcher.UIThread.CheckAccess()
-            ? Task.FromResult(action())
-            : Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 }
