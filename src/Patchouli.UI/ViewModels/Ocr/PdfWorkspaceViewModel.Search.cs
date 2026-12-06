@@ -3,8 +3,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Core.Search;
-using Patchouli.Host;
 using Patchouli.Host.Composition;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels.Core;
 
 namespace Patchouli.UI.ViewModels;
@@ -154,6 +154,7 @@ public sealed partial class PdfWorkspaceViewModel
         try
         {
             HostServices services = await _main.ServicesAsync();
+            IDevicePdfWorkspace device = services.DevicePdfWorkspace;
             int libraryGeneration = _main.LibraryGeneration;
             List<BookSearchResultViewModel> collected = [];
             string? cursor = null;
@@ -169,7 +170,7 @@ public sealed partial class PdfWorkspaceViewModel
                 };
                 Result<SearchResultPage> page = BookSearchHandler is { } handler
                     ? await handler(request, token)
-                    : await Task.Run(() => services.Search.SearchLibraryAsync(request, token), token);
+                    : await device.SearchBookAsync(request, token);
                 token.ThrowIfCancellationRequested();
                 if (page.IsFailure)
                 {

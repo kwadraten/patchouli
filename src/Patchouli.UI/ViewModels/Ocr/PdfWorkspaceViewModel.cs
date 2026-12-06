@@ -26,6 +26,7 @@ using Patchouli.UI.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.UI;
 using Patchouli.UI.Controls;
+using Patchouli.UI.Device;
 using Patchouli.UI.Reading;
 using Patchouli.UI.ViewModels.Core;
 using Patchouli.UI.ViewModels.Dialogs;
@@ -1230,8 +1231,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                return await services.Ocr.RecognizeRegionCandidateAsync(
-                    documentId, preset.Value, pageId, region, linked.Token, rotationDegrees);
+                return await services.DevicePdfWorkspace.RecognizeRegionAsync(
+                    documentId, preset.Value, pageId, region, rotationDegrees, linked.Token);
             },
             result =>
             {
@@ -1247,7 +1248,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                     return;
                 }
 
-                OcrRegionCandidate candidate = result.Value;
+                DevicePdfRegionOcrCandidate candidate = result.Value;
                 NewBoxType = candidate.BoxType;
                 NewBoxText = PayloadTextFor(new DocumentBox(
                     _draftRevisionId ?? _currentRevisionId ?? DocumentTreeRevisionId.New(),
@@ -1392,8 +1393,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                return await services.Ocr.RecognizeRegionCandidateAsync(
-                    documentId, preset.Value, pageId, targetBox.BBox, linked.Token, rotationDegrees);
+                return await services.DevicePdfWorkspace.RecognizeRegionAsync(
+                    documentId, preset.Value, pageId, targetBox.BBox, rotationDegrees, linked.Token);
             },
             result =>
             {
@@ -1409,8 +1410,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                     return;
                 }
 
-                OcrRegionCandidate candidate = result.Value;
-                LocalOcrCandidate = candidate;
+                DevicePdfRegionOcrCandidate candidate = result.Value;
+                // Keep the observable property compatible with callers that supply the legacy candidate.
+                LocalOcrCandidate = new OcrRegionCandidate(candidate.PageId, candidate.BBox, candidate.BoxType,
+                    candidate.Payload, candidate.HeadingLevel, candidate.Confidence);
                 _localOcrTargetBoxId = targetBox.BoxId;
                 LocalOcrSourceText = PayloadTextFor(targetBox) ?? string.Empty;
                 CandidateBoxes.Clear();
@@ -1606,14 +1609,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         int libraryGeneration = _main.LibraryGeneration;
         int renderGeneration = _renderGeneration;
         CancellationToken workspaceToken = _workspaceCancellation.Token;
-        Result<PhysicalPageOcrResult> result = await _main.ModalOperations.RunAsync(
+        Result<DevicePdfPageEditOcrResult> result = await _main.ModalOperations.RunAsync(
             new ModalOperationOptions("本页 OCR", "正在识别当前页面草稿...", true),
             async context =>
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                return await services.LogicalPageOcr.RunPageEditAsync(
-                    presetId.Value, sessionId, linked.Token, rotationDegrees);
+                return await services.DevicePdfWorkspace.RunPageEditOcrAsync(
+                    presetId.Value, sessionId, rotationDegrees, linked.Token);
             });
         if (!_main.IsCurrentLibraryContext(services, libraryGeneration) || renderGeneration != _renderGeneration ||
             EditSessionId != sessionId)
@@ -1640,33 +1643,9 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
 
             Status = result.Value.UsedLogicalPages
-                ? $"本页 OCR 已按 {result.Value.RunIds.Count} 个逻辑页更新页面草稿；保存后生效。"
+                ? $"本页 OCR 已按 {result.Value.RunCount} 个逻辑页更新页面草稿；保存后生效。"
                 : "本页整页 OCR 已更新页面草稿；保存后生效。";
         }
-    }
-
-    private static async Task<Result<LogicalDocumentOcrPagePlan>> CreatePageOcrPlanAsync(
-        HostServices services,
-        DocumentInstanceId documentId,
-        PageId pageId)
-    {
-        Result<DocumentTreeRevision>
-            revision = await services.DocumentTrees.GetCurrentRevisionAsync(documentId, pageId);
-        if (revision.IsFailure)
-        {
-            return Result<LogicalDocumentOcrPagePlan>.Failure(revision.ErrorCode!, revision.ErrorMessage!);
-        }
-
-        Result<IReadOnlyList<DocumentBox>> boxes =
-            await services.DocumentTrees.ListBoxesAsync(revision.Value.TreeRevisionId);
-        if (boxes.IsFailure)
-        {
-            return Result<LogicalDocumentOcrPagePlan>.Failure(boxes.ErrorCode!, boxes.ErrorMessage!);
-        }
-
-        DocumentBox[] logicalPages = boxes.Value.Where(box => box.BoxType == DocumentBoxType.LogicalPage).ToArray();
-        return Result<LogicalDocumentOcrPagePlan>.Success(new LogicalDocumentOcrPagePlan(pageId,
-            OrderSiblings(logicalPages).Select(box => new LogicalPageOcrTarget(box.BoxId, box.BBox)).ToArray()));
     }
 
     private void ClearSplit()
@@ -2685,7 +2664,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 string? sourceWarning = services is not null && PageRenderPreviewHandler is null &&
                                         preview.ErrorCode == AppErrorCodes.ValidationFailed
-                    ? await ReadChangedSourceWarningAsync(services, documentInstanceId, token)
+                    ? await services.DevicePdfWorkspace.ReadChangedSourceWarningAsync(documentInstanceId, token)
                     : null;
                 if (IsCurrentRender())
                 {
@@ -2801,7 +2780,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             try
             {
                 result = PageRenderPreviewHandler is { } handler
-                    ? await RenderLegacyTestPreviewAsync(handler, request, cancellationToken)
+                    ? await HostServices.AdaptPdfWorkspacePreviewAsync(handler, request, cancellationToken)
                     : await media.RenderPageAsync(request, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException && attempt < maxRetries &&
@@ -2838,39 +2817,6 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private static bool IsTransientPreviewFailure(Result<DocumentPageImage> result)
     {
         return result.ErrorCode is PageRenderStatus.RenderFailed or PageRenderStatus.RendererTimeout;
-    }
-
-    // Existing preview tests supply leases. Normalize them at the test seam so the rest of the
-    // workspace always consumes the same managed raster shape as a Library session.
-    private static Task<Result<DocumentPageImage>> RenderLegacyTestPreviewAsync(
-        Func<PageRenderRequest, CancellationToken, Task<Result<PdfPagePixelBufferLease>>> handler,
-        DocumentPageImageRequest request, CancellationToken cancellationToken)
-    {
-        return Task.Run(async () =>
-        {
-            Result<PdfPagePixelBufferLease> rendered = await handler(
-                new PageRenderRequest(request.DocumentId, request.PageId, Dpi: request.Dpi,
-                    Purpose: PageRenderPurpose.Preview), cancellationToken);
-            if (rendered.IsFailure)
-            {
-                return Result<DocumentPageImage>.Failure(rendered.ErrorCode!, rendered.ErrorMessage!);
-            }
-
-            using PdfPagePixelBufferLease raster = rendered.Value;
-            ReadOnlyMemory<byte> bytes = raster.BgraBytes;
-            int length = checked(raster.Stride * raster.HeightPixels);
-            if (bytes.Length < length)
-            {
-                // Older test fixtures can specify dimensions larger than their sample pixels.
-                byte[] padded = new byte[length];
-                bytes.CopyTo(padded);
-                bytes = padded;
-            }
-
-            return Result<DocumentPageImage>.Success(new DocumentPageImage(request.DocumentId, request.PageId,
-                request.Dpi, raster.WidthPixels, raster.HeightPixels, raster.Stride, 0, 0, raster.WidthPixels,
-                raster.HeightPixels, raster.Rotation, 0, raster.CoordinateBasis, bytes));
-        }, cancellationToken);
     }
 
     /// <summary>Replaces the preview image on the UI thread and disposes the replaced bitmap.</summary>
@@ -3002,27 +2948,6 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             .ToArray();
     }
 
-    private static Task<string?> ReadChangedSourceWarningAsync(HostServices services,
-        DocumentInstanceId documentInstanceId, CancellationToken cancellationToken)
-    {
-        // The media boundary returns a generic validation message. Recover the existing local
-        // source-change warning only on failure, without issuing a second render.
-        return Task.Run(async () =>
-        {
-            Result<FileAssetId> asset = await services.Pages.GetFileAssetIdAsync(documentInstanceId, cancellationToken);
-            if (asset.IsFailure)
-            {
-                return null;
-            }
-
-            Result<FileResolutionResult> source = await services.FileResolution.ResolveFileAsync(asset.Value,
-                ResolveFilePurpose.RenderPage, cancellationToken);
-            return source.IsSuccess && source.Value.Status == FileAssetStatus.Changed
-                ? "source_changed: existing bbox values may be bbox_basis_stale."
-                : null;
-        }, cancellationToken);
-    }
-
     private static unsafe WriteableBitmap CreateBitmap(DocumentPageImage raster)
     {
         // Avalonia copies the raster into its bitmap. Pin the existing BGRA buffer for that
@@ -3083,7 +3008,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         {
             if (_documentServices is { } services)
             {
-                await Task.Run(() => services.PageRenders.ReleaseDocumentSessionAsync(documentId));
+                await services.DevicePdfWorkspace.ReleaseDocumentSessionAsync(documentId);
             }
         }
         catch (Exception ex)
@@ -4215,46 +4140,6 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
     }
 
-    // Compiles the page's translated markdown into the same reading scene shape as the source
-    // preview, so the source map's box ids keep the click-to-select link with the canvas.
-    private async Task LoadTranslationAsync()
-    {
-        using IDisposable? operation = EnterOperation();
-        if (operation is null)
-        {
-            return;
-        }
-
-        int generation = ++_translationLoadGeneration;
-        TranslationScene = null;
-        _translationMarkdown = null;
-        if (IsEditMode || _currentPageId is not { } pageId ||
-            string.IsNullOrWhiteSpace(Item.DocumentInstanceId) || _documentServices is not { } services)
-        {
-            return;
-        }
-
-        DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
-        IReadOnlyList<DocumentBox> boxes = _loadedBoxes;
-        (TranslatedPageMarkdown? translation, ReadingScene? scene) = await Task.Run(async () =>
-        {
-            TranslatedPageMarkdown? translated =
-                await services.PageTranslations.GetPageTranslationAsync(documentInstanceId, pageId);
-            return translated is null
-                ? (null, (ReadingScene?)null)
-                : (translated, ReadingSceneBuilder.Build(services.Markdown.Parse(translated.Markdown),
-                    translated.SourceMap,
-                    boxes, ReadingPageImageKey, markdownSource: translated.Markdown));
-        });
-        if (generation != _translationLoadGeneration || translation is null || _currentPageId != pageId)
-        {
-            return;
-        }
-
-        _translationMarkdown = translation.Markdown;
-        TranslationScene = scene;
-    }
-
     private void ResetTranslationState()
     {
         _translationLoadGeneration++;
@@ -4881,7 +4766,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                     return null;
                 }
 
-                Result<DocumentPageImage> preview = await RenderLegacyTestPreviewAsync(handler,
+                Result<DocumentPageImage> preview = await HostServices.AdaptPdfWorkspacePreviewAsync(handler,
                     new DocumentPageImageRequest(documentInstanceId, id), cancellationToken);
                 image = preview.IsSuccess ? preview.Value : null;
             }

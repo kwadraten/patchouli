@@ -1,8 +1,11 @@
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.IO;
+using Patchouli.Core.Documents;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
+using Patchouli.Reading;
+using Patchouli.UI.Device;
 using Patchouli.UseCases.Documents;
 using System;
 
@@ -59,6 +62,44 @@ public sealed partial class PdfWorkspaceViewModel
     private Task RunDocumentTranslationAsync()
     {
         return _main.StartFullTranslationAsync(Item.DocumentInstanceId);
+    }
+
+    // Build the scene with the translated source map so its blocks keep their click-to-select links.
+    private async Task LoadTranslationAsync()
+    {
+        using IDisposable? operation = EnterOperation();
+        if (operation is null)
+        {
+            return;
+        }
+
+        int generation = ++_translationLoadGeneration;
+        TranslationScene = null;
+        _translationMarkdown = null;
+        if (IsEditMode || _currentPageId is not { } pageId || string.IsNullOrWhiteSpace(Item.DocumentInstanceId) ||
+            _documentServices?.DevicePdfWorkspace is not { } device)
+        {
+            return;
+        }
+
+        DocumentInstanceId documentId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
+        IReadOnlyList<DocumentBox> boxes = _loadedBoxes;
+        (string? markdown, ReadingScene? scene) = await Task.Run(async () =>
+        {
+            DevicePdfPageTranslation? translation = await device.ReadPageTranslationAsync(documentId, pageId)
+                .ConfigureAwait(false);
+            return translation is null
+                ? (null, (ReadingScene?)null)
+                : (translation.Markdown, ReadingSceneBuilder.Build(translation.Document, translation.SourceMap,
+                    boxes, ReadingPageImageKey, markdownSource: translation.Markdown));
+        });
+        if (generation != _translationLoadGeneration || markdown is null || _currentPageId != pageId)
+        {
+            return;
+        }
+
+        _translationMarkdown = markdown;
+        TranslationScene = scene;
     }
 
     // Contract-only export seam: no service graph, edit session or render snapshot is supplied.

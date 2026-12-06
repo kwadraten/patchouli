@@ -5,7 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Layout;
 using Patchouli.Core.Results;
-using Patchouli.Host.Composition;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -142,12 +142,10 @@ public sealed partial class PdfWorkspaceViewModel
         int previous = _pages[PageIndex].UserRotation;
         ApplyUserRotation(pageId, angle);
         _pendingRotations[pageId] = angle;
-        HostServices services = await _main.ServicesAsync();
         try
         {
-            Result<Page> updated = await Task.Run(
-                () => services.Pages.UpdateUserRotationAsync(pageId, angle),
-                _workspaceCancellation.Token);
+            IDevicePdfWorkspace device = (await _main.ServicesAsync()).DevicePdfWorkspace;
+            Result<int> updated = await device.UpdateUserRotationAsync(pageId, angle, _workspaceCancellation.Token);
             if (updated.IsFailure)
             {
                 ApplyUserRotation(pageId, previous);
@@ -155,7 +153,7 @@ public sealed partial class PdfWorkspaceViewModel
                 return;
             }
 
-            ApplyUserRotation(pageId, updated.Value.UserRotation);
+            ApplyUserRotation(pageId, updated.Value);
         }
         finally
         {
