@@ -1,7 +1,7 @@
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Extensions;
-using Patchouli.Host.ManagedFiles;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels.Dialogs;
 
 namespace Patchouli.UI.ViewModels.Settings;
@@ -24,22 +24,9 @@ public static class OcrManagedFileDialogs
     {
         ArgumentNullException.ThrowIfNull(main);
         ArgumentNullException.ThrowIfNull(services);
-        ExtensionManagedFileService? files = services.ExtensionFiles;
-        if (files is null)
-        {
-            throw new InvalidOperationException(
-                "HostServices.ExtensionFiles is not registered; managed-file downloads cannot be wired.");
-        }
-
-        if (files.Interaction is DesktopManagedFileInteraction existing && existing.Matches(main, services))
-        {
-            return;
-        }
-
-        if (files.Interaction is null || files.Interaction is DesktopManagedFileInteraction)
-        {
-            files.Interaction = new DesktopManagedFileInteraction(main, services, main.LibraryGeneration);
-        }
+        services.AttachDeviceExtensionManagedFiles(
+            new DesktopManagedFileInteraction(main, services, main.LibraryGeneration),
+            existing => existing.Matches(main, services));
     }
 
     /// <summary>
@@ -47,7 +34,8 @@ public static class OcrManagedFileDialogs
     /// onto the shared normalized confirmation workflow, keeping this surface's titles and
     /// failure codes.
     /// </summary>
-    internal sealed class DesktopManagedFileInteraction : IExtensionManagedFileInteraction
+    internal sealed class DesktopManagedFileInteraction : IExtensionManagedFileInteraction,
+        IDeviceManagedFileInteraction
     {
         internal const string DeclinedCode = "managed_file_download_declined";
         internal const string CancelledCode = "managed_file_download_cancelled";
@@ -85,15 +73,16 @@ public static class OcrManagedFileDialogs
             Func<IProgress<double>?, CancellationToken, Task<Result>> download,
             CancellationToken cancellationToken = default)
         {
-            ArgumentNullException.ThrowIfNull(plan);
-            return ManagedFileDialogs.ConfirmAndDownloadAsync(_main, _services, _libraryGeneration,
-                ToNormalized(plan), download, Text, cancellationToken);
+            return ((IDeviceManagedFileInteraction)this).ConfirmAndDownloadAsync(
+                HostServices.ToDeviceManagedFilesPlan(plan), download, cancellationToken);
         }
 
-        private static ManagedFilesPlan ToNormalized(ExtensionManagedFilesPlan plan)
+        Task<Result> IDeviceManagedFileInteraction.ConfirmAndDownloadAsync(DeviceManagedFilesPlan plan,
+            Func<IProgress<double>?, CancellationToken, Task<Result>> download,
+            CancellationToken cancellationToken)
         {
-            return new ManagedFilesPlan(plan.ExtensionId, plan.DisplayName,
-                plan.Files.Select(ExtensionManagedFileService.ToNormalized).ToArray());
+            return ManagedFileDialogs.ConfirmDevicePlanAsync(_main, _services, _libraryGeneration,
+                plan, download, Text, cancellationToken);
         }
     }
 }

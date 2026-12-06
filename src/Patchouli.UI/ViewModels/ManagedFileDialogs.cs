@@ -1,10 +1,9 @@
-using Patchouli.Core.Downloads;
 using System.Text;
 using Avalonia.Threading;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
-using Patchouli.Host.Downloads;
 using Patchouli.Host.ManagedFiles;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels.Dialogs;
 
@@ -31,10 +30,8 @@ internal sealed record ManagedFileDialogText(
 /// The single desktop managed-file confirmation: checks the captured library context on the
 /// dispatcher, shows one <see cref="ConfirmDialogViewModel"/> (file names, sanitized download
 /// host, byte counts, target paths and explicit replacements — never URL queries), re-checks
-/// the context, then registers the host download callback in
-/// <see cref="DownloadTaskService"/> and awaits it under
-/// <see cref="DownloadOperationRunner"/>. Declining, cancelling or a stale library context all
-/// produce actionable failures, never success.
+/// the context, then delegates queue admission and progress presentation to
+/// <see cref="IDeviceManagedFileDownloads"/>.
 /// </summary>
 internal static class ManagedFileDialogs
 {
@@ -46,6 +43,30 @@ internal static class ManagedFileDialogs
     {
         ArgumentNullException.ThrowIfNull(main);
         ArgumentNullException.ThrowIfNull(services);
+        return await ConfirmDevicePlanAsync(main, services, libraryGeneration,
+            HostServices.ToDeviceManagedFilesPlan(plan), download, text, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static Task<Result> ConfirmDevicePlanAsync(
+        MainWindowViewModel main, HostServices services, int libraryGeneration,
+        DeviceManagedFilesPlan plan,
+        Func<IProgress<double>?, CancellationToken, Task<Result>> download,
+        ManagedFileDialogText text, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(main);
+        ArgumentNullException.ThrowIfNull(services);
+        IDeviceManagedFileDownloads downloads = services.CreateDeviceManagedFileDownloads(
+            new DownloadOperationRunner(main.Dialogs).RunAsync);
+        return ConfirmDevicePlanAsync(main.Dialogs, () => main.IsCurrentLibraryContext(services, libraryGeneration),
+            downloads, plan, download, text, cancellationToken);
+    }
+
+    private static async Task<Result> ConfirmDevicePlanAsync(
+        IDialogService dialogs, Func<bool> isCurrent, IDeviceManagedFileDownloads downloads,
+        DeviceManagedFilesPlan plan,
+        Func<IProgress<double>?, CancellationToken, Task<Result>> download,
+        ManagedFileDialogText text, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(download);
         ArgumentNullException.ThrowIfNull(text);
@@ -59,16 +80,14 @@ internal static class ManagedFileDialogs
             // Read the generation facts on the dispatcher before showing anything: a
             // library switch must never let this handler write files through a stale
             // host instance.
-            bool current = await OnUiAsync(() =>
-                Task.FromResult(main.IsCurrentLibraryContext(services, libraryGeneration)));
+            bool current = await OnUiAsync(() => Task.FromResult(isCurrent()));
             if (!current)
             {
                 return Result.Failure(AppErrorCodes.InvalidState, text.StaleContextMessage);
             }
 
             ConfirmDialogResult? choice = await OnUiAsync(() =>
-                ShowConfirmationAsync(main, services, libraryGeneration, plan, text,
-                    cancellationToken));
+                ShowConfirmationAsync(dialogs, isCurrent, plan, text, cancellationToken));
             if (cancellationToken.IsCancellationRequested)
             {
                 return Result.Failure(text.CancelledCode, text.CancelledMessage);
@@ -81,24 +100,19 @@ internal static class ManagedFileDialogs
 
             // Re-check on the dispatcher after the dialog closed: the library may have
             // switched while the prompt was open.
-            current = await OnUiAsync(() =>
-                Task.FromResult(main.IsCurrentLibraryContext(services, libraryGeneration)));
+            current = await OnUiAsync(() => Task.FromResult(isCurrent()));
             if (!current)
             {
                 return Result.Failure(AppErrorCodes.InvalidState, text.StaleContextMessage);
             }
 
             bool repairing = plan.Files.Any(file => file.OverwritesExisting);
-            DownloadTaskHandle handle = services.DownloadTasks.Start(
-                plan.DisplayName, download, cancellationToken,
-                plan.Files.Select(file => new DownloadFileProgress(file.RelativePath, "queued",
-                    0, file.ExpectedBytes)).ToArray());
-            Result result = await new DownloadOperationRunner(main.Dialogs)
-                .RunAsync(repairing ? text.RepairTitle : text.Title, services.DownloadTasks, handle)
+            DeviceManagedFileDownloadResult result = await downloads
+                .RunAsync(repairing ? text.RepairTitle : text.Title, plan, download, cancellationToken)
                 .ConfigureAwait(false);
-            return result.ErrorCode == DownloadTaskService.CancelledErrorCode
+            return result.IsCancelled
                 ? Result.Failure(text.CancelledCode, text.CancelledMessage)
-                : result;
+                : result.Result;
         }
         catch (OperationCanceledException)
         {
@@ -112,11 +126,11 @@ internal static class ManagedFileDialogs
     /// operation was cancelled. Runs on the UI thread only.
     /// </summary>
     private static async Task<ConfirmDialogResult?> ShowConfirmationAsync(
-        MainWindowViewModel main, HostServices services, int libraryGeneration,
-        ManagedFilesPlan plan, ManagedFileDialogText text, CancellationToken cancellationToken)
+        IDialogService dialogs, Func<bool> isCurrent, DeviceManagedFilesPlan plan,
+        ManagedFileDialogText text, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!main.IsCurrentLibraryContext(services, libraryGeneration))
+        if (!isCurrent())
         {
             return ConfirmDialogResult.Cancel;
         }
@@ -127,7 +141,7 @@ internal static class ManagedFileDialogs
         using CancellationTokenRegistration registration = cancellationToken.Register(() =>
             Dispatcher.UIThread.Post(() =>
                 dialog.RequestClose?.Invoke(ConfirmDialogResult.Cancel)));
-        return await main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(dialog);
+        return await dialogs.ShowDialogAsync<ConfirmDialogResult>(dialog);
     }
 
     /// <summary>
@@ -135,18 +149,16 @@ internal static class ManagedFileDialogs
     /// carry secrets), expected bytes and the target path per file — with replacements
     /// of existing mismatched files called out explicitly — plus the total.
     /// </summary>
-    internal static string DescribePlan(ManagedFilesPlan plan, ManagedFileDialogText text)
+    internal static string DescribePlan(DeviceManagedFilesPlan plan, ManagedFileDialogText text)
     {
         bool repairing = plan.Files.Any(file => file.OverwritesExisting);
         StringBuilder message = new();
         message.Append(string.Format(repairing ? text.IntroRepairing : text.IntroMissing,
             plan.DisplayName));
         message.Append('\n');
-        foreach (ManagedFileDownload file in plan.Files)
+        foreach (DeviceManagedFile file in plan.Files)
         {
-            string host = Uri.TryCreate(file.DownloadUrl, UriKind.Absolute, out Uri? url)
-                ? url.Host
-                : "未知来源";
+            string host = file.DownloadHost ?? "未知来源";
             string size = file.ExpectedBytes is { } bytes
                 ? $"约 {FormatBytes(bytes)}"
                 : "大小未知";

@@ -1,7 +1,6 @@
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Plugins;
-using Patchouli.Mcp;
 using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
@@ -9,14 +8,11 @@ namespace Patchouli.UI.ViewModels;
 /// <summary>
 /// Desktop wiring for plugin-declared managed files — the UI side of the session's
 /// <c>files</c> bridge operation. <see cref="StatusAsync"/> projects
-/// <see cref="HostPluginApi.TryManagedFileStatus"/> into the sanitized bridge view without
+/// <see cref="IDevicePluginFiles.Status"/> into the sanitized bridge view without
 /// prompting, downloading or touching the network. <see cref="EnsureAsync"/> delegates to
-/// <see cref="HostPluginApi.EnsureManagedFilesAsync"/>: the service's attached
-/// <see cref="DesktopPluginManagedFileInteraction"/> is the host authority that shows the
-/// one concise <see cref="ConfirmDialogViewModel"/> and runs the verified download under
-/// <see cref="IModalOperationRunner"/> — without it missing files are an actionable
-/// failure, never a silent download. Declining, cancelling or a stale library context all
-/// produce actionable failures. Local paths never enter the bridge view.
+/// <see cref="IDevicePluginFiles.EnsureAsync"/>, which invokes the attached interaction for
+/// confirmation and download progress. Declines, cancellations and stale library contexts
+/// produce actionable failures. The bridge view exposes manifest-relative paths.
 /// </summary>
 internal static class PluginManagedFileDialogs
 {
@@ -34,18 +30,9 @@ internal static class PluginManagedFileDialogs
     {
         ArgumentNullException.ThrowIfNull(main);
         ArgumentNullException.ThrowIfNull(services);
-        PluginManagedFileService files = services.PluginFiles;
-        if (files.Interaction is DesktopPluginManagedFileInteraction existing &&
-            existing.Matches(main, services))
-        {
-            return;
-        }
-
-        if (files.Interaction is null || files.Interaction is DesktopPluginManagedFileInteraction)
-        {
-            files.Interaction = new DesktopPluginManagedFileInteraction(main, services,
-                main.LibraryGeneration);
-        }
+        services.AttachDevicePluginManagedFiles(
+            new DesktopPluginManagedFileInteraction(main, services, main.LibraryGeneration),
+            existing => existing.Matches(main, services));
     }
 
     /// <summary>
@@ -153,7 +140,8 @@ internal static class PluginManagedFileDialogs
     /// the shared normalized <see cref="ManagedFileDialogs"/> confirmation workflow, keeping
     /// this surface's titles and failure codes.
     /// </summary>
-    internal sealed class DesktopPluginManagedFileInteraction : IPluginManagedFileInteraction
+    internal sealed class DesktopPluginManagedFileInteraction : IPluginManagedFileInteraction,
+        IDeviceManagedFileInteraction
     {
         internal const string DeclinedCode = "plugin_managed_file_download_declined";
         internal const string CancelledCode = "plugin_managed_file_download_cancelled";
@@ -191,9 +179,16 @@ internal static class PluginManagedFileDialogs
             Func<IProgress<double>?, CancellationToken, Task<Result>> download,
             CancellationToken cancellationToken = default)
         {
-            ArgumentNullException.ThrowIfNull(plan);
-            return ManagedFileDialogs.ConfirmAndDownloadAsync(_main, _services, _libraryGeneration,
-                PluginManagedFileService.ToNormalized(plan), download, Text, cancellationToken);
+            return ((IDeviceManagedFileInteraction)this).ConfirmAndDownloadAsync(
+                HostServices.ToDeviceManagedFilesPlan(plan), download, cancellationToken);
+        }
+
+        Task<Result> IDeviceManagedFileInteraction.ConfirmAndDownloadAsync(DeviceManagedFilesPlan plan,
+            Func<IProgress<double>?, CancellationToken, Task<Result>> download,
+            CancellationToken cancellationToken)
+        {
+            return ManagedFileDialogs.ConfirmDevicePlanAsync(_main, _services, _libraryGeneration,
+                plan, download, Text, cancellationToken);
         }
     }
 }
