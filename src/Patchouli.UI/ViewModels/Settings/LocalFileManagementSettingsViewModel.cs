@@ -1,4 +1,3 @@
-using Patchouli.UI.Device;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -12,8 +11,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
-using Patchouli.Host.ManagedFiles;
-using Patchouli.Infrastructure.Rendering;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
 
@@ -21,6 +19,8 @@ namespace Patchouli.UI.ViewModels.Settings;
 
 public sealed partial class LocalFileManagementSettingsViewModel : SettingsSectionViewModelBase
 {
+    private static readonly StringComparer ManagedPathComparer = HostServices.DeviceLocalFilePathComparer;
+
     // Confirmation text for declaration-group downloads through the shared managed-file
     // dialog: generic managed-file wording — a row may merge FSX and plugin declarations.
     private static readonly ManagedFileDialogText DownloadText = new(
@@ -40,8 +40,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     // One admitted download per canonical directory: the slot registers before any prepare or
     // prompt await, so a second click for the same row can never reach a second confirmation.
     // Other directories stay downloadable — the shared queue serializes the real work.
-    private readonly Dictionary<string, Task> _admittedDownloads =
-        new(ManagedFileService.PathComparer());
+    private readonly Dictionary<string, Task> _admittedDownloads = new(ManagedPathComparer);
 
     private const long BytesPerMiB = 1024L * 1024;
 
@@ -75,6 +74,21 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     {
         return _main ?? throw new NotSupportedException(
             "Inventory, directory identity, downloads, cache deletion and shell operations require the existing device filesystem context.");
+    }
+
+    private async Task<IDeviceLocalFilesScope> GetLocalFilesScopeAsync()
+    {
+        MainWindowViewModel main = RequireLegacyContext();
+        HostServices services = await main.ServicesAsync();
+        return CreateLocalFilesScope(services, main.LibraryGeneration);
+    }
+
+    private IDeviceLocalFilesScope CreateLocalFilesScope(HostServices services, int libraryGeneration)
+    {
+        MainWindowViewModel main = RequireLegacyContext();
+        return services.CreateDeviceLocalFilesScope(() => main.IsCurrentLibraryContext(services, libraryGeneration),
+            (plan, download, token) => ManagedFileDialogs.ConfirmDevicePlanAsync(main, services,
+                libraryGeneration, plan, download, DownloadText, token));
     }
 
     [ExcludeFromDerivedGeneration] public ObservableCollection<ManagedLocationViewModel> Locations { get; }
@@ -150,15 +164,19 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     /// Reads the page-render cache row off the dispatcher (the usage scan is synchronous I/O) and
     /// applies it only while it is still the newest read for the same library context.
     /// </summary>
-    internal async Task RefreshPageRenderCacheAsync(HostServices services, int libraryGeneration,
+    internal Task RefreshPageRenderCacheAsync(HostServices services, int libraryGeneration,
+        CancellationToken cancellationToken = default)
+    {
+        return RefreshPageRenderCacheAsync(CreateLocalFilesScope(services, libraryGeneration), cancellationToken);
+    }
+
+    private async Task RefreshPageRenderCacheAsync(IDeviceLocalFilesScope files,
         CancellationToken cancellationToken = default)
     {
         long generation = Interlocked.Increment(ref _renderCacheGeneration);
-        Result<PageRenderCacheDescription> described = await Task.Run(
-            () => services.ManagedFileInventory.DescribePageRenderCacheAsync(cancellationToken),
-            cancellationToken);
+        Result<DevicePageRenderCache> described = await files.DescribePageRenderCacheAsync(cancellationToken);
         if (generation != Interlocked.Read(ref _renderCacheGeneration) ||
-            !RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration) ||
+            !files.IsCurrent ||
             cancellationToken.IsCancellationRequested)
         {
             return;
@@ -170,7 +188,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        PageRenderCacheDescription cache = described.Value;
+        DevicePageRenderCache cache = described.Value;
         HasPageRenderCache = true;
         PageRenderCacheDirectory = cache.Directory;
         PageRenderCacheBytes = cache.TotalBytes;
@@ -181,9 +199,8 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
 
     internal async Task ClearPageRenderCacheAsync()
     {
-        HostServices services = await RequireLegacyContext().ServicesAsync();
-        int libraryGeneration = RequireLegacyContext().LibraryGeneration;
-        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        IDeviceLocalFilesScope files = await GetLocalFilesScopeAsync();
+        if (!files.IsCurrent)
         {
             SetStatus("书库已切换，请刷新后重试清理。");
             return;
@@ -200,7 +217,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        if (!files.IsCurrent)
         {
             SetStatus("书库已切换，未执行清理。");
             return;
@@ -209,22 +226,21 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         try
         {
             // The Host API serializes the delete with the LRU sweeper; never a UI-side recursive delete.
-            Result cleared = await Task.Run(() =>
-                services.ManagedFileInventory.ClearPageRenderCacheAsync(services.LifetimeToken));
-            if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+            Result cleared = await files.ClearPageRenderCacheAsync();
+            if (!files.IsCurrent)
             {
                 return;
             }
 
-            await RefreshPageRenderCacheAsync(services, libraryGeneration);
-            if (RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+            await RefreshPageRenderCacheAsync(files);
+            if (files.IsCurrent)
             {
                 SetStatus(cleared.IsSuccess ? "已清理页面渲染缓存。" : $"清理失败：{cleared.ErrorMessage}");
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+            if (files.IsCurrent)
             {
                 SetStatus($"清理失败：{exception.Message}");
             }
@@ -258,17 +274,11 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
 
         try
         {
-            HostServices services = await RequireLegacyContext().ServicesAsync();
-            int libraryGeneration = RequireLegacyContext().LibraryGeneration;
-            OcrStorageLocations storage = services.OcrStorage;
-
-            // Declaration reads and disk stats are real I/O — they stay off the dispatcher even
-            // when callers or handlers would otherwise complete inline.
-            IReadOnlyList<ManagedInventoryGroup> groups = await Task.Run(
-                () => services.ManagedFileInventory.DescribeAsync(cancellationToken),
-                cancellationToken);
+            IDeviceLocalFilesScope files = await GetLocalFilesScopeAsync();
+            DeviceLocalWorkDirectories storage = files.WorkDirectories;
+            IReadOnlyList<DeviceManagedFileGroup> groups = await files.DescribeAsync(cancellationToken);
             if (generation != Volatile.Read(ref _loadGeneration) ||
-                !RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration) ||
+                !files.IsCurrent ||
                 cancellationToken.IsCancellationRequested)
             {
                 // A newer load or a library switch owns the collection — never apply stale data.
@@ -279,7 +289,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             // Managed-file groups come from the unified inventory: actual FSX ManagedFile
             // declarations of every known extension package plus plugin [[files]] declarations —
             // arbitrary future owners appear through the same mechanism without a UI switch.
-            foreach (ManagedInventoryGroup group in groups)
+            foreach (DeviceManagedFileGroup group in groups)
             {
                 Locations.Add(new ManagedLocationViewModel(this, group.Name, group.Directory,
                     true, true, DownloadKindFor(group.DirectoryKind), group));
@@ -288,25 +298,25 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             Locations.Add(new ManagedLocationViewModel(
                 this,
                 "MinerU OCR 临时文件",
-                storage.MinerUWorkDirectory,
+                storage.MinerU,
                 false,
                 true));
             Locations.Add(new ManagedLocationViewModel(
                 this,
                 "NDL古典籍OCR-Lite 工作临时文件",
-                storage.NdlKotenWorkDirectory,
+                storage.NdlKoten,
                 false,
                 true));
             Locations.Add(new ManagedLocationViewModel(
                 this,
                 "NDLOCR-Lite 工作临时文件",
-                storage.NdlLiteWorkDirectory,
+                storage.NdlLite,
                 false,
                 true));
             Locations.Add(new ManagedLocationViewModel(
                 this,
                 "RapidOCR 工作临时文件",
-                storage.RapidOcrWorkDirectory,
+                storage.RapidOcr,
                 false,
                 true));
 
@@ -316,10 +326,10 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             }
 
             SyncRenderCacheSettings(_owner.PresentedSettings.RenderCache);
-            await RefreshPageRenderCacheAsync(services, libraryGeneration, cancellationToken);
+            await RefreshPageRenderCacheAsync(files, cancellationToken);
 
             if (generation == Volatile.Read(ref _loadGeneration) &&
-                RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+                files.IsCurrent)
             {
                 SetStatus("本地文件管理已刷新。");
             }
@@ -373,9 +383,8 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        HostServices services = await RequireLegacyContext().ServicesAsync();
-        int libraryGeneration = RequireLegacyContext().LibraryGeneration;
-        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        IDeviceLocalFilesScope files = await GetLocalFilesScopeAsync();
+        if (!files.IsCurrent)
         {
             SetStatus("书库已切换，请刷新后重试下载。");
             return;
@@ -400,10 +409,8 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             // overwrite flags describe the real on-disk state, not the load-time snapshot. The
             // re-read is declaration+disk I/O and stays off the dispatcher; a group that
             // disappeared yields no download — never a stale fallback plan.
-            Result<ManagedInventoryDownload> prepared = await Task.Run(() =>
-                services.ManagedFileInventory.PrepareDownloadAsync(location.Path,
-                    CancellationToken.None));
-            if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+            Result<IDeviceManagedFileDownload> prepared = await files.PrepareDownloadAsync(location.Path);
+            if (!files.IsCurrent)
             {
                 return;
             }
@@ -416,8 +423,8 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
                 return;
             }
 
-            ManagedInventoryDownload download = prepared.Value;
-            if (download.Plan.IsEmpty)
+            IDeviceManagedFileDownload download = prepared.Value;
+            if (download.IsEmpty)
             {
                 SetStatus($"{location.Name}的文件已完整，无需下载。");
                 return;
@@ -426,13 +433,11 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             SetStatus($"正在下载 {location.Name}…");
             // The shared confirmation owns the prompt, the queue registration and the modal
             // runner — the single progress and per-file status surface.
-            Result result = await ManagedFileDialogs.ConfirmAndDownloadAsync(RequireLegacyContext(), services,
-                libraryGeneration, download.Plan, download.Download, DownloadText,
-                CancellationToken.None);
+            Result result = await download.ConfirmAndDownloadAsync();
 
             // The library may have switched while the dialog ran; never stamp stale status or
             // refresh rows belonging to another context.
-            if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+            if (!files.IsCurrent)
             {
                 return;
             }
@@ -440,7 +445,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             if (result.IsSuccess)
             {
                 await location.RefreshAsync();
-                if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+                if (!files.IsCurrent)
                 {
                     return;
                 }
@@ -452,7 +457,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+            if (files.IsCurrent)
             {
                 SetStatus($"下载失败：{exception.Message}");
             }
@@ -489,9 +494,8 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        HostServices services = await RequireLegacyContext().ServicesAsync();
-        int libraryGeneration = RequireLegacyContext().LibraryGeneration;
-        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        IDeviceLocalFilesScope files = await GetLocalFilesScopeAsync();
+        if (!files.IsCurrent)
         {
             SetStatus("书库已切换，请刷新后重试清理。");
             return;
@@ -499,7 +503,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
 
         if (location.Group is { } declaredGroup)
         {
-            await ClearDeclaredGroupAsync(services, libraryGeneration, location, declaredGroup);
+            await ClearDeclaredGroupAsync(files, location, declaredGroup);
             return;
         }
 
@@ -518,7 +522,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        if (!files.IsCurrent)
         {
             SetStatus("书库已切换，未执行清理。");
             return;
@@ -544,12 +548,12 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     /// anything reachable through a reparse point are never touched. The deletable set is
     /// re-derived after the prompt so a stale snapshot can never authorize a delete.
     /// </summary>
-    private async Task ClearDeclaredGroupAsync(HostServices services, int libraryGeneration,
-        ManagedLocationViewModel location, ManagedInventoryGroup declaredGroup)
+    private async Task ClearDeclaredGroupAsync(IDeviceLocalFilesScope files, ManagedLocationViewModel location,
+        DeviceManagedFileGroup declaredGroup)
     {
-        IReadOnlyList<DeclaredTarget> targets =
+        IReadOnlyList<DeclaredTarget> confirmedTargets =
             await Task.Run(() => DeclaredExistingTargets(declaredGroup));
-        if (targets.Count == 0)
+        if (confirmedTargets.Count == 0)
         {
             SetStatus($"{location.Name}没有可清理的声明文件。");
             await location.RefreshAsync();
@@ -557,16 +561,16 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         }
 
         StringBuilder message = new(
-            $"将删除 {location.Name} 的 {targets.Count} 个声明文件" +
-            $"（约 {FormatBytes(targets.Sum(target => target.Bytes))}）：\n");
-        foreach (DeclaredTarget target in targets.Take(8))
+            $"将删除 {location.Name} 的 {confirmedTargets.Count} 个声明文件" +
+            $"（约 {FormatBytes(confirmedTargets.Sum(target => target.Bytes))}）：\n");
+        foreach (DeclaredTarget target in confirmedTargets.Take(8))
         {
             message.Append($"\n• {target.Label}");
         }
 
-        if (targets.Count > 8)
+        if (confirmedTargets.Count > 8)
         {
-            message.Append($"\n• …等共 {targets.Count} 个");
+            message.Append($"\n• …等共 {confirmedTargets.Count} 个");
         }
 
         message.Append("\n\n此操作不可恢复，缺失的文件可重新下载；目录中的其他内容保持不变。");
@@ -578,7 +582,7 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
             return;
         }
 
-        if (!RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        if (!files.IsCurrent)
         {
             SetStatus("书库已切换，未执行清理。");
             return;
@@ -586,11 +590,9 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
 
         // Re-derive the deletable set after confirmation: a stale snapshot must never delete,
         // and only the freshly declared+verified targets are removed.
-        ManagedInventoryGroup? fresh =
-            (await Task.Run(() => services.ManagedFileInventory.DescribeAsync(CancellationToken.None)))
-            .FirstOrDefault(candidate => string.Equals(candidate.Directory, location.Path,
-                ManagedFileService.PathComparison()));
-        if (fresh is null || !RequireLegacyContext().IsCurrentLibraryContext(services, libraryGeneration))
+        DeviceManagedFileGroup? fresh = (await files.DescribeAsync())
+            .FirstOrDefault(candidate => ManagedPathComparer.Equals(candidate.Directory, location.Path));
+        if (fresh is null || !files.IsCurrent)
         {
             SetStatus("目录的声明信息已变化，未执行清理。");
             return;
@@ -599,14 +601,14 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
         IReadOnlyList<DeclaredTarget> currentTargets = await Task.Run(() => DeclaredExistingTargets(fresh));
         // A changed declaration cannot broaden an earlier confirmation, nor authorize deleting
         // a newer user file that appeared at the same path while the prompt was open.
-        targets = targets.Where(confirmed => currentTargets.Any(current =>
-                string.Equals(current.Path, confirmed.Path, ManagedFileService.PathComparison()) &&
+        DeclaredTarget[] targets = confirmedTargets.Where(confirmed => currentTargets.Any(current =>
+                ManagedPathComparer.Equals(current.Path, confirmed.Path) &&
                 current.Bytes == confirmed.Bytes && current.WriteUtcTicks == confirmed.WriteUtcTicks &&
                 current.Sha256 == confirmed.Sha256))
             .ToArray();
         try
         {
-            int deleted = await Task.Run(() => DeleteDeclaredTargets(targets, services.LifetimeToken));
+            int deleted = await Task.Run(() => DeleteDeclaredTargets(targets, files.LifetimeToken));
             await location.RefreshAsync();
             SetStatus($"已清理 {location.Name}（删除 {deleted} 个声明文件）。");
         }
@@ -623,9 +625,14 @@ public sealed partial class LocalFileManagementSettingsViewModel : SettingsSecti
     /// </summary>
     internal static IReadOnlyList<DeclaredTarget> DeclaredExistingTargets(ManagedInventoryGroup group)
     {
+        return DeclaredExistingTargets(HostServices.ProjectDeviceManagedFileGroup(group));
+    }
+
+    private static IReadOnlyList<DeclaredTarget> DeclaredExistingTargets(DeviceManagedFileGroup group)
+    {
         List<DeclaredTarget> targets = [];
-        HashSet<string> seen = new(ManagedFileService.PathComparer());
-        foreach (ManagedFileDownload file in group.Files)
+        HashSet<string> seen = new(ManagedPathComparer);
+        foreach (DeviceDeclaredFile file in group.Files)
         {
             string destination = Path.GetFullPath(file.DestinationPath);
             if (!seen.Add(destination) || !File.Exists(destination))
@@ -807,7 +814,7 @@ public sealed partial class ManagedLocationViewModel : ViewModelBase
         bool canDownload,
         bool canClear,
         ModelDownloadKind downloadKind = ModelDownloadKind.None,
-        ManagedInventoryGroup? group = null)
+        DeviceManagedFileGroup? group = null)
     {
         _parent = parent;
         Name = name;
@@ -828,7 +835,7 @@ public sealed partial class ManagedLocationViewModel : ViewModelBase
     public ModelDownloadKind DownloadKind { get; }
 
     /// <summary>The declared managed-file group backing this row; null for plain temp/work directories.</summary>
-    internal ManagedInventoryGroup? Group { get; }
+    internal DeviceManagedFileGroup? Group { get; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SizeDisplay))]
