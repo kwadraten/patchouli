@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.4.3
+
+发布：2026-12-07 · [GitHub Release](https://github.com/kwadraten/patchouli/releases/tag/0.4.3) · [提交记录](https://github.com/kwadraten/patchouli/compare/0.4.2...0.4.3)
+
+- 远程书库访问与分层收敛（#84）：统一通过用例级会话契约（本地 / 远端透传）驱动界面，移除 UI 对底层 Infrastructure / OCR / MCP / LLM 项目的直接引用。
+  - **服务端与客户端分离**：本机共享开关、端口、长期可轮换明文凭据（持久化于 `settings.json`）与自定义 TTL 短期凭据迁入「设置 → 书库 → 远程访问」；连接入口改为「书库 → 连接远程书库…」模态弹窗，默认优先一键 SSH 远程连接（不自动部署远端二进制），次选手动端点 + 凭据。
+  - **无头共享模式**：支持 `Patchouli.UI --headless --peer`（`--db`、`--peer-port`、`--peer-token`、`--peer-ttl-minutes`、`--peer-scope`、`--peer-print-ready`）。
+  - **统一 UI 与全量远端对齐**：合并为单一书库界面与右侧详情栏，远端完整接入集合树、标签云与增删改、题录新建/回收站/恢复/清空/去重合并、BibLaTeX 导出与文本导入、任务队列、OCR 预设与入队、CSL 引用复制、批量元数据补全、全文翻译入队及文档内全文检索；状态栏「变更：已订阅」仅在远端模式显示。
+- 远程交互体验与 PDF 翻页防抖：移除远程 Peer 过严的请求限流与并发上限，改为平滑排队等待，消除远程 PDF 快速翻页触发 HTTP 429 的问题；在「设置 → 外观 → 阅读」新增可配置的「翻页防抖（毫秒）」（默认 80ms，支持 0–1000ms，设为 0 关闭防抖），快速连续翻页时立即更新页码并取消前序挂起请求。
+- 启动时序修复：首次启动引导（`FirstRunPage`）尚未完成建库前不自动触发远程共享初始化，避免干扰新库引导流程。
+- Zotero Connector 与外部 Translation Server 基础兼容（#59 M1–M3 阶段）：在 23119 共享兼容监听器上支持 `/connector/ping`、`getSelectedCollection`、`saveItems`、`saveAttachment`（流式 PDF 附件暂存与校验）及本机/远端透传，并在「设置 → 引用兼容」提供 Zotero Connector 开关；同时内置外部 Translation Server 适配器。
+
 ## 0.4.2
 
 发布：2026-11-19 · [GitHub Release](https://github.com/kwadraten/patchouli/releases/tag/0.4.2) · [提交记录](https://github.com/kwadraten/patchouli/compare/0.4.1...0.4.2)
