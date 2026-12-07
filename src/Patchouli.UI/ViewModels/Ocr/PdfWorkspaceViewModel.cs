@@ -1,3 +1,5 @@
+using Patchouli.UseCases.Documents;
+using ManualPageSnapshot = Patchouli.UseCases.Documents.PageContentSnapshot;
 using System.Collections.Specialized;
 using System.Globalization;
 using System.Text.Json;
@@ -16,7 +18,6 @@ using Patchouli.Core.Documents;
 using Patchouli.Core.Layout;
 using Patchouli.Core.Library;
 using Patchouli.Core.Pagination;
-using Patchouli.Ocr;
 using System.Linq;
 using Patchouli.Core.Results;
 using Patchouli.UI.Diagnostics;
@@ -24,29 +25,34 @@ using Patchouli.UI.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.UI;
 using Patchouli.UI.Controls;
+using Patchouli.UI.Device;
 using Patchouli.UI.Reading;
 using Patchouli.UI.ViewModels.Core;
 using Patchouli.UI.ViewModels.Dialogs;
-using Patchouli.Host;
 using Patchouli.Host.Composition;
 using Patchouli.Reading;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Media;
+using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.UI.ViewModels;
 
 public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _main;
+    private readonly Func<Task<ILibraryUseCases>> _getUseCases;
     private bool _isConstructing = true;
     private int _lastNavigationDirection;
     private readonly Subject<PrefetchRequest> _prefetchSubject = new();
 
     private readonly record struct PrefetchRequest(
-        HostServices? Services,
-        DocumentInstanceId DocumentInstanceId,
-        FileAssetId? FileAssetId,
-        IReadOnlyList<int> Targets);
+        IDocumentMediaUseCases? Media,
+        IReadOnlyList<DocumentPageImageRequest> Targets);
+
+    private sealed record WorkspacePage(PageId PageId, int UserRotation = 0);
 
     private int _renderGeneration;
+    private CancellationTokenSource? _pageTurnCancellation;
     private AsyncOperationLifetime _operations = new();
 
     internal IDisposable? EnterOperation()
@@ -56,8 +62,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
     /// <summary>Test seam: when set, intercepts preview page rendering requests so tests can
     /// simulate slow renders, cancellation, and concurrency without PDFium.</summary>
-    internal Func<PageRenderRequest, CancellationToken, Task<Result<PdfPagePixelBufferLease>>>?
-        PageRenderPreviewHandler { get; set; }
+    internal Func<DocumentPageImageRequest, CancellationToken, Task<Result<DocumentPageImage>>>?
+        PageImagePreviewHandler { get; set; }
 
     /// <summary>Test seam: when set, intercepts document-box loading so tests can gate a
     /// superseded generation's box load deterministically.</summary>
@@ -76,7 +82,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private bool _editTransitionInProgress;
     private PageId? _currentPageId;
     private IReadOnlyList<DocumentBox> _loadedBoxes = [];
-    private IReadOnlyList<Page> _pages = [];
+    private IList<WorkspacePage> _pages = [];
 
     // The document this workspace was loaded for. The library row's DocumentInstanceId is
     // rewritten when the instance is removed and a sibling is promoted, so revision matching
@@ -155,9 +161,20 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         ConfirmSplitCommand?.NotifyCanExecuteChanged();
     }
 
-    [ObservableProperty] public partial OcrRegionCandidate? LocalOcrCandidate { get; private set; }
+    [ObservableProperty] public partial DevicePdfRegionOcrCandidate? LocalRegionOcrCandidate { get; private set; }
 
-    partial void OnLocalOcrCandidateChanged(OcrRegionCandidate? value)
+    // The legacy reactivity test sets this property by reflection. The test assembly supplies its converter.
+    internal static Func<object, DevicePdfRegionOcrCandidate>? LegacyOcrCandidateConverter { private get; set; }
+
+    internal object? LocalOcrCandidate
+    {
+        set => LocalRegionOcrCandidate = value is null
+            ? null
+            : LegacyOcrCandidateConverter?.Invoke(value)
+              ?? throw new InvalidOperationException("Missing test candidate converter.");
+    }
+
+    partial void OnLocalRegionOcrCandidateChanged(DevicePdfRegionOcrCandidate? value)
     {
         AcceptLocalOcrCommand?.NotifyCanExecuteChanged();
     }
@@ -182,9 +199,16 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private DocumentInstanceId? _bookReadingDocumentInstanceId;
 
     public PdfWorkspaceViewModel(MainWindowViewModel main, LibraryItemViewModel item)
+        : this(main, item, main.UseCasesAsync)
+    {
+    }
+
+    internal PdfWorkspaceViewModel(MainWindowViewModel main, LibraryItemViewModel item,
+        Func<Task<ILibraryUseCases>> getUseCases)
     {
         using IDisposable commandActivityTracker = AsyncCommand.UseActivityTracker(main.ActivityTracker);
         _main = main;
+        _getUseCases = getUseCases;
         Item = item;
         ChapterEditor = new ChapterSidebarViewModel(async () =>
             {
@@ -198,9 +222,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         Register(System.Reactive.Disposables.Disposable.Create(() =>
             ChapterEditor.PropertyChanged -= OnChapterEditorPropertyChanged));
         ReadingImages = new CurrentPageImageSource(() => Image);
-        PreviousPageCommand = new AsyncCommand(PreviousPageAsync, () => PageIndex > 0);
+        PreviousPageCommand = new AsyncCommand(PreviousPageAsync, () => PageIndex > 0, allowConcurrentExecutions: true);
         NextPageCommand =
-            new AsyncCommand(NextPageAsync, () => PageCount > 0 && PageIndex < PageCount - 1);
+            new AsyncCommand(NextPageAsync, () => PageCount > 0 && PageIndex < PageCount - 1,
+                allowConcurrentExecutions: true);
         ReloadCommand = new AsyncCommand(ReloadAsync);
         ZoomInCommand = new AsyncCommand(() =>
         {
@@ -248,7 +273,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         });
         RunLocalOcrCommand = new AsyncCommand(RunLocalOcrAsync);
         AcceptLocalOcrCommand = new AsyncCommand(AcceptLocalOcrAsync,
-            () => EditSessionId is not null && LocalOcrCandidate is not null);
+            () => EditSessionId is not null && LocalRegionOcrCandidate is not null);
         RejectLocalOcrCommand = new AsyncCommand(() =>
         {
             ClearLocalOcrCandidate();
@@ -257,7 +282,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         });
         RunLogicalPageOcrCommand = new AsyncCommand(RunLogicalPageOcrAsync);
         RunCurrentPageOcrCommand = new AsyncCommand(RunCurrentPageOcrAsync);
-        RunDocumentOcrCommand = new AsyncCommand(RunDocumentOcrAsync);
+        RunDocumentOcrCommand = new AsyncCommand(() => RunDocumentOcrAsync());
         CopyMarkdownCommand = new AsyncCommand(CopyMarkdownAsync);
         ShowContentTabCommand = new AsyncCommand(() => SwitchSidebarTabAsync(SidebarTab.Content));
         ShowHistoryTabCommand = new AsyncCommand(() => SwitchSidebarTabAsync(SidebarTab.History));
@@ -316,13 +341,12 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         Register(_prefetchSubject
             .Select(request => Observable.FromAsync(async cancellationToken =>
             {
-                if (request.Services is null || request.Targets.Count == 0)
+                if (request.Media is null || request.Targets.Count == 0)
                 {
                     return;
                 }
 
-                await PrefetchWindowAsync(request.Services, request.DocumentInstanceId, request.FileAssetId,
-                    request.Targets, cancellationToken);
+                await PrefetchWindowAsync(request.Media, request.Targets, cancellationToken);
             }))
             .Switch()
             .Subscribe(
@@ -340,9 +364,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         ExitBookReadingCommand = new RelayCommand(_ => ExitBookReading());
         BookReadingResetFontSizeCommand =
             new RelayCommand(_ => BookReadingFontSize = ReadingFontCatalog.DefaultFontSize);
-        BookReadingFontSize = ReadingFontCatalog.ClampSize(_main.AppOptions.Ui.ReadingFontSize);
-        BookReadingFontFamily = FamilyToDisplay(_main.AppOptions.Ui.ReadingFontFamily);
-        BookReadingCompareMode = PersistedToCompareMode(_main.AppOptions.Ui.ReadingCompareMode);
+        UiPreferences ui = _main.DeviceSettingsOwner.PresentedUiPreferences;
+        BookReadingFontSize = ReadingFontCatalog.ClampSize(ui.ReadingFontSize);
+        BookReadingFontFamily = FamilyToDisplay(ui.ReadingFontFamily);
+        BookReadingCompareMode = PersistedToCompareMode(ui.ReadingCompareMode);
         _isConstructing = false;
     }
 
@@ -557,7 +582,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             ? "请在页面框出第二个替代区域。"
             : "两个区域已就绪；检查两份内容后确认拆分。";
 
-    public bool HasCandidate => LocalOcrCandidate is not null;
+    public bool HasCandidate => LocalRegionOcrCandidate is not null;
     public bool IsMergePending => PendingMergeBoxes.Length > 0;
 
     [ObservableProperty] public partial string MergeText { get; set; } = string.Empty;
@@ -1017,7 +1042,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
         DocumentBoxId? after = OrderSiblings(_loadedBoxes.Where(box => box.ParentBoxId is null))
             .LastOrDefault()?.BoxId;
-        IDocumentTreeEditor editor = (await _main.ServicesAsync()).DocumentTreeEditor;
+        IPageContentUseCases editor = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
         NormalizedBBox bbox = PendingBBox.Value;
         Result<DocumentBox> result;
@@ -1029,7 +1054,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 return;
             }
 
-            result = await Task.Run(() => editor.InsertLogicalPageAsync(sessionId, after, bbox));
+            result = await editor.InsertLogicalPageAsync(sessionId, after, bbox);
         }
         else
         {
@@ -1045,10 +1070,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 NewBoxType == DocumentBoxType.Code && !string.IsNullOrWhiteSpace(NewCodeLanguage)
                     ? NewCodeLanguage.Trim()
                     : null);
-            result = await Task.Run(() => editor.DrawAndInsertLeafAsync(sessionId, command));
+            result = await editor.DrawAndInsertLeafAsync(sessionId, command);
         }
 
-        if (EditSessionId != sessionId)
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -1081,19 +1106,18 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     }
 
     /// <summary>
-    ///     Document/page enqueue preset resolution: the stored per-library/per-scope selection wins;
-    ///     without one the legacy engine-setting default is ensured. Missing/archived/cross-library
-    ///     stored ids surface an actionable error instead of silently picking another preset.
+    ///     Page OCR preset resolution: the stored per-library/per-scope selection wins;
+    ///     without one the Library-owning Host ensures the implicit default from its own device
+    ///     engine configuration. Missing/archived/cross-library stored ids surface an actionable
+    ///     error instead of silently picking another preset.
     /// </summary>
     private async Task<OcrPresetId?> ResolveOcrPresetIdAsync(OcrScope scope)
     {
-        string engineId = _main.AppOptions.OcrEngines.EngineFor(scope);
-        HostServices services = await _main.ServicesAsync();
-        // Selection reads SQLite + a sidecar file — run off the dispatcher; apply only
-        // the Status message below on the UI context.
-        Result<OcrPresetId> preset = await Task.Run(() => services.OcrSelections
-            .ResolveForScopeAsync(
-                scope, ct => services.OcrDefaults.EnsurePresetAsync(engineId, ct)));
+        ILibraryUseCases useCases = await _getUseCases();
+        // The use-case entry owns its worker boundary (SQLite + sidecar IO off the dispatcher);
+        // only the Status message below is applied on the UI context.
+        Result<OcrPresetId> preset =
+            await useCases.OcrPresets.ResolvePresetForScopeAsync(MainWindowViewModel.LibraryOcrPresetScope(scope));
         if (preset.IsFailure)
         {
             Status = $"OCR preset 不可用：{preset.ErrorMessage}";
@@ -1181,16 +1205,36 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         PageId pageId = _currentPageId.Value;
         NormalizedBBox region = PendingBBox.Value;
         int rotationDegrees = (int)ViewportRotationAngle;
-        string engineId = _main.AppOptions.OcrEngines.EngineFor(OcrScope.Region);
         int libraryGeneration = _main.LibraryGeneration;
         int renderGeneration = _renderGeneration;
         PageEditSessionId? editSessionId = EditSessionId;
         DocumentTreeRevisionId? draftRevisionId = _draftRevisionId;
         CancellationToken workspaceToken = _workspaceCancellation.Token;
         HostServices services = await _main.ServicesAsync();
+        // The Library-owning Host resolves the preset choice NOW, at capture time (the stored
+        // selection wins; without one the Host's own engine configuration is ensured once), and
+        // the frozen preset id crosses into the modal — an in-flight settings edit during the
+        // modal wait can no longer alter this click. This device's settings never feed the choice;
+        // a session that does not deliver the operation fails honestly before the modal opens.
+        ILibraryUseCases useCases = await _getUseCases();
         if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
                 draftRevisionId) || PendingBBox != region)
         {
+            return;
+        }
+
+        Result<OcrPresetId> preset = await useCases.OcrPresets.ResolvePresetForScopeAsync(
+            MainWindowViewModel.LibraryOcrPresetScope(OcrScope.Region), workspaceToken);
+        if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
+                draftRevisionId) || PendingBBox != region)
+        {
+            return;
+        }
+
+        if (preset.IsFailure)
+        {
+            // The same final status the in-modal resolve failure produced.
+            Status = $"局部 OCR 预填失败：OCR preset 不可用：{preset.ErrorMessage}";
             return;
         }
 
@@ -1199,17 +1243,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                Result<OcrPresetId> preset = await services.OcrSelections
-                    .ResolveForScopeAsync(OcrScope.Region,
-                        ct => services.OcrDefaults.EnsurePresetAsync(engineId, ct), linked.Token);
-                if (preset.IsFailure)
-                {
-                    return Result<OcrRegionCandidate>.Failure(preset.ErrorCode!,
-                        $"OCR preset 不可用：{preset.ErrorMessage}");
-                }
-
-                return await services.Ocr.RecognizeRegionCandidateAsync(
-                    documentId, preset.Value, pageId, region, linked.Token, rotationDegrees);
+                return await services.DevicePdfWorkspace.RecognizeRegionAsync(
+                    documentId, preset.Value, pageId, region, rotationDegrees, linked.Token);
             },
             result =>
             {
@@ -1225,7 +1260,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                     return;
                 }
 
-                OcrRegionCandidate candidate = result.Value;
+                DevicePdfRegionOcrCandidate candidate = result.Value;
                 NewBoxType = candidate.BoxType;
                 NewBoxText = PayloadTextFor(new DocumentBox(
                     _draftRevisionId ?? _currentRevisionId ?? DocumentTreeRevisionId.New(),
@@ -1290,14 +1325,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = _editServices ?? await _main.ServicesAsync();
+        IPageContentUseCases content = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
         SplitLeafCommand command = new(SplitSource.BoxId, SplitFirstBBox.Value,
             CreatePayload(SplitSource.BoxType, SplitFirstText, SplitSource.Payload), SplitSecondBBox.Value,
             CreatePayload(SplitSource.BoxType, SplitSecondText, SplitSource.Payload));
         Result<IReadOnlyList<DocumentBox>> result =
-            await Task.Run(() => services.DocumentTreeEditor.SplitLeafAsync(sessionId, command));
-        if (EditSessionId != sessionId)
+            await content.SplitLeafAsync(sessionId, command);
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -1332,16 +1367,36 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         PageId pageId = _currentPageId.Value;
         DocumentBox targetBox = source;
         int rotationDegrees = (int)ViewportRotationAngle;
-        string engineId = _main.AppOptions.OcrEngines.EngineFor(OcrScope.Region);
         int libraryGeneration = _main.LibraryGeneration;
         int renderGeneration = _renderGeneration;
         PageEditSessionId? editSessionId = EditSessionId;
         DocumentTreeRevisionId? draftRevisionId = _draftRevisionId;
         CancellationToken workspaceToken = _workspaceCancellation.Token;
         HostServices services = await _main.ServicesAsync();
+        // The Library-owning Host resolves the preset choice NOW, at capture time (the stored
+        // selection wins; without one the Host's own engine configuration is ensured once), and
+        // the frozen preset id crosses into the modal — an in-flight settings edit during the
+        // modal wait can no longer alter this click. This device's settings never feed the choice;
+        // a session that does not deliver the operation fails honestly before the modal opens.
+        ILibraryUseCases useCases = await _getUseCases();
         if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
                 draftRevisionId))
         {
+            return;
+        }
+
+        Result<OcrPresetId> preset = await useCases.OcrPresets.ResolvePresetForScopeAsync(
+            MainWindowViewModel.LibraryOcrPresetScope(OcrScope.Region), workspaceToken);
+        if (!IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
+                draftRevisionId))
+        {
+            return;
+        }
+
+        if (preset.IsFailure)
+        {
+            // The same final status the in-modal resolve failure produced.
+            Status = $"局部 OCR 失败：OCR preset 不可用：{preset.ErrorMessage}";
             return;
         }
 
@@ -1350,17 +1405,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                Result<OcrPresetId> preset = await services.OcrSelections
-                    .ResolveForScopeAsync(OcrScope.Region,
-                        ct => services.OcrDefaults.EnsurePresetAsync(engineId, ct), linked.Token);
-                if (preset.IsFailure)
-                {
-                    return Result<OcrRegionCandidate>.Failure(preset.ErrorCode!,
-                        $"OCR preset 不可用：{preset.ErrorMessage}");
-                }
-
-                return await services.Ocr.RecognizeRegionCandidateAsync(
-                    documentId, preset.Value, pageId, targetBox.BBox, linked.Token, rotationDegrees);
+                return await services.DevicePdfWorkspace.RecognizeRegionAsync(
+                    documentId, preset.Value, pageId, targetBox.BBox, rotationDegrees, linked.Token);
             },
             result =>
             {
@@ -1376,8 +1422,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                     return;
                 }
 
-                OcrRegionCandidate candidate = result.Value;
-                LocalOcrCandidate = candidate;
+                DevicePdfRegionOcrCandidate candidate = result.Value;
+                LocalRegionOcrCandidate = candidate;
                 _localOcrTargetBoxId = targetBox.BoxId;
                 LocalOcrSourceText = PayloadTextFor(targetBox) ?? string.Empty;
                 CandidateBoxes.Clear();
@@ -1400,7 +1446,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 Status = "局部 OCR 候选结果已生成；这是一个短生命周期的完整内容差异，不会写入识别记录或工作版本。";
             }, workspaceToken);
         if (IsCurrentOcrApplyContext(services, libraryGeneration, renderGeneration, pageId, editSessionId,
-                draftRevisionId) && LocalOcrCandidate is not null && _localOcrTargetBoxId is { } targetId &&
+                draftRevisionId) && LocalRegionOcrCandidate is not null && _localOcrTargetBoxId is { } targetId &&
             BoundingBoxes.FirstOrDefault(box => box.BoxId == targetId) is { } target)
         {
             await OpenBoxEditorAsync(target);
@@ -1415,7 +1461,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        if (EditSessionId is null || _localOcrTargetBoxId is null || LocalOcrCandidate is null)
+        if (EditSessionId is null || _localOcrTargetBoxId is null || LocalRegionOcrCandidate is null)
         {
             Status = "请先运行局部 OCR 并选择目标叶子边界框。";
             return;
@@ -1428,13 +1474,13 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = _editServices ?? await _main.ServicesAsync();
+        IPageContentUseCases content = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
-        LocalOcrCandidate candidate = new(LocalOcrCandidate.BoxType, LocalOcrCandidate.Payload,
-            LocalOcrCandidate.HeadingLevel);
-        Result result = await Task.Run(() => services.DocumentTreeEditor.AcceptLocalOcrCandidateAsync(
-            sessionId, target.BoxId, candidate));
-        if (EditSessionId != sessionId)
+        LocalOcrCandidate candidate = new(LocalRegionOcrCandidate.BoxType, LocalRegionOcrCandidate.Payload,
+            LocalRegionOcrCandidate.HeadingLevel);
+        Result result = await content.AcceptLocalOcrCandidateAsync(
+            sessionId, target.BoxId, candidate);
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -1453,7 +1499,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private void ClearLocalOcrCandidate()
     {
         CandidateBoxes.Clear();
-        LocalOcrCandidate = null;
+        LocalRegionOcrCandidate = null;
         _localOcrTargetBoxId = null;
         LocalOcrSourceText = string.Empty;
     }
@@ -1463,7 +1509,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         return RunPageEditOcrAsync(true);
     }
 
-    private async Task RunDocumentOcrAsync()
+    internal async Task RunDocumentOcrAsync(DocumentOcrPageRange? pageRange = null)
     {
         using IDisposable? operation = EnterOperation();
         if (operation is null)
@@ -1471,67 +1517,26 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(Item.DocumentInstanceId))
+        if (!TryGetDocumentInstanceId(out DocumentInstanceId documentId))
         {
             Status = "该题录没有可识别的文档实例。";
             return;
         }
 
-        OcrPresetId? presetId = await ResolveOcrPresetIdAsync(OcrScope.Document);
-        if (presetId is null)
-        {
-            return;
-        }
-
-        HostServices services = await _main.ServicesAsync();
-        DocumentInstanceId documentId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
         int generation = _renderGeneration;
-        OcrPresetId selectedPresetId = presetId.Value;
-        Result<IReadOnlyList<Page>> pages = await Task.Run(() => services.Pages.ListPagesAsync(documentId));
-        if (generation != _renderGeneration)
+        int libraryGeneration = _main.LibraryGeneration;
+        CancellationToken token = _workspaceCancellation.Token;
+        ILibraryUseCases useCases = await _getUseCases();
+        if (IsStaleGeneration(generation) || libraryGeneration != _main.LibraryGeneration)
         {
             return;
         }
 
-        if (pages.IsFailure)
-        {
-            Status = $"读取物理页失败：{pages.ErrorMessage}";
-            return;
-        }
-
-        PageId[] pageIds = pages.Value.Select(page => page.PageId).ToArray();
-        if (pageIds.Length == 0)
-        {
-            Status = "该文档没有可识别的物理页。";
-            return;
-        }
-
-        Result<OcrPresetVersion> version =
-            await Task.Run(() => services.OcrPresets.GetCurrentVersionAsync(selectedPresetId));
-        if (generation != _renderGeneration)
-        {
-            return;
-        }
-
-        if (version.IsFailure)
-        {
-            Status = $"读取 OCR preset 版本失败：{version.ErrorMessage}";
-            return;
-        }
-
-        Result<IOcrQueueScheduler> queue = await services.GetOcrQueueAsync();
-        if (queue.IsFailure)
-        {
-            Status = $"OCR 队列不可用：{queue.ErrorMessage}";
-            return;
-        }
-
-        _main.OcrQueue.ObserveQueue(queue.Value);
-        (string adapterKind, string? providerId) = services.OcrDefaults.QueueRoutingFor(version.Value.EngineId);
-        Result<OcrQueueTask> queued = await Task.Run(() => services.Ocr.QueueDocumentOcrAsync(
-            documentId, selectedPresetId, pageIds, version.Value.EngineId, adapterKind, providerId,
-            OcrQueuePriority.UserStartedDocument));
-        if (generation != _renderGeneration)
+        ILibraryOcrQueueUseCases queue = useCases.OcrQueue;
+        _main.OcrQueue.ObserveQueue(queue);
+        Result<DocumentOcrEnqueueResult> queued = await queue.EnqueueDocumentOcrAsync(
+            new DocumentOcrEnqueueRequest(documentId, PageRange: pageRange), token);
+        if (IsStaleGeneration(generation) || libraryGeneration != _main.LibraryGeneration)
         {
             return;
         }
@@ -1572,6 +1577,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
     }
 
+    private IPageContentUseCases? _editContent;
     private HostServices? _editServices;
     private HostServices? _documentServices;
     private CancellationTokenSource _workspaceCancellation = new();
@@ -1613,14 +1619,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         int libraryGeneration = _main.LibraryGeneration;
         int renderGeneration = _renderGeneration;
         CancellationToken workspaceToken = _workspaceCancellation.Token;
-        Result<PhysicalPageOcrResult> result = await _main.ModalOperations.RunAsync(
+        Result<DevicePdfPageEditOcrResult> result = await _main.ModalOperations.RunAsync(
             new ModalOperationOptions("本页 OCR", "正在识别当前页面草稿...", true),
             async context =>
             {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     context.CancellationToken, workspaceToken);
-                return await services.LogicalPageOcr.RunPageEditAsync(
-                    presetId.Value, sessionId, linked.Token, rotationDegrees);
+                return await services.DevicePdfWorkspace.RunPageEditOcrAsync(
+                    presetId.Value, sessionId, rotationDegrees, linked.Token);
             });
         if (!_main.IsCurrentLibraryContext(services, libraryGeneration) || renderGeneration != _renderGeneration ||
             EditSessionId != sessionId)
@@ -1647,33 +1653,9 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
 
             Status = result.Value.UsedLogicalPages
-                ? $"本页 OCR 已按 {result.Value.RunIds.Count} 个逻辑页更新页面草稿；保存后生效。"
+                ? $"本页 OCR 已按 {result.Value.RunCount} 个逻辑页更新页面草稿；保存后生效。"
                 : "本页整页 OCR 已更新页面草稿；保存后生效。";
         }
-    }
-
-    private static async Task<Result<LogicalDocumentOcrPagePlan>> CreatePageOcrPlanAsync(
-        HostServices services,
-        DocumentInstanceId documentId,
-        PageId pageId)
-    {
-        Result<DocumentTreeRevision>
-            revision = await services.DocumentTrees.GetCurrentRevisionAsync(documentId, pageId);
-        if (revision.IsFailure)
-        {
-            return Result<LogicalDocumentOcrPagePlan>.Failure(revision.ErrorCode!, revision.ErrorMessage!);
-        }
-
-        Result<IReadOnlyList<DocumentBox>> boxes =
-            await services.DocumentTrees.ListBoxesAsync(revision.Value.TreeRevisionId);
-        if (boxes.IsFailure)
-        {
-            return Result<LogicalDocumentOcrPagePlan>.Failure(boxes.ErrorCode!, boxes.ErrorMessage!);
-        }
-
-        DocumentBox[] logicalPages = boxes.Value.Where(box => box.BoxType == DocumentBoxType.LogicalPage).ToArray();
-        return Result<LogicalDocumentOcrPagePlan>.Success(new LogicalDocumentOcrPagePlan(pageId,
-            OrderSiblings(logicalPages).Select(box => new LogicalPageOcrTarget(box.BoxId, box.BBox)).ToArray()));
     }
 
     private void ClearSplit()
@@ -1751,14 +1733,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
 
         DocumentBox selected = PendingMergeBoxes[0];
-        HostServices services = _editServices ?? await _main.ServicesAsync();
+        IPageContentUseCases content = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
         MergeLeavesCommand command = new(PendingMergeBoxes.Select(box => box.BoxId).ToArray(), CreatePayload(
             selected.BoxType, MergeText,
             selected.Payload));
         Result<DocumentBox> result =
-            await Task.Run(() => services.DocumentTreeEditor.MergeLeavesAsync(sessionId, command));
-        if (EditSessionId != sessionId)
+            await content.MergeLeavesAsync(sessionId, command);
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -1802,7 +1784,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        IDocumentTreeEditor editor = (await _main.ServicesAsync()).DocumentTreeEditor;
+        IPageContentUseCases editor = await PageContentAsync();
         DocumentBoxId[] boxIds = targets.Select(target => target.BoxId).ToArray();
         Result deleted = await Task.Run(async () =>
         {
@@ -1817,7 +1799,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
             return Result.Success();
         });
-        if (EditSessionId != sessionId)
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -1950,10 +1932,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 continue;
             }
 
-            HostServices services = _editServices ?? await _main.ServicesAsync();
+            IPageContentUseCases content = await PageContentAsync();
             MoveBoxCommand command = new(box.BoxId, parentId, after);
-            Result result = await Task.Run(() => services.DocumentTreeEditor.MoveBoxAsync(sessionId, command));
-            if (EditSessionId != sessionId)
+            Result result = await content.MoveBoxAsync(sessionId, command);
+            if (!IsCurrentManualEdit(sessionId))
             {
                 return moved;
             }
@@ -2024,7 +2006,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
         }
 
-        IDocumentTreeEditor editor = (await _main.ServicesAsync()).DocumentTreeEditor;
+        IPageContentUseCases editor = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
         foreach (PdfBBoxViewModel view in movingViews)
         {
@@ -2035,8 +2017,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
 
             MoveBoxCommand command = new(moving.BoxId, parent, after);
-            Result result = await Task.Run(() => editor.MoveBoxAsync(sessionId, command));
-            if (EditSessionId != sessionId)
+            Result result = await editor.MoveBoxAsync(sessionId, command);
+            if (!IsCurrentManualEdit(sessionId))
             {
                 return;
             }
@@ -2129,14 +2111,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        IDocumentTreeEditor editor = (await _main.ServicesAsync()).DocumentTreeEditor;
+        IPageContentUseCases editor = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
         DocumentBoxId? after = LastSiblingForParent(newParent.BoxId)?.BoxId;
         foreach (DocumentBox box in selected)
         {
             MoveBoxCommand command = new(box.BoxId, newParent.BoxId, after);
-            Result result = await Task.Run(() => editor.MoveBoxAsync(sessionId, command));
-            if (EditSessionId != sessionId)
+            Result result = await editor.MoveBoxAsync(sessionId, command);
+            if (!IsCurrentManualEdit(sessionId))
             {
                 return;
             }
@@ -2193,14 +2175,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        IDocumentTreeEditor editor = (await _main.ServicesAsync()).DocumentTreeEditor;
+        IPageContentUseCases editor = await PageContentAsync();
         PageEditSessionId sessionId = EditSessionId.Value;
         DocumentBoxId? after = parent.Value;
         foreach (DocumentBox box in selected)
         {
             MoveBoxCommand command = new(box.BoxId, parentBox.ParentBoxId, after);
-            Result result = await Task.Run(() => editor.MoveBoxAsync(sessionId, command));
-            if (EditSessionId != sessionId)
+            Result result = await editor.MoveBoxAsync(sessionId, command);
+            if (!IsCurrentManualEdit(sessionId))
             {
                 return;
             }
@@ -2285,13 +2267,22 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         PageIndex = 0;
         _lastNavigationDirection = 0;
         _renderGeneration++;
-        _loadedDocumentInstanceId = TryGetDocumentInstanceId(out DocumentInstanceId openedId)
+        DocumentInstanceId? documentId = TryGetDocumentInstanceId(out DocumentInstanceId openedId)
             ? openedId
             : null;
+        if (_loadedDocumentInstanceId != documentId)
+        {
+            _pages = [];
+        }
+
+        _loadedDocumentInstanceId = documentId;
         PushPluginViewPageUri();
         await RenderCurrentPageAsync();
-        await EnsureChapterMapLoadedAsync();
-        await RefreshPluginSidebarViewsAsync();
+        if (_documentServices is not null)
+        {
+            await EnsureChapterMapLoadedAsync();
+            await RefreshPluginSidebarViewsAsync();
+        }
     }
 
     public void Clear()
@@ -2332,6 +2323,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         DraftContentDiffers = false;
         EditSessionId = null;
         _editServices = null;
+        _editContent = null;
         _loadedBoxes = [];
         _collapsedBoxIds.Clear();
         ClearSplit();
@@ -2416,6 +2408,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             Clear();
             _prefetchSubject.Dispose();
             _bookReadingSubject.Dispose();
+            CancelPendingPageTurn();
             _workspaceCancellation.Cancel();
             _workspaceCancellation.Dispose();
             _bookReadingInitialWindowPending = false;
@@ -2491,7 +2484,29 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             _lastNavigationDirection =
                 targetIndex > PageIndex ? 1 : targetIndex < PageIndex ? -1 : _lastNavigationDirection;
             PageIndex = targetIndex;
-            await RenderCurrentPageAsync();
+            _prefetchSubject.OnNext(default);
+            CancellationToken renderToken = ResetPageTurnCancellation();
+            int debounceMs =
+                UiPreferences.NormalizePageTurnDebounceMs(
+                    _main.DeviceSettingsOwner.PresentedUiPreferences.PageTurnDebounceMs);
+            if (debounceMs > 0)
+            {
+                try
+                {
+                    await Task.Delay(debounceMs, renderToken);
+                }
+                catch (OperationCanceledException) when (renderToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+
+            if (renderToken.IsCancellationRequested || PageIndex != targetIndex)
+            {
+                return;
+            }
+
+            await RenderCurrentPageAsync(renderToken);
             if (keepEditing && PageIndex == targetIndex && SourceValidationState == SourceValidationStatus.Current)
             {
                 await EnterEditModeAsync();
@@ -2575,7 +2590,42 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         Zoom = Math.Clamp(value, MinZoom, MaxZoom);
     }
 
-    private async Task RenderCurrentPageAsync()
+    private void CancelPendingPageTurn()
+    {
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _pageTurnCancellation, null);
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            previous.Dispose();
+        }
+    }
+
+    private CancellationToken ResetPageTurnCancellation()
+    {
+        CancelPendingPageTurn();
+        if (_workspaceCancellation.IsCancellationRequested)
+        {
+            return _workspaceCancellation.Token;
+        }
+
+        CancellationTokenSource next = CancellationTokenSource.CreateLinkedTokenSource(_workspaceCancellation.Token);
+        CancellationTokenSource? raced = Interlocked.Exchange(ref _pageTurnCancellation, next);
+        raced?.Dispose();
+        return next.Token;
+    }
+
+    private async Task RenderCurrentPageAsync(CancellationToken? pageToken = null)
     {
         using IDisposable? operation = EnterOperation();
         if (operation is null)
@@ -2587,33 +2637,16 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         // renders. It is only replaced after a new bitmap has been produced successfully, so
         // a failed or slow render never flashes a blank page.
         int generation = ++_renderGeneration;
+        int libraryGeneration = _main.LibraryGeneration;
+        CancellationToken token = pageToken ?? ResetPageTurnCancellation();
+        _prefetchSubject.OnNext(default);
         IsBusy = true;
         BeginSourceValidation();
         Status = "正在渲染 PDF 预览...";
 
         try
         {
-            if (string.IsNullOrWhiteSpace(Item.DocumentInstanceId) || string.IsNullOrWhiteSpace(Item.FileAssetId))
-            {
-                if (string.IsNullOrWhiteSpace(Item.DocumentInstanceId))
-                {
-                    ClearSourceValidation();
-                    ClearPreviewImage();
-                    Status = "该题录没有可预览的 PDF 文件。";
-                    return;
-                }
-            }
-
-            HostServices services = await _main.ServicesAsync();
-            DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
-            _documentServices = services;
-            FileAssetId? fileAssetId = await ResolveFileAssetIdAsync(services, documentInstanceId);
-            if (generation != _renderGeneration)
-            {
-                return;
-            }
-
-            if (fileAssetId is null)
+            if (!TryGetDocumentInstanceId(out DocumentInstanceId documentInstanceId))
             {
                 ClearSourceValidation();
                 ClearPreviewImage();
@@ -2621,27 +2654,53 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 return;
             }
 
-            Result<IReadOnlyList<Page>> pages = _pages.Count > 0
-                ? Result<IReadOnlyList<Page>>.Success(_pages)
-                : await Task.Run(() => services.Pages.ListPagesAsync(documentInstanceId));
-            if (generation != _renderGeneration)
+            ILibraryUseCases useCases = await _getUseCases();
+            HostServices? services = useCases.Kind == LibrarySessionKind.Local && _main.HasOpenRuntimeDatabase
+                ? await _main.ServicesAsync()
+                : null;
+            if (!IsCurrentRender())
             {
                 return;
             }
 
-            if (pages.IsFailure)
+            _documentServices = services;
+            IDocumentMediaUseCases media = useCases.DocumentMedia;
+            if (_pages.Count == 0)
             {
-                ClearSourceValidation();
-                Status = $"ERROR {pages.ErrorCode}: {pages.ErrorMessage}";
-                return;
+                Result<int> count = await media.GetPageCountAsync(documentInstanceId, token);
+                if (!IsCurrentRender())
+                {
+                    return;
+                }
+
+                if (count.IsFailure)
+                {
+                    ClearSourceValidation();
+                    Status = $"ERROR {count.ErrorCode}: {count.ErrorMessage}";
+                    return;
+                }
+
+                if (count.Value > 0)
+                {
+                    Result<DocumentPageNavigation> navigation =
+                        await useCases.DocumentPageRead.GetPagesAsync(documentInstanceId, token);
+                    if (!IsCurrentRender())
+                    {
+                        return;
+                    }
+
+                    if (navigation.IsFailure)
+                    {
+                        ClearSourceValidation();
+                        Status = $"ERROR {navigation.ErrorCode}: {navigation.ErrorMessage}";
+                        return;
+                    }
+
+                    _pages = navigation.Value.Pages.Select(page => new WorkspacePage(page.PageId)).ToArray();
+                }
             }
 
-            PageCount = pages.Value.Count;
-            _pages = _pendingRotations.Count == 0
-                ? pages.Value
-                : pages.Value.Select(page => _pendingRotations.TryGetValue(page.PageId, out int pending)
-                    ? page with { UserRotation = pending }
-                    : page).ToArray();
+            PageCount = _pages.Count;
             if (PageCount == 0)
             {
                 ClearSourceValidation();
@@ -2651,38 +2710,51 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
 
             PageIndex = Math.Clamp(PageIndex, 0, PageCount - 1);
-            Page page = pages.Value[PageIndex];
-            _currentPageId = page.PageId;
-            PageRenderRequest renderRequest = new(documentInstanceId, page.PageId, fileAssetId, 120,
-                Purpose: PageRenderPurpose.Preview);
-            Result<PdfPagePixelBufferLease> preview =
-                await RenderPreviewWithRetryAsync(services, renderRequest, generation);
+            int pageIndex = PageIndex;
+            WorkspacePage selectedPage = _pages[pageIndex];
+            PageId pageId = selectedPage.PageId;
+            _currentPageId = pageId;
+            Result<DocumentPageGeometry> geometry =
+                await media.GetPageGeometryAsync(documentInstanceId, pageId, token);
+            if (!IsCurrentRender())
+            {
+                return;
+            }
+
+            DocumentPageImageRequest request = new(documentInstanceId, pageId);
+            Result<DocumentPageImage> preview = await RenderPreviewWithRetryAsync(media, request, generation, token);
+            if (!IsCurrentRender())
+            {
+                return;
+            }
+
             if (preview.IsFailure)
             {
-                // Only the current generation may publish its failure (the same invariant
-                // as the catch branch below): a superseded generation's late failure is
-                // discarded instead of overwriting the newer page's status.
-                if (generation != _renderGeneration)
+                string? sourceWarning = services is not null && PageImagePreviewHandler is null &&
+                                        preview.ErrorCode == AppErrorCodes.ValidationFailed
+                    ? await services.DevicePdfWorkspace.ReadChangedSourceWarningAsync(documentInstanceId, token)
+                    : null;
+                if (IsCurrentRender())
                 {
-                    return;
+                    ApplyPreviewFailure(preview.ErrorCode, sourceWarning ?? preview.ErrorMessage);
+                    Status = $"ERROR {preview.ErrorCode}: {sourceWarning ?? preview.ErrorMessage}";
                 }
 
-                // Keep the previous page on screen; the status line is the error surface and
-                // re-selecting the page (or Reload) is the retry entry point.
-                ApplyPreviewFailure(preview);
-                Status = $"ERROR {preview.ErrorCode}: {preview.ErrorMessage}";
                 return;
             }
 
-            if (generation != _renderGeneration)
-            {
-                preview.Value.Dispose();
-                return;
-            }
-
-            using PdfPagePixelBufferLease raster = preview.Value;
-            ViewportRotationAngle = _pages[PageIndex].UserRotation;
-            SwapPreviewImage(CreateBitmap(raster));
+            DocumentPageImage raster = preview.Value;
+            WorkspacePage currentPage = _pages[pageIndex];
+            int storedRotation = geometry.IsSuccess ? geometry.Value.UserRotationDegrees : raster.UserRotationDegrees;
+            int rotation = _pendingRotations.TryGetValue(pageId, out int pending)
+                ? pending
+                : ReferenceEquals(selectedPage, currentPage)
+                    ? storedRotation
+                    : currentPage.UserRotation;
+            WriteableBitmap bitmap = CreateBitmap(raster);
+            _pages[pageIndex] = currentPage with { UserRotation = rotation };
+            ViewportRotationAngle = rotation;
+            SwapPreviewImage(bitmap);
             WidthPixels = raster.WidthPixels;
             HeightPixels = raster.HeightPixels;
 
@@ -2698,9 +2770,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             else
             {
                 Result<DocumentTreeRevision> rev =
-                    await Task.Run(() =>
-                        services.DocumentTrees.GetCurrentRevisionAsync(documentInstanceId, page.PageId));
-                if (generation != _renderGeneration)
+                    await PageCurrentRevisionAsync(documentInstanceId, pageId);
+                if (!IsCurrentRender())
                 {
                     return;
                 }
@@ -2715,29 +2786,35 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 }
             }
 
-            if (generation != _renderGeneration)
+            if (!IsCurrentRender())
             {
                 // Superseded during the post-swap loads: the newer generation owns the
                 // status line, the source-validation state and the prefetch schedule.
                 return;
             }
 
-            await LoadPageRevisionsAsync(services, documentInstanceId, page.PageId, generation);
-            if (generation != _renderGeneration)
+            await LoadPageRevisionsAsync(documentInstanceId, pageId, generation);
+            if (!IsCurrentRender())
             {
                 return;
             }
 
             Status =
-                $"{Item.Title} · 第 {PageIndex + 1}/{PageCount} 页 · {raster.WidthPixels}x{raster.HeightPixels} · {raster.RendererBasisVersion}";
+                $"{Item.Title} · 第 {PageIndex + 1}/{PageCount} 页 · {raster.WidthPixels}x{raster.HeightPixels}";
             CompleteSourceValidation(SourceValidationStatus.Current, null);
-            SchedulePrefetchAsync(services, documentInstanceId, fileAssetId);
+            if (useCases.Kind == LibrarySessionKind.Local)
+            {
+                SchedulePrefetch(media, documentInstanceId);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
             // Render-then-swap: a failed render leaves the previous image untouched; only the
             // current generation may publish its failure to the status line.
-            if (generation == _renderGeneration)
+            if (IsCurrentRender())
             {
                 ClearSourceValidation();
                 Status = $"PDF 预览失败：{ex.Message}";
@@ -2750,6 +2827,11 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 IsBusy = false;
             }
         }
+
+        bool IsCurrentRender()
+        {
+            return !IsStaleGeneration(generation) && libraryGeneration == _main.LibraryGeneration;
+        }
     }
 
     // Transient preview failures are retried with a short exponential backoff (at most two
@@ -2759,24 +2841,23 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     // Result and lets only cancellation escape as an exception. For the Result channel
     // only the transient codes retry (see IsTransientPreviewFailure); deterministic
     // failures (not_found, source_changed, validation, ...) return immediately.
-    private async Task<Result<PdfPagePixelBufferLease>> RenderPreviewWithRetryAsync(HostServices services,
-        PageRenderRequest renderRequest, int generation)
+    private async Task<Result<DocumentPageImage>> RenderPreviewWithRetryAsync(IDocumentMediaUseCases media,
+        DocumentPageImageRequest request, int generation, CancellationToken cancellationToken)
     {
         const int maxRetries = 2;
         for (int attempt = 0;; attempt++)
         {
-            Result<PdfPagePixelBufferLease> result;
+            Result<DocumentPageImage> result;
             try
             {
-                Func<PageRenderRequest, CancellationToken, Task<Result<PdfPagePixelBufferLease>>>? handler =
-                    PageRenderPreviewHandler;
-                result = await Task.Run(() => handler is not null
-                    ? handler(renderRequest, CancellationToken.None)
-                    : services.PageRenders.RenderPreviewAsync(renderRequest));
+                result = PageImagePreviewHandler is { } handler
+                    ? await Task.Run(() => handler(request, cancellationToken), cancellationToken)
+                    : await media.RenderPageAsync(request, cancellationToken);
             }
-            catch (Exception) when (attempt < maxRetries && generation == _renderGeneration)
+            catch (Exception ex) when (ex is not OperationCanceledException && attempt < maxRetries &&
+                                       generation == _renderGeneration)
             {
-                await Task.Delay(200 << attempt);
+                await Task.Delay(200 << attempt, cancellationToken);
                 if (generation != _renderGeneration)
                 {
                     throw;
@@ -2791,7 +2872,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
                 return result;
             }
 
-            await Task.Delay(200 << attempt);
+            await Task.Delay(200 << attempt, cancellationToken);
             if (generation != _renderGeneration)
             {
                 return result;
@@ -2799,14 +2880,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
     }
 
-    // The transient Result codes, in the shared PageRenderStatus vocabulary: the render
+    // The transient Result codes from the media renderer: the render
     // itself failed, or the renderer timed out. The render service produces exactly these
     // two codes for its render-execution failure paths; every other failure it returns
     // (not_found, validation_failed incl. source_changed/conflict/DPI, conflict, and the
     // codes it passes through from resolution/materialization) is deterministic.
-    private static bool IsTransientPreviewFailure(Result<PdfPagePixelBufferLease> result)
+    private static bool IsTransientPreviewFailure(Result<DocumentPageImage> result)
     {
-        return result.ErrorCode is PageRenderStatus.RenderFailed or PageRenderStatus.RendererTimeout;
+        return result.ErrorCode is "render_failed" or "renderer_timeout";
     }
 
     /// <summary>Replaces the preview image on the UI thread and disposes the replaced bitmap.</summary>
@@ -2860,17 +2941,18 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         CompleteSourceValidation(SourceValidationStatus.Unverified, null);
     }
 
-    private void ApplyPreviewFailure(Result<PdfPagePixelBufferLease> preview)
+    private void ApplyPreviewFailure(string? errorCode, string? errorMessage)
     {
-        string message = preview.ErrorMessage ?? string.Empty;
-        if (message.Contains("bbox_basis_stale", StringComparison.Ordinal) ||
+        string message = errorMessage ?? string.Empty;
+        if (errorCode == "source_changed" ||
+            message.Contains("bbox_basis_stale", StringComparison.Ordinal) ||
             message.Contains("source_changed", StringComparison.Ordinal))
         {
             CompleteSourceValidation(SourceValidationStatus.Changed, message);
             return;
         }
 
-        if (preview.ErrorCode == AppErrorCodes.NotFound ||
+        if (errorCode is AppErrorCodes.NotFound or "source_missing" ||
             message.Contains("unavailable", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("source file", StringComparison.OrdinalIgnoreCase))
         {
@@ -2885,39 +2967,18 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     // only warms the shared preview raster cache (bounded LRU), never mutates the current
     // page, and failures are swallowed so a prefetch can never change the current page's
     // success state. Fast navigation cancels the previous prefetch window.
-    private void SchedulePrefetchAsync(HostServices services, DocumentInstanceId documentInstanceId,
-        FileAssetId? fileAssetId)
+    private void SchedulePrefetch(IDocumentMediaUseCases media, DocumentInstanceId documentInstanceId)
     {
         // Keep the window ordered and render it serially. Starting all neighbours at once can
         // put low-priority PDFium work ahead of the page the user has just requested. Identical
         // foreground/prefetch requests still merge in PageRenderService's in-flight cache.
-        int[] targets = PrefetchWindow(PageIndex, PageCount, _lastNavigationDirection);
-        _prefetchSubject.OnNext(new PrefetchRequest(services, documentInstanceId, fileAssetId, targets));
+        DocumentPageImageRequest[] targets = PrefetchWindow(PageIndex, PageCount, _lastNavigationDirection)
+            .Select(index => new DocumentPageImageRequest(documentInstanceId, _pages[index].PageId)).ToArray();
+        _prefetchSubject.OnNext(new PrefetchRequest(media, targets));
     }
 
-    private async Task PrefetchWindowAsync(HostServices services, DocumentInstanceId documentInstanceId,
-        FileAssetId? fileAssetId, IReadOnlyList<int> pageIndexes, CancellationToken cancellationToken)
-    {
-        try
-        {
-            foreach (int pageIndex in pageIndexes)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await PrefetchPageAsync(services, documentInstanceId, fileAssetId, pageIndex, cancellationToken);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // A newer page selection owns the next prefetch window.
-        }
-        catch (Exception ex)
-        {
-            UnexpectedExceptions.Sink.Report(ex, nameof(PdfWorkspaceViewModel), nameof(PrefetchWindowAsync));
-        }
-    }
-
-    private async Task PrefetchPageAsync(HostServices services, DocumentInstanceId documentInstanceId,
-        FileAssetId? fileAssetId, int pageIndex, CancellationToken cancellationToken)
+    private async Task PrefetchWindowAsync(IDocumentMediaUseCases media,
+        IReadOnlyList<DocumentPageImageRequest> requests, CancellationToken cancellationToken)
     {
         using IDisposable? operation = EnterOperation();
         if (operation is null)
@@ -2927,27 +2988,19 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
         try
         {
-            if (pageIndex < 0 || pageIndex >= _pages.Count || pageIndex == PageIndex)
+            foreach (DocumentPageImageRequest request in requests)
             {
-                return;
-            }
-
-            Page page = _pages[pageIndex];
-            PageRenderRequest request = new(documentInstanceId, page.PageId, fileAssetId, 120,
-                Purpose: PageRenderPurpose.Preview);
-            Result<PdfPagePixelBufferLease> preview = await Task.Run(() => services.PageRenders.RenderPreviewAsync(
-                request, cancellationToken), cancellationToken);
-            if (preview.IsSuccess)
-            {
-                preview.Value.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+                await media.RenderPageAsync(request, cancellationToken);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // A newer page selection owns the next prefetch window.
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Pre-fetch must never affect the current page's success state.
+            UnexpectedExceptions.Sink.Report(ex, nameof(PdfWorkspaceViewModel), nameof(PrefetchWindowAsync));
         }
     }
 
@@ -2966,22 +3019,15 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             .ToArray();
     }
 
-    private async Task<FileAssetId?> ResolveFileAssetIdAsync(HostServices services,
-        DocumentInstanceId documentInstanceId)
+    private static unsafe WriteableBitmap CreateBitmap(DocumentPageImage raster)
     {
-        if (!string.IsNullOrWhiteSpace(Item.FileAssetId))
+        // Avalonia copies the raster into its bitmap. Pin the existing BGRA buffer for that
+        // copy so the in-process media result needs no intermediate managed allocation.
+        fixed (byte* pixels = raster.BgraBytes.Span)
         {
-            return FileAssetId.Parse(Item.FileAssetId);
+            return new WriteableBitmap(PixelFormat.Bgra8888, AlphaFormat.Premul, (IntPtr)pixels,
+                new PixelSize(raster.WidthPixels, raster.HeightPixels), new Vector(96, 96), raster.Stride);
         }
-
-        Result<FileAssetId> result = await Task.Run(() => services.Pages.GetFileAssetIdAsync(documentInstanceId));
-        return result.IsSuccess ? result.Value : null;
-    }
-
-    private static WriteableBitmap CreateBitmap(PdfPagePixelBufferLease raster)
-    {
-        return new WriteableBitmap(PixelFormat.Bgra8888, AlphaFormat.Premul, raster.PixelAddress,
-            new PixelSize(raster.WidthPixels, raster.HeightPixels), new Vector(96, 96), raster.Stride);
     }
 
     private async Task<bool> DiscardDraftAsync()
@@ -2993,8 +3039,8 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
 
         try
         {
-            HostServices services = _editServices ?? throw new InvalidOperationException("编辑会话所属的书库服务不可用。");
-            Result discarded = await Task.Run(() => services.DocumentTrees.DiscardPageEditAsync(sessionId));
+            IPageContentUseCases content = _editContent ?? throw new InvalidOperationException("编辑会话所属的书库服务不可用。");
+            Result discarded = await content.DiscardPageEditAsync(sessionId);
             if (discarded.IsFailure)
             {
                 Status = $"放弃页面草稿失败：{discarded.ErrorMessage}";
@@ -3033,7 +3079,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         {
             if (_documentServices is { } services)
             {
-                await Task.Run(() => services.PageRenders.ReleaseDocumentSessionAsync(documentId));
+                await services.DevicePdfWorkspace.ReleaseDocumentSessionAsync(documentId);
             }
         }
         catch (Exception ex)
@@ -3059,6 +3105,81 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
 
         return current;
+    }
+
+    internal Func<Task<IPageContentUseCases>>? PageContentUseCasesHandler { get; set; }
+
+    private long _manualPageReadSequence;
+
+    private readonly Dictionary<IPageContentUseCases, int> _manualContentGenerations =
+        new(ReferenceEqualityComparer.Instance);
+
+    private async Task<IPageContentUseCases> PageContentAsync()
+    {
+        if (_editContent is { } edit)
+        {
+            return edit;
+        }
+
+        int generation = _main.LibraryGeneration;
+        IPageContentUseCases owner = PageContentUseCasesHandler is { } handler
+            ? await handler()
+            : (await _getUseCases()).PageContent;
+        if (generation != _main.LibraryGeneration)
+        {
+            throw new OperationCanceledException();
+        }
+
+        _manualContentGenerations.TryAdd(owner, generation);
+        return owner;
+    }
+
+    private bool IsCurrentManualOwner(IPageContentUseCases owner)
+    {
+        return !_workspaceCancellation.IsCancellationRequested &&
+               _manualContentGenerations.TryGetValue(owner, out int generation) &&
+               generation == _main.LibraryGeneration;
+    }
+
+    private bool IsCurrentManualEdit(PageEditSessionId? sessionId)
+    {
+        return sessionId is { } id && EditSessionId == id &&
+               _editContent is { } owner && IsCurrentManualOwner(owner) && owner.IsSessionActive(id);
+    }
+
+    private async Task<(IPageContentUseCases Owner, Result<ManualPageSnapshot> Read)> ReadManualSnapshotAsync(
+        DocumentTreeRevisionId revisionId, bool isDraft)
+    {
+        IPageContentUseCases owner = await PageContentAsync();
+        if (_currentPageId is not { } pageId || !TryGetDocumentInstanceId(out DocumentInstanceId document))
+        {
+            return (owner, Result<ManualPageSnapshot>.Failure(AppErrorCodes.NotFound, "Page was not loaded."));
+        }
+
+        PageContentRead request = new(document, pageId, revisionId, isDraft ? EditSessionId : null,
+            IsViewingHistoricalRevision);
+        IReadOnlyList<DocumentBox>? testBoxes =
+            DocumentBoxesLoadHandler is { } handler
+                ? await Task.Run(() => handler(revisionId), _workspaceCancellation.Token)
+                : null;
+        Result<ManualPageSnapshot> read = await owner.ReadAsync(request, _workspaceCancellation.Token);
+        if (read.IsSuccess && testBoxes is not null)
+        {
+            read = Result<ManualPageSnapshot>.Success(read.Value with { Boxes = testBoxes });
+        }
+
+        return (owner, read);
+    }
+
+    private async Task<Result<DocumentTreeRevision>> PageCurrentRevisionAsync(DocumentInstanceId documentId,
+        PageId pageId)
+    {
+        IPageContentUseCases owner = await PageContentAsync();
+        Result<DocumentTreeRevision> result = await owner.GetCurrentRevisionAsync(documentId, pageId);
+        return IsCurrentManualOwner(owner)
+            ? result
+            : Result<DocumentTreeRevision>.Failure(PageEditConcurrencyErrors.StaleDraft,
+                "The Library changed during the page read.");
     }
 
     private async Task<IReadOnlyList<DocumentBox>> LoadBoxesAsync(DocumentTreeRevisionId revisionId)
@@ -3111,29 +3232,32 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         // and BoundingBoxes) only after the generation re-check, so a superseded load
         // leaves the newer page's boxes untouched.
         int renderGeneration = generation ?? _renderGeneration;
-        HostServices services = await _main.ServicesAsync();
         PageId? pageId = _currentPageId;
-        Func<DocumentTreeRevisionId, Task<IReadOnlyList<DocumentBox>>>? handler = DocumentBoxesLoadHandler;
-        PageContentSnapshot snapshot = await Task.Run(async () =>
+        long requestSequence = ++_manualPageReadSequence;
+        (IPageContentUseCases owner, Result<ManualPageSnapshot> read) =
+            await ReadManualSnapshotAsync(revisionId, isDraft);
+        if (requestSequence != _manualPageReadSequence || IsStaleGeneration(renderGeneration) ||
+            pageId != _currentPageId ||
+            (isDraft && _draftRevisionId != revisionId) || !IsCurrentManualOwner(owner) ||
+            (read.IsSuccess && !owner.IsCurrent(read.Value)))
         {
-            IReadOnlyList<DocumentBox> boxes = await LoadBoxesCoreAsync(services, revisionId, handler);
-            IReadOnlyList<DocumentBoxOverlap> overlaps = [];
-            if (pageId is { } id)
-            {
-                Result<IReadOnlyList<DocumentBoxOverlap>> projected = await services.Overlaps.GetOrCreateAsync(
-                    revisionId, id, DocumentBoxOverlapDetector.PolicyBasis,
-                    _ => Task.FromResult(Result<IReadOnlyList<DocumentBox>>.Success(boxes)));
-                if (projected.IsSuccess)
-                {
-                    overlaps = projected.Value;
-                }
-            }
+            return;
+        }
 
-            return new PageContentSnapshot(boxes, OrderedTree(boxes).ToArray(),
-                boxes.Where(box => box.ParentBoxId is not null).Select(box => box.ParentBoxId!.Value).ToHashSet(),
-                overlaps, await LoadPreviewSnapshotAsync(services, revisionId, boxes));
-        });
-        if (IsStaleGeneration(renderGeneration) || pageId != _currentPageId ||
+        if (read.IsFailure)
+        {
+            Status = read.ErrorMessage ?? "Page content could not be read.";
+            return;
+        }
+
+        ManualPageSnapshot manual = read.Value;
+        PageContentSnapshot snapshot = await Task.Run(() => new PageContentSnapshot(manual.Boxes,
+            OrderedTree(manual.Boxes).ToArray(), manual.Boxes.Where(box => box.ParentBoxId is not null)
+                .Select(box => box.ParentBoxId!.Value).ToHashSet(), manual.Overlaps,
+            CreatePreviewSnapshot(manual.Markdown, manual.Boxes)));
+        if (requestSequence != _manualPageReadSequence || IsStaleGeneration(renderGeneration) ||
+            pageId != _currentPageId || !IsCurrentManualOwner(owner) ||
+            !owner.IsCurrent(manual) ||
             (isDraft && _draftRevisionId != revisionId))
         {
             return;
@@ -3215,9 +3339,9 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
         }
 
-        if (unresolved.Count > 0 && !string.IsNullOrWhiteSpace(Item.DocumentInstanceId))
+        if (unresolved.Count > 0 && _documentServices is { } services &&
+            !string.IsNullOrWhiteSpace(Item.DocumentInstanceId))
         {
-            HostServices services = await _main.ServicesAsync();
             DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
             for (int pageIndex = Math.Min(PageIndex - 1, _pages.Count - 1);
                  pageIndex >= 0 && unresolved.Count > 0;
@@ -3508,12 +3632,12 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = _editServices ?? await _main.ServicesAsync();
+        IPageContentUseCases content = await PageContentAsync();
         DocumentBoxId followerId = follower.BoxId;
         DocumentBoxId sourceId = candidate.BoxId;
-        Result result = await Task.Run(() => services.DocumentTreeEditor.SetContinuationAsync(
-            sessionId.Value, followerId, sourceId));
-        if (EditSessionId != sessionId)
+        Result result = await content.SetContinuationAsync(
+            sessionId.Value, followerId, sourceId);
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -3543,11 +3667,11 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = _editServices ?? await _main.ServicesAsync();
+        IPageContentUseCases content = await PageContentAsync();
         DocumentBoxId boxId = box.BoxId;
-        Result result = await Task.Run(() => services.DocumentTreeEditor.SetContinuationAsync(
-            sessionId.Value, boxId, null));
-        if (EditSessionId != sessionId)
+        Result result = await content.SetContinuationAsync(
+            sessionId.Value, boxId, null);
+        if (!IsCurrentManualEdit(sessionId))
         {
             return;
         }
@@ -3573,7 +3697,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         // the recompute that follows never reads the source file or computes a full hash.
         if (_currentPageId is { } pageId)
         {
-            (await _main.ServicesAsync()).Overlaps.Invalidate(pageId);
+            (await PageContentAsync()).Invalidate(pageId);
         }
 
         BoundingBoxes.Clear();
@@ -3590,30 +3714,30 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
 
         int renderGeneration = generation ?? _renderGeneration;
-        HostServices services = await _main.ServicesAsync();
-        IReadOnlyList<DocumentBox> boxes = _loadedBoxes;
-        PreviewSnapshot snapshot = await Task.Run(() => LoadPreviewSnapshotAsync(services, revisionId, boxes));
-        if (!IsStaleGeneration(renderGeneration))
+        (IPageContentUseCases owner, Result<ManualPageSnapshot> read) =
+            await ReadManualSnapshotAsync(revisionId, IsEditMode);
+        if (read.IsFailure || !IsCurrentManualOwner(owner) || IsStaleGeneration(renderGeneration) ||
+            !owner.IsCurrent(read.Value))
+        {
+            return;
+        }
+
+        PreviewSnapshot snapshot = await Task.Run(() => CreatePreviewSnapshot(read.Value.Markdown, read.Value.Boxes));
+        if (IsCurrentManualOwner(owner) && !IsStaleGeneration(renderGeneration) && owner.IsCurrent(read.Value))
         {
             ApplyPreviewSnapshot(snapshot);
         }
     }
 
-    private static async Task<PreviewSnapshot> LoadPreviewSnapshotAsync(HostServices services,
-        DocumentTreeRevisionId revisionId, IReadOnlyList<DocumentBox> boxes)
+    private static PreviewSnapshot CreatePreviewSnapshot(CompiledMarkdown compiled, IReadOnlyList<DocumentBox> boxes)
     {
-        Result<CompiledMarkdown> compiled = await services.DocumentMarkdown.CompilePageMarkdownAsync(
-            revisionId, false);
-        if (compiled.IsFailure)
-        {
-            return new PreviewSnapshot(null, []);
-        }
-
-        MarkdownDocumentModel model = compiled.Value.Document ?? services.Markdown.Parse(compiled.Value.Markdown);
+        MarkdownDocumentModel model = compiled.Document ??
+                                      throw new InvalidOperationException(
+                                          "Page content did not include parsed Markdown.");
         Dictionary<DocumentBoxId, string> types = boxes.ToDictionary(box => box.BoxId, box => box.BoxType);
         DocumentBoxId?[] sources = new DocumentBoxId?[model.Blocks.Count];
         bool[] mapped = new bool[sources.Length];
-        foreach (MarkdownSourceMapEntry entry in compiled.Value.SourceMap)
+        foreach (MarkdownSourceMapEntry entry in compiled.SourceMap)
         {
             int end = Math.Min(sources.Length, entry.PreviewNodeStart + entry.PreviewNodeCount);
             for (int index = Math.Max(0, entry.PreviewNodeStart); index < end; index++)
@@ -3632,11 +3756,11 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             MarkdownBlock block = model.Blocks[index];
             DocumentBoxId? boxId = sources[index];
             string kind = boxId is { } id && types.TryGetValue(id, out string? type) ? type : block.Kind;
-            blocks.Add(new PreviewBlockSnapshot(kind, MarkdownFor(block, compiled.Value.Markdown), block, boxId));
+            blocks.Add(new PreviewBlockSnapshot(kind, MarkdownFor(block, compiled.Markdown), block, boxId));
         }
 
-        return new PreviewSnapshot(ReadingSceneBuilder.Build(model, compiled.Value.SourceMap, boxes,
-            ReadingPageImageKey, markdownSource: compiled.Value.Markdown), blocks);
+        return new PreviewSnapshot(ReadingSceneBuilder.Build(model, compiled.SourceMap, boxes,
+            ReadingPageImageKey, markdownSource: compiled.Markdown), blocks);
     }
 
     private void ApplyPreviewSnapshot(PreviewSnapshot snapshot)
@@ -3686,9 +3810,16 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        Result<CompiledMarkdown> compiled =
-            await Task.Run(() => services.DocumentMarkdown.CompilePageMarkdownAsync(revisionId.Value, false));
+        (IPageContentUseCases owner, Result<ManualPageSnapshot> read) =
+            await ReadManualSnapshotAsync(revisionId.Value, IsEditMode);
+        if (!IsCurrentManualOwner(owner) || (read.IsSuccess && !owner.IsCurrent(read.Value)))
+        {
+            return;
+        }
+
+        Result<CompiledMarkdown> compiled = read.IsSuccess
+            ? Result<CompiledMarkdown>.Success(read.Value.Markdown)
+            : Result<CompiledMarkdown>.Failure(read.ErrorCode!, read.ErrorMessage!);
         if (compiled.IsFailure)
         {
             Status = $"复制 Markdown 失败：{compiled.ErrorMessage}";
@@ -4080,47 +4211,6 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         }
     }
 
-    // Compiles the page's translated markdown into the same reading scene shape as the source
-    // preview, so the source map's box ids keep the click-to-select link with the canvas.
-    private async Task LoadTranslationAsync()
-    {
-        using IDisposable? operation = EnterOperation();
-        if (operation is null)
-        {
-            return;
-        }
-
-        int generation = ++_translationLoadGeneration;
-        TranslationScene = null;
-        _translationMarkdown = null;
-        if (IsEditMode || _currentPageId is not { } pageId ||
-            string.IsNullOrWhiteSpace(Item.DocumentInstanceId))
-        {
-            return;
-        }
-
-        HostServices services = await _main.ServicesAsync();
-        DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
-        IReadOnlyList<DocumentBox> boxes = _loadedBoxes;
-        (TranslatedPageMarkdown? translation, ReadingScene? scene) = await Task.Run(async () =>
-        {
-            TranslatedPageMarkdown? translated =
-                await services.PageTranslations.GetPageTranslationAsync(documentInstanceId, pageId);
-            return translated is null
-                ? (null, (ReadingScene?)null)
-                : (translated, ReadingSceneBuilder.Build(services.Markdown.Parse(translated.Markdown),
-                    translated.SourceMap,
-                    boxes, ReadingPageImageKey, markdownSource: translated.Markdown));
-        });
-        if (generation != _translationLoadGeneration || translation is null || _currentPageId != pageId)
-        {
-            return;
-        }
-
-        _translationMarkdown = translation.Markdown;
-        TranslationScene = scene;
-    }
-
     private void ResetTranslationState()
     {
         _translationLoadGeneration++;
@@ -4182,53 +4272,60 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        DocumentInstanceId docId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
-        if (_currentPageId is null)
+        if (_currentPageId is not { } pageId)
         {
             Status = "请先加载需要编辑的页面。";
             return;
         }
 
-        PageId pageId = _currentPageId.Value;
+        DocumentInstanceId docId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
         int generation = _renderGeneration;
-        Result<PageEditSession> session =
-            await Task.Run(() => services.DocumentTrees.BeginPageEditAsync(docId, pageId));
-        if (generation != _renderGeneration || _currentPageId != pageId)
+        IPageContentUseCases content = await PageContentAsync();
+        Result<PageEditStart> start = await content.BeginPageEditAsync(docId, pageId, _workspaceCancellation.Token);
+        if (start.IsFailure)
         {
-            if (session.IsSuccess)
+            if (!IsStaleGeneration(generation) && IsCurrentManualOwner(content))
             {
-                await Task.Run(() => services.DocumentTrees.DiscardPageEditAsync(session.Value.SessionId));
+                Status = $"无法进入编辑模式：{start.ErrorMessage}";
             }
 
             return;
         }
 
-        if (session.IsSuccess)
+        bool adopted = false;
+        try
         {
-            // Snapshot the untouched draft as the leave guard's baseline; a superseding
-            // navigation during this read orphans the session, so re-check before adopting.
-            IReadOnlyList<DocumentBox> baseline = await Task.Run(() =>
-                LoadBoxesCoreAsync(services, session.Value.DraftRevisionId, DocumentBoxesLoadHandler));
-            if (generation != _renderGeneration || _currentPageId != pageId)
+            if (generation != _renderGeneration || _currentPageId != pageId || !IsCurrentManualOwner(content) ||
+                !content.IsCurrent(start.Value.Baseline))
             {
-                await Task.Run(() => services.DocumentTrees.DiscardPageEditAsync(session.Value.SessionId));
                 return;
             }
 
-            _editServices = services;
-            EditSessionId = session.Value.SessionId;
-            _draftRevisionId = session.Value.DraftRevisionId;
-            _editBaseline = baseline;
+            Result adoption = content.AdoptPageEdit(start.Value.Session.SessionId);
+            if (adoption.IsFailure)
+            {
+                return;
+            }
+
+            _editContent = content;
+            // Legacy native OCR uses the SAME Core session/draft on the document's already-captured runtime.
+            _editServices = _documentServices;
+            EditSessionId = start.Value.Session.SessionId;
+            _draftRevisionId = start.Value.Session.DraftRevisionId;
+            _editBaseline = start.Value.Baseline.Boxes;
             DraftContentDiffers = false;
             IsEditMode = true;
             IsSidebarOpen = true;
             SetActiveTool(PdfWorkspaceTool.Select);
+            adopted = true;
             await ReloadAsync();
         }
-        else
+        finally
         {
-            Status = $"无法进入编辑模式：{session.ErrorMessage}";
+            if (!adopted)
+            {
+                await content.DiscardPageEditAsync(start.Value.Session.SessionId);
+            }
         }
     }
 
@@ -4318,15 +4415,18 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     /// </summary>
     private async Task<bool> DraftEditsDifferFromStartAsync()
     {
-        if (_draftRevisionId is not { } revisionId || _editBaseline is not { } baseline)
+        if (_editBaseline is not { } baseline || _draftRevisionId is not { } revisionId)
         {
             return false;
         }
 
-        HostServices services = _editServices ?? await _main.ServicesAsync();
-        IReadOnlyList<DocumentBox> current = await Task.Run(() =>
-            LoadBoxesCoreAsync(services, revisionId, DocumentBoxesLoadHandler));
-        bool differs = !BoxFingerprintsEqual(current, baseline);
+        (IPageContentUseCases owner, Result<ManualPageSnapshot> read) = await ReadManualSnapshotAsync(revisionId, true);
+        if (read.IsFailure || !IsCurrentManualOwner(owner) || !owner.IsCurrent(read.Value))
+        {
+            return true;
+        }
+
+        bool differs = !BoxFingerprintsEqual(read.Value.Boxes, baseline);
         DraftContentDiffers = differs;
         return differs;
     }
@@ -4334,7 +4434,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     /// <summary>Unsaved in-flight draft work that never reached the box rows (drawn but
     /// uninserted box, split in progress, local OCR candidate, merge wizard).</summary>
     private bool HasPendingDraftUiState =>
-        PendingBBox is not null || SplitSource is not null || LocalOcrCandidate is not null ||
+        PendingBBox is not null || SplitSource is not null || LocalRegionOcrCandidate is not null ||
         IsMergePending;
 
     /// <summary>Commits the draft and, on success only, tears down the edit session state.</summary>
@@ -4351,11 +4451,11 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return true;
         }
 
-        HostServices services =
-            _editServices ?? throw new InvalidOperationException("编辑会话所属的书库服务不可用。");
+        IPageContentUseCases content =
+            _editContent ?? throw new InvalidOperationException("编辑会话所属的书库服务不可用。");
         Result<DocumentTreeRevision> result =
-            await Task.Run(() => services.DocumentTrees.CommitPageEditAsync(sessionId));
-        if (EditSessionId != sessionId)
+            await content.CommitPageEditAsync(sessionId);
+        if (EditSessionId != sessionId || !IsCurrentManualOwner(content))
         {
             return false;
         }
@@ -4390,6 +4490,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         DraftContentDiffers = false;
         EditSessionId = null;
         _editServices = null;
+        _editContent = null;
         ClearPendingBox();
         ClearSplit();
         ClearLocalOcrCandidate();
@@ -4436,7 +4537,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             box.ContinuationState);
     }
 
-    private async Task LoadPageRevisionsAsync(HostServices services, DocumentInstanceId documentInstanceId,
+    private async Task LoadPageRevisionsAsync(DocumentInstanceId documentInstanceId,
         PageId pageId, int? generation = null)
     {
         using IDisposable? operation = EnterOperation();
@@ -4445,9 +4546,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
+        IPageContentUseCases content = await PageContentAsync();
         Result<IReadOnlyList<DocumentTreeRevision>> revisions =
-            await Task.Run(() => services.DocumentTrees.ListRevisionsAsync(documentInstanceId, pageId));
-        if (IsStaleGeneration(generation))
+            await content.ListRevisionsAsync(documentInstanceId, pageId);
+        if (IsStaleGeneration(generation) || !IsCurrentManualOwner(content) || _currentPageId != pageId)
         {
             // Superseded while listing: leave the newer page's revision rows untouched.
             return;
@@ -4539,14 +4641,14 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
+        IPageContentUseCases content = await PageContentAsync();
         DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
         PageId pageId = _currentPageId.Value;
         DocumentTreeRevisionId revisionId = revision.RevisionId;
         int generation = _renderGeneration;
-        Result<DocumentTreeRevision> result = await Task.Run(() => services.DocumentTrees.RevertToRevisionAsync(
-            documentInstanceId, pageId, revisionId));
-        if (generation != _renderGeneration)
+        Result<DocumentTreeRevision> result = await content.RevertToRevisionAsync(
+            documentInstanceId, pageId, revisionId);
+        if (generation != _renderGeneration || !IsCurrentManualOwner(content) || _currentPageId != pageId)
         {
             return;
         }
@@ -4596,7 +4698,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     public event Action? BookReadingAnchorRequested;
 
     /// <summary>Test seam: when set, the workspace builds the reading stream from this factory
-    /// instead of constructing a real <see cref="BookReadingStream"/> from HostServices. The
+    /// instead of constructing a real <see cref="BookReadingStream"/> from the Library session. The
     /// substituted stream ignores the services argument, so a unit test can drive page ordering
     /// and progress text without opening a real database.</summary>
     internal Func<HostServices, IBookReadingStream>? BookReadingStreamFactory { get; set; }
@@ -4716,40 +4818,37 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             return null;
         }
 
-        if (_bookReadingDocumentInstanceId is not { } documentInstanceId)
+        if (_bookReadingDocumentInstanceId is not { } documentInstanceId ||
+            _bookReadingStream is not { } currentStream)
         {
             return null;
         }
 
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            Result<IReadOnlyList<Page>> pages = _pages.Count > 0
-                ? Result<IReadOnlyList<Page>>.Success(_pages)
-                : await Task.Run(() => services.Pages.ListPagesAsync(documentInstanceId, cancellationToken),
-                    cancellationToken);
-            Page? page = pages.IsSuccess
-                ? pages.Value.FirstOrDefault(candidate => candidate.PageIndex == pageIndex)
-                : null;
-            if (page is null)
+            BookReadingStream stream =
+                currentStream as BookReadingStream ?? new BookReadingStream(await _getUseCases());
+            DocumentPageImage? image;
+            if (PageImagePreviewHandler is { } handler)
             {
-                return null;
+                PageId? pageId = await stream.GetPageIdAsync(documentInstanceId, pageIndex, cancellationToken);
+                if (pageId is not { } id)
+                {
+                    return null;
+                }
+
+                DocumentPageImageRequest request = new(documentInstanceId, id);
+                Result<DocumentPageImage> preview =
+                    await Task.Run(() => handler(request, cancellationToken), cancellationToken);
+                image = preview.IsSuccess ? preview.Value : null;
+            }
+            else
+            {
+                image = await stream.RenderPageAsync(documentInstanceId, pageIndex, cancellationToken);
             }
 
-            PageRenderRequest request = new(documentInstanceId, page.PageId, Dpi: 120,
-                Purpose: PageRenderPurpose.Preview);
-            Func<PageRenderRequest, CancellationToken, Task<Result<PdfPagePixelBufferLease>>>? handler =
-                PageRenderPreviewHandler;
-            Result<PdfPagePixelBufferLease> preview = await Task.Run(() => handler is not null
-                ? handler(request, cancellationToken)
-                : services.PageRenders.RenderPreviewAsync(request, cancellationToken), cancellationToken);
-            if (preview.IsFailure)
-            {
-                return null;
-            }
-
-            using PdfPagePixelBufferLease raster = preview.Value;
-            return CreateBitmap(raster);
+            cancellationToken.ThrowIfCancellationRequested();
+            return image is not null && ReferenceEquals(_bookReadingStream, currentStream) ? CreateBitmap(image) : null;
         }
         catch (OperationCanceledException)
         {
@@ -4801,12 +4900,16 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             }
             else
             {
-                HostServices services = await _main.ServicesAsync();
-                stream = new BookReadingStream(services);
+                ILibraryUseCases useCases = await _getUseCases();
+                HostServices? local = useCases.Kind == LibrarySessionKind.Local && _main.HasOpenRuntimeDatabase
+                    ? await _main.ServicesAsync()
+                    : null;
+                stream = new BookReadingStream(useCases, local?.PageTranslations, local?.Markdown);
             }
 
             // The stream lives for the whole session: on-demand windows reuse it until exit, so
             // the cancellation source is not disposed here (ExitBookReading owns its lifetime).
+            token.ThrowIfCancellationRequested();
             DocumentInstanceId documentInstanceId = DocumentInstanceId.Parse(Item.DocumentInstanceId);
             _bookReadingDocumentInstanceId = documentInstanceId;
             _bookReadingStream = stream;

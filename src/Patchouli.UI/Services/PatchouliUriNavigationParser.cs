@@ -1,7 +1,8 @@
 using Patchouli.Core.Ids;
 using Patchouli.Core.Mcp;
 using Patchouli.Core.Results;
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
+using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.Services;
 
@@ -49,37 +50,31 @@ public static class PatchouliUriNavigationParser
             return new PatchouliNavigationParseResult(false, null, null);
         }
 
-        Result<McpUriParseResult> parsed = McpResourceUris.Parse(candidate);
+        Result<DeviceNavigationTarget> parsed = MainWindowViewModel.GetDeviceNavigationUris().Parse(candidate);
         if (parsed.IsFailure)
         {
             return new PatchouliNavigationParseResult(true, null, parsed.ErrorMessage);
         }
 
-        McpUriParseResult value = parsed.Value;
-        PatchouliNavigationKind? kind = value.Kind switch
+        DeviceNavigationTarget value = parsed.Value;
+        PatchouliNavigationKind kind = value.Kind switch
         {
-            McpUriKind.Item => PatchouliNavigationKind.Item,
-            McpUriKind.Document => PatchouliNavigationKind.TextDocument,
-            McpUriKind.Page or McpUriKind.Evidence or McpUriKind.TranslationPage => PatchouliNavigationKind.TextPage,
-            McpUriKind.Style => PatchouliNavigationKind.CslStyle,
-            _ => null
+            DeviceNavigationKind.Item => PatchouliNavigationKind.Item,
+            DeviceNavigationKind.TextDocument => PatchouliNavigationKind.TextDocument,
+            DeviceNavigationKind.TextPage => PatchouliNavigationKind.TextPage,
+            DeviceNavigationKind.CslStyle => PatchouliNavigationKind.CslStyle,
+            _ => throw new ArgumentOutOfRangeException(nameof(value), value.Kind, "Unknown navigation kind.")
         };
-        if (kind is null)
-        {
-            return new PatchouliNavigationParseResult(true, null, "Unsupported navigation resource.");
-        }
-
-        string id = value.ItemId?.ToString() ?? value.DocumentId?.ToString() ?? value.StyleId!;
-        return new PatchouliNavigationParseResult(true, new PatchouliNavigationTarget(kind.Value, value.CanonicalUri,
-            id,
-            value.PageIndex is null ? null : value.PageIndex.Value - 1, value.TreeRevisionId, value.BoxId), null);
+        return new PatchouliNavigationParseResult(true, new PatchouliNavigationTarget(kind, value.CanonicalUri,
+            value.ResourceId, value.PageIndex, value.RevisionId, value.BoxId), null);
     }
 
     public static string BuildTextPageUri(DocumentInstanceId documentInstanceId, int pageIndex0Based,
         DocumentTreeRevisionId? revisionId = null, DocumentBoxId? boxId = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(pageIndex0Based);
-        return McpResourceUris.EvidencePageUri(documentInstanceId, pageIndex0Based + 1, revisionId, boxId);
+        return MainWindowViewModel.GetDeviceNavigationUris().BuildTextPageUri(documentInstanceId, pageIndex0Based,
+            revisionId, boxId);
     }
 
     private static string ExtractCandidate(string input, int prefixIndex)

@@ -29,7 +29,7 @@ using Xunit;
 
 namespace Patchouli.Tests;
 
-public sealed class McpCommandContractTests : IAsyncLifetime
+public sealed partial class McpCommandContractTests : IAsyncLifetime
 {
     private const string ApaStyleXml =
         """

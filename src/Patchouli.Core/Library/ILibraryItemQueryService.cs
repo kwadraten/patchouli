@@ -24,6 +24,24 @@ public interface ILibraryItemQueryService
         BibliographicItemSearch? search = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Same filtered keyset page as the paged <see cref="ListRowsAsync"/>, plus the Library
+    /// watermark read inside one explicit SQLite read transaction, so the reported revision
+    /// belongs to the same snapshot that produced the rows (issue #84 catalog contract).
+    /// </summary>
+    Task<Result<LibraryItemWatermarkedPage>> ListRowsWithWatermarkAsync(
+        int limit,
+        LibraryItemCursor? after,
+        IReadOnlyList<string>? requiredTags = null,
+        CollectionId? requiredCollection = null,
+        bool untaggedOnly = false,
+        BibliographicItemSearch? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<LibraryItemWatermarkedPage>.Failure(
+            AppErrorCodes.UnsupportedOperation, "Watermarked library paging is not supported."));
+    }
+
     Task<Result<IReadOnlyList<LibraryItemRow>>> GetRowsByIdsAsync(
         IReadOnlyCollection<ItemId> itemIds,
         CancellationToken cancellationToken = default);

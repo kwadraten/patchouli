@@ -98,10 +98,11 @@
                   </ListBox>
                 </StackPanel>
 
-                <Separator Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="16,0" />
+                <Separator Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="16,0"
+                           IsVisible="{Binding CanUseLocalLibrary}" />
 
                 <!-- 数据库路径 -->
-                <StackPanel Classes="SidebarItemContainer">
+                <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <TextBlock Classes="SidebarSectionHeader" Text="数据库路径" />
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -117,7 +118,7 @@
                 </StackPanel>
 
                 <!-- 同步根目录 -->
-                <StackPanel Classes="SidebarItemContainer">
+                <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <TextBlock Classes="SidebarSectionHeader" Text="同步根目录" />
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -133,7 +134,7 @@
                 </StackPanel>
 
                 <!-- FileSearchRoot -->
-                <StackPanel Classes="SidebarItemContainer">
+                <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <TextBlock Classes="SidebarSectionHeader" Text="文件搜索根" />
                     <Button Grid.Column="1" Content="重新扫描"
@@ -242,6 +243,8 @@
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="打开文档" Command="{Binding ShowReadingCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
+            <MenuItem Header="复制题录链接" Click="OnCopyRemoteItemLinkClick"
+                      IsVisible="{Binding !CanUseLocalLibrary}" IsEnabled="{Binding HasSelectedItem}" />
             <MenuItem Header="合并题录" Command="{Binding MergeSelectedItemsCommand}"
                       IsEnabled="{Binding CanMergeSelectedItems}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
@@ -266,7 +269,8 @@
                         ToolTip.Tip="翻译所选题录主文档的全部页面" />
             </MenuItem>
             <MenuItem Header="添加到集合" IsVisible="{Binding Sidebar.IsActiveSelected}"
-                      IsEnabled="{Binding HasCollections}" ItemsSource="{Binding CollectionContextItems}"
+                      IsEnabled="{Binding HasCollections}"
+                      ItemsSource="{Binding CollectionContextItems}"
                       x:CompileBindings="False">
               <MenuItem.ItemTemplate>
                 <DataTemplate x:DataType="vm:CollectionListItemViewModel">
@@ -360,8 +364,14 @@
 
           <!-- File -->
           <DataGridTextColumn Header="关联文件" Tag="File" Binding="{Binding SourcePath}"
-                              IsVisible="{Binding ShowFileColumn}"
-                              Width="150" />
+                              Width="150">
+            <DataGridTextColumn.IsVisible>
+              <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                <Binding Path="ShowFileColumn" />
+                <Binding Path="CanUseLocalLibrary" />
+              </MultiBinding>
+            </DataGridTextColumn.IsVisible>
+          </DataGridTextColumn>
         </DataGrid.Columns>
       </DataGrid>
       <Border x:Name="LibraryLoadingOverlay" IsVisible="{Binding IsRefreshingItems}"
@@ -410,7 +420,8 @@
                 <TextBlock Text="{Binding InspectorTitle}" FontSize="18" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
 
-                <!-- Inspector -->
+                <TextBlock Text="{Binding Inspector.UnavailableStatus}" TextWrapping="Wrap"
+                           IsVisible="{Binding Inspector.UnavailableStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <views:ItemInspectorView DataContext="{Binding Inspector}" />
               </StackPanel>
             </ScrollViewer>

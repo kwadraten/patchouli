@@ -11,7 +11,7 @@ entry (fun argv ->
             let path = resolve ($".agents/palettes/radix_{scale}/DESIGN.md")
             writeText path (design scale (steps directory scale false) (steps directory scale true))
             printfn "wrote %s" path
-        let path = resolve "src/Patchouli.Host/Themes/UiColorPalettes.Generated.cs"
+        let path = resolve "src/Patchouli.UI.Shared/Themes/UiColorPalettes.Generated.cs"
         writeText path (csharp directory)
         printfn "wrote %s" path
     0)

@@ -127,8 +127,7 @@ public sealed class PdfWorkspaceLayoutTests
         string contracts = File.ReadAllText(TestPaths.FromRepositoryRoot(
             "src", "Patchouli.Ocr", "PageRenderContracts.cs"));
 
-        viewModel.Should().Contain("services.PageRenders.RenderPreviewAsync");
-        viewModel.Should().Contain("using PdfPagePixelBufferLease raster = preview.Value");
+        viewModel.Should().Contain("media.RenderPageAsync");
         contracts.Should().Contain("class PdfPagePixelBufferLease : IDisposable");
     }
 
@@ -138,14 +137,13 @@ public sealed class PdfWorkspaceLayoutTests
         string viewModel = File.ReadAllText(TestPaths.FromRepositoryRoot(
             "src", "Patchouli.UI", "ViewModels", "Ocr", "PdfWorkspaceViewModel.cs"));
 
-        viewModel.Should().Contain("SchedulePrefetchAsync")
-            .And.Contain("PrefetchPageAsync")
+        viewModel.Should().Contain("SchedulePrefetch")
+            .And.Contain("PrefetchWindowAsync")
             .And.Contain("PrefetchWindow")
             .And.Contain("_prefetchSubject")
             .And.Contain("_lastNavigationDirection")
             .And.Contain("_renderGeneration")
-            .And.Contain("preview.Value.Dispose()")
-            .And.Contain("Pre-fetch must never affect the current page's success state");
+            .And.Contain("never change the current page's");
     }
 
     [Fact]
@@ -162,15 +160,13 @@ public sealed class PdfWorkspaceLayoutTests
     {
         string viewModel = File.ReadAllText(TestPaths.FromRepositoryRoot(
             "src", "Patchouli.UI", "ViewModels", "Ocr", "PdfWorkspaceViewModel.cs"));
-        int start = viewModel.IndexOf("private async Task RunDocumentOcrAsync()", StringComparison.Ordinal);
+        int start = viewModel.IndexOf("internal async Task RunDocumentOcrAsync(", StringComparison.Ordinal);
         int end = viewModel.IndexOf("private Task RunCurrentPageOcrAsync()", start, StringComparison.Ordinal);
 
         start.Should().BeGreaterThanOrEqualTo(0);
         end.Should().BeGreaterThan(start);
         string method = viewModel[start..end];
-        method.Should().Contain("QueueDocumentOcrAsync")
-            .And.Contain("OcrQueue.ObserveQueue")
-            .And.Contain("OcrQueuePriority.UserStartedDocument")
+        method.Should().Contain("EnqueueDocumentOcrAsync")
             .And.NotContain("RunOcrModalAsync")
             .And.NotContain("LogicalPageOcr.RunDocumentAsync");
     }
@@ -228,9 +224,16 @@ public sealed class PdfWorkspaceLayoutTests
         string detector = File.ReadAllText(TestPaths.FromRepositoryRoot(
             "src", "Patchouli.Core", "Documents", "DocumentBoxOverlap.cs"));
 
-        viewModel.Should().Contain("services.Overlaps.GetOrCreateAsync")
+        string capability = File.ReadAllText(TestPaths.FromRepositoryRoot(
+            "src", "Patchouli.Host", "UseCases", "LocalPageContentUseCases.cs"));
+        System.Text.RegularExpressions.Regex.Replace(capability, @"\s+", " ").Should()
+            .Contain(
+                "overlaps.GetOrCreateAsync(revision, request.PageId, DocumentBoxOverlapDetector.PolicyBasis, _ => Task.FromResult(boxes), token)")
             .And.Contain("DocumentBoxOverlapDetector.PolicyBasis")
-            .And.Contain("Overlaps.Invalidate")
+            .And.Contain("overlaps.Invalidate");
+        viewModel.Should().Contain("owner.ReadAsync(request")
+            .And.Contain("(await PageContentAsync()).Invalidate(pageId)")
+            .And.NotContain("services.Overlaps")
             .And.NotContain("DocumentBoxOverlapDetector.Detect(_loadedBoxes)");
         detector.Should().Contain("PolicyBasis");
     }
@@ -238,15 +241,16 @@ public sealed class PdfWorkspaceLayoutTests
     [Fact]
     public void PdfWorkspace_overlap_projection_never_touches_the_source_file()
     {
-        string viewModel = File.ReadAllText(TestPaths.FromRepositoryRoot(
-            "src", "Patchouli.UI", "ViewModels", "Ocr", "PdfWorkspaceViewModel.cs"));
+        string capability = File.ReadAllText(TestPaths.FromRepositoryRoot(
+            "src", "Patchouli.Host", "UseCases", "LocalPageContentUseCases.cs"));
 
-        int start = viewModel.IndexOf("Result<IReadOnlyList<DocumentBoxOverlap>> projected =",
+        int start = capability.IndexOf("private async Task<Result<PageContentSnapshot>> ReadCoreAsync",
             StringComparison.Ordinal);
         start.Should().BeGreaterThanOrEqualTo(0);
-        int end = viewModel.IndexOf("return new PageContentSnapshot", start, StringComparison.Ordinal);
+        int end = capability.IndexOf("public Task<Result<PageEditStart>> BeginPageEditAsync", start,
+            StringComparison.Ordinal);
         end.Should().BeGreaterThan(start);
-        string method = viewModel[start..end];
+        string method = capability[start..end];
         method.Should().NotContain("PageRenders")
             .And.NotContain("SourceFingerprint")
             .And.NotContain("ResolveFile");

@@ -18,9 +18,7 @@ internal static class Program
         {
             try
             {
-                string databasePath = RequiredOption(args, "--db");
-                int? port = OptionalPort(args);
-                return HeadlessRuntimeHost.RunAsync(databasePath, port).GetAwaiter().GetResult();
+                return RunHeadless(args);
             }
             catch (ArgumentException exception)
             {
@@ -141,30 +139,74 @@ internal static class Program
             .LogToTrace();
     }
 
-    private static string RequiredOption(string[] args, string name)
+    private static int RunHeadless(string[] args)
     {
-        int index = Array.IndexOf(args, name);
-        if (index < 0 || index == args.Length - 1 || string.IsNullOrWhiteSpace(args[index + 1]))
+        string? databasePath = null;
+        int? mcpPort = null;
+        bool peer = false;
+        int? peerPort = null;
+        string? peerToken = null;
+        int? ttlMinutes = null;
+        bool? readOnly = null;
+        bool printReady = false;
+        for (int index = 0; index < args.Length; index++)
         {
-            throw new ArgumentException($"{name} requires a value.");
+            switch (args[index])
+            {
+                case "--db":
+                    databasePath = ReadOptionValue(args, ref index);
+                    break;
+                case "--port":
+                    mcpPort = ReadIntegerOption(args, ref index, 1, 65535);
+                    break;
+                case "--peer":
+                    peer = true;
+                    break;
+                case "--peer-port":
+                    peerPort = ReadIntegerOption(args, ref index, 0, 65535);
+                    break;
+                case "--peer-token":
+                    peerToken = ReadOptionValue(args, ref index);
+                    break;
+                case "--peer-ttl-minutes":
+                    ttlMinutes = ReadIntegerOption(args, ref index, 1, 365 * 24 * 60);
+                    break;
+                case "--peer-scope":
+                    readOnly = ReadOptionValue(args, ref index) switch
+                    {
+                        "full" => false,
+                        "read" => true,
+                        _ => throw new ArgumentException("--peer-scope requires full or read.")
+                    };
+                    break;
+                case "--peer-print-ready":
+                    printReady = true;
+                    break;
+            }
         }
 
-        return args[index + 1];
+        return HeadlessRuntimeHost.RunAsync(databasePath, mcpPort, peer, peerPort, peerToken, ttlMinutes, readOnly,
+            printReady).GetAwaiter().GetResult();
     }
 
-    private static int? OptionalPort(string[] args)
+    private static string ReadOptionValue(string[] args, ref int index)
     {
-        int index = Array.IndexOf(args, "--port");
-        if (index < 0)
+        if (index == args.Length - 1)
         {
-            return null;
+            throw new ArgumentException($"{args[index]} requires a value.");
         }
 
-        if (index == args.Length - 1 || !int.TryParse(args[index + 1], out int port) || port is < 1 or > 65535)
+        return args[++index];
+    }
+
+    private static int ReadIntegerOption(string[] args, ref int index, int minimum, int maximum)
+    {
+        string name = args[index];
+        if (!int.TryParse(ReadOptionValue(args, ref index), out int value) || value < minimum || value > maximum)
         {
-            throw new ArgumentException("--port requires an integer from 1 through 65535.");
+            throw new ArgumentException($"{name} requires an integer from {minimum} through {maximum}.");
         }
 
-        return port;
+        return value;
     }
 }

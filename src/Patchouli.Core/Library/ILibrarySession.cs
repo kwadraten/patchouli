@@ -38,7 +38,10 @@ public sealed record LibrarySessionOpenRequest(
     object? ImportConflictPrompt = null,
     object? BiblatexImportPrompt = null,
     bool CreateWatcherAndOrchestrator = false,
-    string? LeaseDirectory = null);
+    string? LeaseDirectory = null,
+    ILibraryDeviceRuntime? DeviceRuntime = null,
+    object? DeviceCitationBridge = null,
+    Capture.IWebCaptureTargetProvider? CaptureTargets = null);
 
 /// <summary>
 /// The Host-owned session contract for one open Library (issue #84, ADR 0058 resource
@@ -55,6 +58,13 @@ public interface ILibrarySession<out TServices, out TMcpHost, out TCitationInter
     where TFileSearchRootWatcher : class
     where TImportOrchestrator : class
 {
+    /// <summary>Application shutdown drains and seals the owner while preserving adopted durable manual drafts.
+    /// Ordinary disposal remains the switch/abandon close path. Implementations without manual drafts use ordinary disposal.</summary>
+    ValueTask ShutdownPreservingManualDraftsAsync()
+    {
+        return DisposeAsync();
+    }
+
     /// <summary>The opened composition root.</summary>
     TServices Services { get; }
 
@@ -112,6 +122,22 @@ public sealed class LibrarySessionAlreadyOwnedException : InvalidOperationExcept
 public static class LibrarySessionRuntime
 {
     private static Func<LibrarySessionOpenRequest, CancellationToken, Task<object>>? _opener;
+    private static Func<LibrarySessionOpenRequest, ILibraryDeviceRuntime>? _deviceFactory;
+
+    public static void RegisterDeviceRuntime(Func<LibrarySessionOpenRequest, ILibraryDeviceRuntime> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        if (Interlocked.CompareExchange(ref _deviceFactory, factory, null) is not null)
+        {
+            throw new InvalidOperationException("A device runtime factory is already registered.");
+        }
+    }
+
+    public static ILibraryDeviceRuntime CreateDeviceRuntime(LibrarySessionOpenRequest configuration)
+    {
+        return (_deviceFactory ?? throw new InvalidOperationException("No Host device runtime is registered."))
+            (configuration);
+    }
 
     /// <summary>
     /// Registers the Host composition's session opener. Re-registering the same delegate is

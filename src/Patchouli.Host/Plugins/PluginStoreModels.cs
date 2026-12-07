@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Patchouli.Core.Results;
 using Patchouli.Extensions.Contracts;
+using Patchouli.UI.Device;
 
 namespace Patchouli.Host.Plugins;
 
@@ -72,6 +73,46 @@ public sealed record PluginStoreSnapshot(
 
 public interface IPluginStore
 {
+    async Task<Result<UI.Device.DevicePluginStoreSnapshot>> RefreshDeviceAsync(bool force,
+        CancellationToken cancellationToken = default)
+    {
+        Result<PluginStoreSnapshot> result = await RefreshAsync(force, cancellationToken).ConfigureAwait(false);
+        if (result.IsFailure)
+        {
+            return Result<UI.Device.DevicePluginStoreSnapshot>.Failure(result.ErrorCode!, result.ErrorMessage!);
+        }
+
+        PluginStoreSnapshot value = result.Value;
+        return Result<UI.Device.DevicePluginStoreSnapshot>.Success(new DevicePluginStoreSnapshot(
+            value.Items.Select(item => new UI.Device.DevicePluginStoreItem(new DevicePluginCard(item.Catalog.Id,
+                    item.Catalog.Name,
+                    item.Catalog.Description, item.Catalog.Version, item.Catalog.License, item.Catalog.Repository,
+                    item.Catalog.SourceRevision,
+                    item.Catalog.RequestedVerbs), item.InstalledVersion, item.IsEnabled, item.IsManaged,
+                item.InstalledVersions,
+                item.UnavailableReason, item.UpdateAvailable)).ToArray(),
+            value.Extensions.Select(item => new UI.Device.DeviceExtensionStoreItem(new DeviceExtensionCard(
+                    item.Catalog.Id, item.Catalog.Name,
+                    item.Catalog.Description, item.Catalog.Version, item.Catalog.Kind.ToString(), item.Catalog.HostApi,
+                    item.Catalog.Repository, item.Catalog.SourceRevision), item.InstalledVersion, item.UpdateAvailable))
+                .ToArray(),
+            value.GeneratedAt, value.FromCache, value.Warning));
+    }
+
+    async Task<Result> InstallDeviceAsync(string pluginId, CancellationToken cancellationToken = default)
+    {
+        Result<PluginDefinition> result = await InstallAsync(pluginId, cancellationToken).ConfigureAwait(false);
+        return result.IsSuccess ? Result.Success() : Result.Failure(result.ErrorCode!, result.ErrorMessage!);
+    }
+
+    async Task<Result> ActivateDeviceAsync(string pluginId, string version,
+        CancellationToken cancellationToken = default)
+    {
+        Result<PluginDefinition> result =
+            await ActivateAsync(pluginId, version, cancellationToken).ConfigureAwait(false);
+        return result.IsSuccess ? Result.Success() : Result.Failure(result.ErrorCode!, result.ErrorMessage!);
+    }
+
     Task<Result<PluginStoreSnapshot>> RefreshAsync(bool force, CancellationToken cancellationToken = default);
     Task<Result<PluginDefinition>> InstallAsync(string pluginId, CancellationToken cancellationToken = default);
 

@@ -1,4 +1,4 @@
-﻿using System.Data.Common;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -382,6 +382,11 @@ public sealed class ItemPurgeService : IItemPurgeService
 
             await connection.ExecuteAsync(
                 "delete from item_dates where item_id in @ItemIds;",
+                new { ItemIds = itemIdStrings },
+                transaction);
+
+            await connection.ExecuteAsync(
+                "delete from item_capture_provenance where item_id in @ItemIds;",
                 new { ItemIds = itemIdStrings },
                 transaction);
 

@@ -2,14 +2,15 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Patchouli.Core.Results;
-using Patchouli.Mcp;
+using Patchouli.Host.Composition;
+using Patchouli.UI.Device;
 using Patchouli.UI.Views;
 
 namespace Patchouli.UI.ViewModels;
 
 /// <summary>
 /// Plugin web-view opening entry: resolves the declared view through
-/// <see cref="IMcpPluginApi.FindView"/>, enforces the device "view" grant and dispatches to the
+/// <see cref="IDevicePluginViews.FindView"/>, enforces the device "view" grant and dispatches to the
 /// declared container — a deduplicated workspace tab, a tracked non-modal window, or the PDF
 /// workspace's right sidebar (falling back to a tab when no PDF workspace exists).
 /// </summary>
@@ -24,12 +25,11 @@ public sealed partial class MainWindowViewModel
     /// <summary>Test seam: replaces real window construction for routing tests.</summary>
     internal Func<PluginViewSession, IPluginViewWindow>? PluginViewWindowFactory { get; set; }
 
-    /// <summary>Test seam: substitutes the plugin API without starting host services.</summary>
-    internal Func<IMcpPluginApi>? PluginApiProvider { get; set; }
+    /// <summary>Test seam: supplies a plugin double for view routing or managed files.</summary>
+    internal Func<object>? PluginApiProvider { get; set; }
 
     /// <summary>
-    /// Test seam: replaces the <c>files/status</c> leaf — fake <see cref="IMcpPluginApi"/>
-    /// doubles are not <c>HostPluginApi</c>, so the bridge round-trip needs a direct override.
+    /// Test seam: replaces the <c>files/status</c> leaf for view doubles without managed files.
     /// </summary>
     internal Func<string, CancellationToken, Task<Result<PluginManagedFilesView>>>?
         PluginFilesStatusOverride { get; set; }
@@ -42,10 +42,11 @@ public sealed partial class MainWindowViewModel
     internal Func<string, CancellationToken, Task<Result<PluginManagedFilesView>>>?
         PluginFilesEnsureOverride { get; set; }
 
-    /// <summary>The plugin API — the provider override in tests, else live host services.</summary>
-    internal async Task<IMcpPluginApi> PluginsAsync()
+    internal async Task<IDevicePluginViews> DevicePluginViewsAsync()
     {
-        return PluginApiProvider?.Invoke() ?? (await ServicesAsync()).Plugins;
+        return PluginApiProvider?.Invoke() is { } pluginApi
+            ? HostServices.ResolveDevicePluginViews(pluginApi)
+            : (await ServicesAsync()).CreateDevicePluginViews();
     }
 
     /// <summary>
@@ -68,8 +69,8 @@ public sealed partial class MainWindowViewModel
     /// <summary>Opens a declared plugin view reached through patchouli://plugin/{id}/views/{view-id}.</summary>
     internal async Task OpenPluginViewAsync(string pluginId, string viewId)
     {
-        IMcpPluginApi plugins = await PluginsAsync();
-        McpPluginViewInfo? view = plugins.FindView(pluginId, viewId);
+        IDevicePluginViews plugins = await DevicePluginViewsAsync();
+        DevicePluginViewInfo? view = plugins.FindView(pluginId, viewId);
         if (view is null)
         {
             ReportError("插件视图不存在或未启用");
@@ -100,7 +101,7 @@ public sealed partial class MainWindowViewModel
     }
 
     /// <summary>Tab placement: one retained workspace tab per (pluginId, viewId).</summary>
-    private Task ActivatePluginViewTabAsync(string pluginId, McpPluginViewInfo view)
+    private Task ActivatePluginViewTabAsync(string pluginId, DevicePluginViewInfo view)
     {
         return ActivateTabAsync(
             WorkspaceTabKind.PluginView,
@@ -115,7 +116,7 @@ public sealed partial class MainWindowViewModel
     /// Window placement: a non-modal tracked popup per (pluginId, viewId); a second open
     /// request reactivates the existing window instead of duplicating it.
     /// </summary>
-    private async Task OpenPluginViewWindowAsync(string pluginId, McpPluginViewInfo view)
+    private async Task OpenPluginViewWindowAsync(string pluginId, DevicePluginViewInfo view)
     {
         PluginViewWindowKey key = new(pluginId, view.ViewId);
         if (_pluginViewWindows.TryGetValue(key, out IPluginViewWindow? existing))
@@ -139,7 +140,7 @@ public sealed partial class MainWindowViewModel
     /// first open PdfWorkspace tab, else falls back to the tab container (page context stays
     /// null there — the view simply renders without a document attachment).
     /// </summary>
-    private async Task OpenPluginViewSidebarAsync(string pluginId, McpPluginViewInfo view)
+    private async Task OpenPluginViewSidebarAsync(string pluginId, DevicePluginViewInfo view)
     {
         WorkspaceTabViewModel? pdfTab = Layout.ActiveTab is { Kind: WorkspaceTabKind.PdfWorkspace } active
             ? active
@@ -164,7 +165,7 @@ public sealed partial class MainWindowViewModel
     {
         try
         {
-            IMcpPluginApi plugins = await PluginsAsync();
+            IDevicePluginViews plugins = await DevicePluginViewsAsync();
             if (!await session.LoadAsync(plugins) && session.ErrorText is { } error)
             {
                 ReportError(error);

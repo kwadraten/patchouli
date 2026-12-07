@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using FluentAssertions;
 using Patchouli.Core.Ids;
+using Patchouli.Core.Library;
+using Patchouli.Core.Results;
 using Patchouli.Core.Translation;
 using Patchouli.Extensions.Contracts;
 using Patchouli.Host;
@@ -10,6 +12,7 @@ using Patchouli.Host.Extensions;
 using Patchouli.Ocr;
 using Patchouli.UI;
 using Patchouli.UI.ViewModels;
+using Patchouli.UseCases.Ocr;
 
 namespace Patchouli.Tests;
 
@@ -429,5 +432,77 @@ public sealed class OcrPresetMenuTests : IDisposable
         main.TranslationEngineMenuEntries.Single(entry =>
                 entry.Header == "Microsoft Edge (free web)")
             .IsSelected.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Implicit_default_resolution_follows_a_live_post_open_engine_change()
+    {
+        MainWindowViewModel main = await OpenMainAsync(
+            nameof(Implicit_default_resolution_follows_a_live_post_open_engine_change));
+        // A stored selection would win; none exists on a fresh library, so the implicit default
+        // resolves from the Library-owning Host's LIVE device engine configuration. The update
+        // below is deliberately in-memory only (no save): the resolution must already follow it.
+        main.UpdateAppOptions(main.AppOptions with
+        {
+            OcrEngines = new OcrEnginesAppSettings(OcrEngineIds.RapidOcr, OcrEngineIds.RapidOcr,
+                OcrEngineIds.RapidOcr)
+        });
+
+        ILibraryOcrPresetUseCases presets = (await main.UseCasesAsync()).OcrPresets;
+        Result<OcrPresetId> resolved = await presets.ResolvePresetForScopeAsync(OcrPresetScope.Document);
+
+        resolved.IsSuccess.Should().BeTrue(resolved.ErrorMessage);
+        HostServices services = await main.ServicesAsync();
+        OcrPresetVersion version = (await services.OcrPresets.GetCurrentVersionAsync(resolved.Value)).Value;
+        version.EngineId.Should().Be(OcrEngineIds.RapidOcr,
+            "the implicit default follows the live post-open engine choice, never a startup snapshot");
+    }
+
+    [Fact]
+    public async Task Unsupported_preset_scopes_reject_before_admission_and_change_no_state()
+    {
+        MainWindowViewModel main = await OpenMainAsync(
+            nameof(Unsupported_preset_scopes_reject_before_admission_and_change_no_state));
+        ILibraryOcrPresetUseCases presets = (await main.UseCasesAsync()).OcrPresets;
+        const OcrPresetScope unsupported = (OcrPresetScope)99;
+
+        // The contract scope rejects synchronously before admission: no session work is entered.
+        Action save = () => presets.SaveSelectionAsync(unsupported, OcrPresetId.New());
+        save.Should().Throw<ArgumentOutOfRangeException>();
+        Action resolve = () => presets.ResolvePresetForScopeAsync(unsupported);
+        resolve.Should().Throw<ArgumentOutOfRangeException>();
+        Action map = () => MainWindowViewModel.LibraryOcrPresetScope((OcrScope)99);
+        map.Should().Throw<ArgumentOutOfRangeException>();
+
+        // Nothing was written or materialized for the rejected scope.
+        Result<OcrPresetSelectionData> stored = await presets.ReadSelectionsAsync();
+        stored.IsSuccess.Should().BeTrue();
+        stored.Value.PresetIdFor(OcrPresetScope.Document).Should().BeNull();
+        stored.Value.PresetIdFor(OcrPresetScope.Page).Should().BeNull();
+        stored.Value.PresetIdFor(OcrPresetScope.Region).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Remote_session_menu_reports_unavailable_and_never_lists_or_resolves_local_presets()
+    {
+        await using RemoteCatalogSessionTests.Peer peer = await RemoteCatalogSessionTests.Peer.CreateAsync();
+        MainWindowViewModel main = new(settingsPath: _settings.Path,
+            appPaths: new TestAppPaths(Path.GetDirectoryName(_settings.Path)!))
+        {
+            RuntimeDatabasePath = _settings.CreateDatabasePath("ocr-menu-remote")
+        };
+        await main.OpenRemoteLibraryAsync(new RemoteLibraryConnectionProfile(peer.Server.Endpoint!, peer.Token));
+        main.IsRemoteSession.Should().BeTrue();
+
+        await main.RefreshOcrPresetMenuAsync();
+
+        main.StatusIsError.Should().BeTrue(
+            "a remote pass-through reports one stable unavailable state for OCR presets");
+        main.DocumentOcrPresetMenuEntries.Should().BeEmpty(
+            "no local library's presets may present as the remote library's choices");
+        main.PageOcrPresetMenuEntries.Should().BeEmpty();
+        main.RegionOcrPresetMenuEntries.Should().BeEmpty();
+        main.PresetMenuSelectionFor(OcrScope.Document).Should().BeNull();
+        peer.ScanBodies();
     }
 }

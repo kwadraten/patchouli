@@ -1,7 +1,10 @@
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Connections;
 using Patchouli.Core.CitationInterop;
-using Patchouli.Host.Composition;
+using Patchouli.Host.Import;
+using Patchouli.Host.ZoteroConnector;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Citations;
 using Patchouli.UI;
 
 namespace Patchouli.Host.CitationInterop;
@@ -25,30 +28,55 @@ public sealed record CitationInteropHostStatusSnapshot(
 }
 
 /// <summary>
-/// Owns the citation interop service for one library session (issue #14 §4/§5,
-/// ADR 0024 single-Host rule): created from the current
-/// <see cref="HostServices"/>, stopped on library switch and shutdown, which
-/// first cancels the generation's in-flight picks explicitly (see
-/// <see cref="StopAsync"/>) and only then stops Kestrel and frees the port.
+/// Owns the device-local shared listener (ADR 0058), resolving the admitted Library at
+/// request entry. Library switches invalidate interactive waits without stopping Kestrel;
+/// only settings changes and application shutdown stop the listener. The standalone
+/// constructor retains single-session ownership for existing embedding callers.
 /// Disabled by default; a failed bind never takes down MCP or the
 /// library — it lands in <see cref="CitationInteropHostStatus.Error"/> with a
 /// diagnosable detail the settings page shows verbatim.
 /// </summary>
 public sealed class CitationInteropHost : IAsyncDisposable
 {
-    private readonly HostServices _services;
+    private readonly ILibraryUseCases? _useCases;
+    private readonly Composition.LibraryDeviceRuntime? _runtime;
+
+    private readonly
+        System.Runtime.CompilerServices.ConditionalWeakTable<Composition.LibrarySession, CaywRequestHandler> _handlers =
+            new();
+
     private readonly ICitationDesktopBridge _bridge;
+    private readonly UploadStagingService? _uploads;
     private readonly Action<Exception, string, string?> _reportUnexpectedException;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private CitationInteropHttpServer? _server;
     private CancellationTokenSource? _generationShutdown;
     private bool _disposed;
 
-    public CitationInteropHost(HostServices services, ICitationDesktopBridge bridge,
+    public CitationInteropHost(ILibraryUseCases useCases, ICitationDesktopBridge bridge,
         Action<Exception, string, string?> reportUnexpectedException)
+        : this(useCases, bridge, reportUnexpectedException, null)
     {
-        _services = services;
+    }
+
+    /// <param name="uploads">Attachment staging (issue #59 M3); null leaves the endpoint 501.</param>
+    internal CitationInteropHost(ILibraryUseCases useCases, ICitationDesktopBridge bridge,
+        Action<Exception, string, string?> reportUnexpectedException,
+        UploadStagingService? uploads)
+    {
+        _useCases = useCases;
         _bridge = bridge;
+        _uploads = uploads;
+        _reportUnexpectedException = reportUnexpectedException;
+    }
+
+    internal CitationInteropHost(Composition.LibraryDeviceRuntime runtime,
+        Action<Exception, string, string?> reportUnexpectedException, UploadStagingService uploads,
+        ICitationDesktopBridge? desktopBridge = null)
+    {
+        _runtime = runtime;
+        _bridge = desktopBridge ?? UnavailableCitationDesktopBridge.Instance;
+        _uploads = uploads;
         _reportUnexpectedException = reportUnexpectedException;
     }
 
@@ -63,15 +91,19 @@ public sealed class CitationInteropHost : IAsyncDisposable
 
     public event EventHandler? StatusChanged;
 
-    /// <summary>Builds the domain service bound to this host's library.</summary>
-    public CitationInteropService CreateService()
+    /// <summary>The same Library interaction instance exposed by the owning session.</summary>
+    public ICitationUseCases Citations
     {
-        return new CitationInteropService(
-            _services.LibraryItems,
-            _services.Items,
-            _services.CslItemMapper,
-            _services.CslRenderer,
-            _services.BiblatexImport);
+        get
+        {
+            if (_useCases is not null)
+            {
+                return _useCases.Citations;
+            }
+
+            using ILibraryRequestLease? lease = _runtime?.TryAcquire();
+            return lease?.UseCases.Citations ?? throw new InvalidOperationException("No Library session is admitted.");
+        }
     }
 
     public async Task StartAsync(CitationInteropAppSettings settings,
@@ -86,27 +118,76 @@ public sealed class CitationInteropHost : IAsyncDisposable
                 return;
             }
 
-            if (!settings.Enabled)
+            if (!settings.ListenerRequired)
             {
                 SetStatus(CitationInteropHostStatus.Stopped,
-                    "CAYW / TexPile 兼容服务已在设置中关闭。", null);
+                    "CAYW / TexPile 与 Zotero Connector 均已在设置中关闭。", null);
                 return;
             }
 
             int port = CitationInteropAppSettings.NormalizePort(settings.Port);
             SetStatus(CitationInteropHostStatus.Starting, "正在启动兼容服务…", settings.Endpoint);
 
-            CitationInteropService service = CreateService();
+            if (settings.Enabled && _useCases is { Capabilities.CitationInterop: false })
+            {
+                SetStatus(CitationInteropHostStatus.Error,
+                    $"{SessionErrorCodes.CapabilityUnavailable}: citation interop is unavailable in this session.",
+                    settings.Endpoint);
+                return;
+            }
+
             Action<Exception, string> report = (exception, context) =>
                 _reportUnexpectedException(exception, "citation-interop", context);
-            CaywRequestHandler cayw = new(service, _bridge, reportUnexpected: report);
-            JsonRpcHandler rpc = new(service);
-            // One cancellation source per server generation: StopAsync
-            // cancels it to end in-flight picks the moment stopping begins.
-            // A restart builds a fresh source with the new server, so a
-            // cancelled generation can never leak into the next one.
             CancellationTokenSource generationShutdown = new();
-            CitationInteropHttpServer server = new(cayw, rpc, report, generationShutdown.Token);
+            CancellationToken generationToken = generationShutdown.Token;
+            CitationInteropHttpServer server;
+            if (_runtime is { } runtime)
+            {
+                server = new CitationInteropHttpServer(() =>
+                {
+                    Composition.LibraryDeviceRuntime.RequestLease? lease = runtime.Acquire();
+                    if (lease is null)
+                    {
+                        return null;
+                    }
+
+                    try
+                    {
+                        ICitationUseCases service = lease.UseCases.Citations;
+                        CaywRequestHandler cayw = lease.LocalSession is { } local
+                            ? _handlers.GetValue(local, session => new CaywRequestHandler(service,
+                                session.CitationBridge,
+                                reportUnexpected: report))
+                            : new CaywRequestHandler(service, _bridge, reportUnexpected: report);
+                        ILibraryUseCases requestUseCases = lease.UseCases;
+                        ZoteroConnectorRequestHandler? connector =
+                            settings.ZoteroConnectorEnabled && requestUseCases.Capabilities.WebCapture
+                                ? new ZoteroConnectorRequestHandler(
+                                    () => requestUseCases.Capabilities.WebCapture ? requestUseCases.Capture : null,
+                                    report, generationToken, _uploads)
+                                : null;
+                        return new CitationInteropRequestLease(cayw, new JsonRpcHandler(service), connector, lease);
+                    }
+                    catch
+                    {
+                        lease.Dispose();
+                        throw;
+                    }
+                }, report, generationShutdown.Token, settings.ZoteroConnectorEnabled, settings.Enabled);
+            }
+            else
+            {
+                ICitationUseCases service = _useCases!.Citations;
+                ZoteroConnectorRequestHandler? connector = settings.ZoteroConnectorEnabled
+                    ? new ZoteroConnectorRequestHandler(
+                        () => _useCases.Capabilities.WebCapture ? _useCases.Capture : null,
+                        report, generationShutdown.Token, _uploads)
+                    : null;
+                server = new CitationInteropHttpServer(
+                    new CaywRequestHandler(service, _bridge, reportUnexpected: report),
+                    new JsonRpcHandler(service), report, generationShutdown.Token, connector, settings.Enabled);
+            }
+
             try
             {
                 await server.StartAsync(port, cancellationToken);
@@ -121,10 +202,15 @@ public sealed class CitationInteropHost : IAsyncDisposable
 
             _server = server;
             _generationShutdown = generationShutdown;
-            SetStatus(CitationInteropHostStatus.Running,
-                _bridge.IsInteractiveAvailable
-                    ? "兼容服务运行中：CAYW 选择器与 TexPile JSON-RPC 均可用。"
-                    : "兼容服务运行中（headless）：TexPile JSON-RPC 可用，交互式 CAYW 返回 ui_unavailable。",
+            string citationDetail = !settings.Enabled
+                ? "CAYW / TexPile 已关闭。"
+                : _runtime is not null
+                    ? "CAYW / TexPile 请求使用当前书库；未打开书库时返回不可用。"
+                    : _bridge.IsInteractiveAvailable
+                        ? "CAYW 选择器与 TexPile JSON-RPC 均可用。"
+                        : "（headless）TexPile JSON-RPC 可用，交互式 CAYW 返回 ui_unavailable。";
+            string connectorDetail = settings.ZoteroConnectorEnabled ? "Zotero Connector 题录保存已启用。" : "";
+            SetStatus(CitationInteropHostStatus.Running, $"兼容服务运行中：{citationDetail}{connectorDetail}",
                 settings.Endpoint);
         }
         finally

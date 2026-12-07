@@ -16,7 +16,7 @@ using Patchouli.Reading;
 
 namespace Patchouli.Tests;
 
-public sealed class DocumentTreeServiceTests
+public sealed partial class DocumentTreeServiceTests
 {
     [Theory]
     [InlineData(RuntimeHostKind.Desktop)]

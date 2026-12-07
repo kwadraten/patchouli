@@ -2,23 +2,21 @@ using System.Collections.ObjectModel;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
-using Patchouli.Core.Library;
 using Patchouli.Core.Results;
-using Patchouli.Core.Search;
-using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 
 namespace Patchouli.UI.ViewModels.Citations;
 
 /// <summary>One search result row in the citation picker.</summary>
 public sealed partial class CitationPickerResultViewModel : ViewModelBase
 {
-    public CitationPickerResultViewModel(LibraryItemRow row, ICommand addCommand)
+    public CitationPickerResultViewModel(CitationPickerItem row, ICommand addCommand)
     {
         Row = row;
         AddCommand = addCommand;
     }
 
-    public LibraryItemRow Row { get; }
+    public CitationPickerItem Row { get; }
 
     public ICommand AddCommand { get; }
 
@@ -58,7 +56,7 @@ public sealed partial class CitationPickerResultViewModel : ViewModelBase
 public sealed partial class CitationPickerEntryViewModel : ViewModelBase
 {
     public CitationPickerEntryViewModel(
-        LibraryItemRow row,
+        CitationPickerItem row,
         ICommand removeCommand,
         ICommand moveUpCommand,
         ICommand moveDownCommand)
@@ -69,7 +67,7 @@ public sealed partial class CitationPickerEntryViewModel : ViewModelBase
         MoveDownCommand = moveDownCommand;
     }
 
-    public LibraryItemRow Row { get; }
+    public CitationPickerItem Row { get; }
 
     public ICommand RemoveCommand { get; }
 
@@ -122,13 +120,12 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
     private int _searchGeneration;
     private const int PageSize = 50;
 
-    private readonly ILibraryItemQueryService _query;
+    private readonly ICitationUseCases _query;
     private readonly TimeSpan _debounce;
     private CancellationTokenSource? _searchCancellation;
-    private LibraryItemCursor? _nextCursor;
     private int _searchLimit = PageSize;
 
-    public CitationPickerViewModel(ILibraryItemQueryService query, TimeSpan? debounce = null)
+    public CitationPickerViewModel(ICitationUseCases query, TimeSpan? debounce = null)
     {
         _query = query;
         _debounce = debounce ?? TimeSpan.FromMilliseconds(300);
@@ -223,69 +220,36 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
     {
         if (reset)
         {
-            _nextCursor = null;
             _searchLimit = PageSize;
             Results.Clear();
         }
 
         string text = SearchText.Trim();
         int generation = ++_searchGeneration;
-        LibraryItemCursor? cursor = _nextCursor;
         int limit = _searchLimit;
         IsSearching = true;
         StatusText = "";
         try
         {
-            IReadOnlyList<LibraryItemRow> rows;
-            if (text.Length == 0)
+            Result<IReadOnlyList<CitationPickerItem>> found =
+                await _query.QueryPickerAsync(text, limit, cancellationToken);
+            if (generation != _searchGeneration || cancellationToken.IsCancellationRequested)
             {
-                Result<LibraryItemPage> page =
-                    await Task.Run(() => _query.ListRowsAsync(PageSize, cursor, null,
-                            cancellationToken: cancellationToken),
-                        cancellationToken);
-                if (generation != _searchGeneration || cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                if (page.IsFailure)
-                {
-                    StatusText = $"搜索失败：{page.ErrorMessage}";
-                    HasMore = false;
-                    return;
-                }
-
-                rows = page.Value.Rows;
-                _nextCursor = page.Value.NextCursor;
-                HasMore = _nextCursor is not null;
-            }
-            else
-            {
-                Result<IReadOnlyList<LibraryItemRow>> found = await Task.Run(() => _query.SearchRowsAsync(
-                    new BibliographicItemSearch(text, [], limit), cancellationToken), cancellationToken);
-                if (generation != _searchGeneration || cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                if (found.IsFailure)
-                {
-                    StatusText = $"搜索失败：{found.ErrorMessage}";
-                    HasMore = false;
-                    return;
-                }
-
-                rows = found.Value;
-                HasMore = rows.Count >= _searchLimit && _searchLimit < 500;
+                return;
             }
 
-            foreach (LibraryItemRow row in rows)
+            if (found.IsFailure)
             {
-                if (string.Equals(row.ItemType, "general", StringComparison.Ordinal))
-                {
-                    continue;
-                }
+                StatusText = $"搜索失败：{found.ErrorMessage}";
+                HasMore = false;
+                return;
+            }
 
+            IReadOnlyList<CitationPickerItem> rows = found.Value;
+            HasMore = rows.Count >= limit && limit < CitationLimits.MaxPickerResults;
+
+            foreach (CitationPickerItem row in rows)
+            {
                 if (Results.Any(result => result.ItemId == row.ItemId))
                 {
                     continue;
@@ -319,12 +283,8 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
     private async Task LoadMoreAsync()
     {
-        if (SearchText.Trim().Length > 0)
-        {
-            // Search has no cursor; widen the limit and top up (RunSearchAsync
-            // de-duplicates rows already shown).
-            _searchLimit += PageSize;
-        }
+        // The interaction is a bounded search window, never OFFSET paging.
+        _searchLimit = Math.Min(_searchLimit + PageSize, CitationLimits.MaxPickerResults);
 
         await RunSearchAsync(false);
     }
@@ -342,12 +302,12 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
             return;
         }
 
-        if (Picked.Count >= CitationInteropService.MaxPickEntries)
+        if (Picked.Count >= CitationLimits.MaxPickEntries)
         {
             // Refuse here, at the add path: picking past the service's pick
             // cap would only surface as a whole-pick rejection at confirm
             // time (ValidatePickAsync), after the user built the list.
-            StatusText = $"一次引用最多可选择 {CitationInteropService.MaxPickEntries} 条，请先移除部分条目。";
+            StatusText = $"一次引用最多可选择 {CitationLimits.MaxPickEntries} 条，请先移除部分条目。";
             return;
         }
 

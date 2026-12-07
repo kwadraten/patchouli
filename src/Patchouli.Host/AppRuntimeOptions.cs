@@ -63,23 +63,6 @@ public sealed record MinerUAppSettings(
     }
 }
 
-public sealed record ProviderCredentialAppSettings(
-    string CredentialId,
-    string ProviderId,
-    string DisplayName,
-    string SecretValue,
-    string Status,
-    string CreatedAt,
-    string UpdatedAt);
-
-public sealed record CredentialsAppSettings(IReadOnlyList<ProviderCredentialAppSettings> Providers)
-{
-    public static CredentialsAppSettings Default()
-    {
-        return new CredentialsAppSettings([]);
-    }
-}
-
 public sealed record DeviceRootBindingAppSettings(
     string LibraryId,
     string RootKind,
@@ -343,173 +326,20 @@ public sealed record SyncAppSettings(
     }
 }
 
-public sealed record UiPreferences(
-    Dictionary<string, bool> LibraryGridVisibleColumns,
-    Dictionary<string, double> LibraryGridColumnWidths,
-    Dictionary<string, int> LibraryGridColumnOrder,
-    bool ShowLibraryLeftSidebar = true,
-    bool ShowLibraryRightSidebar = true,
-    string PaletteId = UiColorPalettes.DefaultPaletteId,
-    string ReadingFontFamily = "",
-    double ReadingFontSize = 14,
-    string LibraryGridSortColumn = "",
-    bool LibraryGridSortDescending = false,
-    string ReadingCompareMode = UiPreferences.ReadingCompareModeSideBySide,
-    string ThemeMode = UiPreferences.ThemeModeSystem,
-    Dictionary<string, string>? SearchPageModes = null,
-    bool ParseVirtualLinksInSearchBar = true,
-    bool ExpandFullTextSearchResults = true,
-    bool ActivateWindowOnProtocolOpen = true)
+public sealed record RemotePeerAppSettings(
+    bool Enabled = false,
+    int Port = 4537,
+    string PersistentToken = "",
+    string PersistentScope = "full",
+    int ShortLivedTtlMinutes = 15,
+    string LastRemoteEndpoint = "http://127.0.0.1:4537",
+    string LastSshTarget = "",
+    string LastSshRemoteBinary = "")
 {
-    public const double DefaultReadingFontSize = 14;
-
-    public const string ThemeModeSystem = "system";
-    public const string ThemeModeLight = "light";
-    public const string ThemeModeDark = "dark";
-
-    // Persisted ids for the whole-book reading compare layout; anything unrecognized reads back
-    // as side-by-side so old or hand-edited settings files never break the reading surface.
-    public const string ReadingCompareModeSideBySide = "side_by_side";
-    public const string ReadingCompareModeStacked = "stacked";
-
-    public static string NormalizeReadingCompareMode(string? value)
+    public override string ToString()
     {
-        return string.Equals(value, ReadingCompareModeStacked, StringComparison.Ordinal)
-            ? ReadingCompareModeStacked
-            : ReadingCompareModeSideBySide;
+        return "Remote peer settings";
     }
-
-    public static string NormalizeThemeMode(string? value)
-    {
-        if (string.Equals(value, ThemeModeLight, StringComparison.OrdinalIgnoreCase))
-        {
-            return ThemeModeLight;
-        }
-
-        if (string.Equals(value, ThemeModeDark, StringComparison.OrdinalIgnoreCase))
-        {
-            return ThemeModeDark;
-        }
-
-        return ThemeModeSystem;
-    }
-
-    public static UiPreferences Default()
-    {
-        return new UiPreferences(new Dictionary<string, bool>(), new Dictionary<string, double>(),
-            new Dictionary<string, int>(),
-            true, true);
-    }
-}
-
-public sealed record MetadataSourcePreference(string SourceId, bool Enabled);
-
-public sealed record MetadataLookupAppSettings(IReadOnlyList<MetadataSourcePreference> Sources)
-{
-    public static MetadataLookupAppSettings Default()
-    {
-        return new MetadataLookupAppSettings(
-        [
-            new MetadataSourcePreference("calis", true),
-            new MetadataSourcePreference("nlc", true),
-            new MetadataSourcePreference("ndl", true),
-            new MetadataSourcePreference("cinii", true),
-            new MetadataSourcePreference("library-of-congress", true),
-            new MetadataSourcePreference("dnb", true),
-            new MetadataSourcePreference("bnf", true),
-            new MetadataSourcePreference("pmc-id-converter", true),
-            new MetadataSourcePreference("pubmed", true),
-            new MetadataSourcePreference("arxiv", true),
-            new MetadataSourcePreference("open-library", true),
-            new MetadataSourcePreference("datacite", true),
-            new MetadataSourcePreference("crossref", true),
-            new MetadataSourcePreference("openalex", true),
-            new MetadataSourcePreference("semantic-scholar", true),
-            new MetadataSourcePreference("google-books", false)
-        ]);
-    }
-
-    public static MetadataLookupAppSettings MergeWithDefaults(IEnumerable<MetadataSourcePreference>? saved)
-    {
-        List<MetadataSourcePreference> merged = new();
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-        foreach (MetadataSourcePreference source in saved ?? [])
-        {
-            string? id = source.SourceId?.Trim();
-            if (!string.IsNullOrWhiteSpace(id) && seen.Add(id))
-            {
-                merged.Add(new MetadataSourcePreference(id, source.Enabled));
-            }
-        }
-
-        foreach (MetadataSourcePreference source in Default().Sources)
-        {
-            if (seen.Add(source.SourceId))
-            {
-                merged.Add(source);
-            }
-        }
-
-        return new MetadataLookupAppSettings(merged);
-    }
-}
-
-public sealed record FileScanningAppSettings(IReadOnlyList<string> ExclusionPatterns)
-{
-    public static FileScanningAppSettings Default()
-    {
-        return new FileScanningAppSettings(
-        [
-            @"(^|/)bin(/|$)", @"(^|/)obj(/|$)", @"(^|/)node_modules(/|$)", @"(^|/)\.git(/|$)",
-            @"(^|/)\.svn(/|$)", @"(^|/)\.hg(/|$)", @"(^|/)\.vs(/|$)"
-        ]);
-    }
-}
-
-/// <summary>
-/// Device-local settings for the Better BibTeX CAYW / TexPile compatibility
-/// service (issue #14), persisted in the JSON "CitationInterop" section. The
-/// service is off by default; the port is user-configurable because 23119 is
-/// also Zotero's port, and a bind conflict must surface instead of silently
-/// moving to another port.
-/// </summary>
-public sealed record CitationInteropAppSettings(bool Enabled, int Port)
-{
-    public const int DefaultPort = 23119;
-
-    public static CitationInteropAppSettings Default()
-    {
-        return new CitationInteropAppSettings(false, DefaultPort);
-    }
-
-    public static int NormalizePort(int port)
-    {
-        return port is >= 1 and <= 65535 ? port : DefaultPort;
-    }
-
-    public string Endpoint => $"http://127.0.0.1:{NormalizePort(Port)}";
-}
-
-public sealed record SettingsSaveResult(
-    bool IsSuccess,
-    string? ErrorCode,
-    string? ErrorMessage,
-    string PathCategory,
-    bool CanRetry)
-{
-    public static SettingsSaveResult Success { get; } = new(true, null, null, "user_settings", false);
-}
-
-public sealed record SettingsLoadFailure(
-    string ErrorCode,
-    string ErrorMessage,
-    string PathCategory);
-
-public sealed record SettingsDiagnostic(string Code, string Message, string PathCategory);
-
-public sealed record SettingsLoadResult<T>(T Settings, IReadOnlyList<SettingsDiagnostic> Diagnostics)
-{
-    public bool IsSuccess => Diagnostics.Count == 0;
 }
 
 public sealed record PatchouliAppSettings(
@@ -525,6 +355,10 @@ public sealed record PatchouliAppSettings(
     public OcrEnginesAppSettings OcrEngines { get; init; } = OcrEnginesAppSettings.Default();
     public ImportAppSettings Import { get; init; } = ImportAppSettings.Default();
     public CitationInteropAppSettings CitationInterop { get; init; } = CitationInteropAppSettings.Default();
+    public RemotePeerAppSettings? RemotePeer { get; init; }
+
+    /// <summary>Device-local optional external Translation Server. Never Library-synced or remotely administered.</summary>
+    public Host.TranslationServer.TranslationServerOptions? TranslationServer { get; init; }
 
     /// <summary>
     /// Page render disk-cache bounds and PNG encoding quality (issue #57), persisted in the
@@ -628,6 +462,7 @@ public sealed record PatchouliAppSettings(
             JsonElement? llm = GetSection(root, "Llm");
             JsonElement? agents = GetSection(root, "Agents") ?? GetSection(root, "AgentIntegration");
             JsonElement? citationInterop = GetSection(root, "CitationInterop");
+            JsonElement? remotePeer = GetSection(root, "RemotePeer");
             JsonElement? renderCache = GetSection(root, "RenderCache");
             JsonElement? network = GetSection(root, "Network");
 
@@ -667,7 +502,9 @@ public sealed record PatchouliAppSettings(
                     ReadStringStringDict(ui, "SearchPageModes", defaults.Ui.SearchPageModes),
                     ReadBool(ui, "ParseVirtualLinksInSearchBar", defaults.Ui.ParseVirtualLinksInSearchBar),
                     ReadBool(ui, "ExpandFullTextSearchResults", defaults.Ui.ExpandFullTextSearchResults),
-                    ReadBool(ui, "ActivateWindowOnProtocolOpen", defaults.Ui.ActivateWindowOnProtocolOpen)))
+                    ReadBool(ui, "ActivateWindowOnProtocolOpen", defaults.Ui.ActivateWindowOnProtocolOpen),
+                    UiPreferences.NormalizePageTurnDebounceMs(
+                        ReadInt(ui, "PageTurnDebounceMs", defaults.Ui.PageTurnDebounceMs))))
             {
                 MetadataLookup = MetadataLookupAppSettings.MergeWithDefaults(ReadMetadataSources(metadataLookup)),
                 FileScanning = new FileScanningAppSettings(
@@ -675,6 +512,12 @@ public sealed record PatchouliAppSettings(
                 OcrEngines = ReadOcrEngines(ocrEngines, defaults.OcrEngines),
                 Import = ReadImport(import, defaults.Import),
                 CitationInterop = ReadCitationInterop(citationInterop, defaults.CitationInterop),
+                RemotePeer = ReadRemotePeer(remotePeer, defaults.RemotePeer),
+                TranslationServer = GetSection(root, "TranslationServer") is
+                    { ValueKind: JsonValueKind.Object } translationServer
+                    ? new Host.TranslationServer.TranslationServerOptions(ReadString(translationServer, "BaseUrl", ""),
+                        ReadBool(translationServer, "AllowNonLoopback", false))
+                    : null,
                 RenderCache = ReadRenderCache(renderCache, defaults.RenderCache),
                 Network = ReadNetwork(network, defaults.Network),
                 Llm = ReadLlm(llm, defaults.Llm),
@@ -893,7 +736,8 @@ public sealed record PatchouliAppSettings(
                 Ui.SearchPageModes,
                 Ui.ParseVirtualLinksInSearchBar,
                 Ui.ExpandFullTextSearchResults,
-                Ui.ActivateWindowOnProtocolOpen
+                Ui.ActivateWindowOnProtocolOpen,
+                PageTurnDebounceMs = UiPreferences.NormalizePageTurnDebounceMs(Ui.PageTurnDebounceMs)
             });
             if (Sync.IsSettingEnabled(LibrarySettingKeys.MetadataLookup))
             {
@@ -913,10 +757,17 @@ public sealed record PatchouliAppSettings(
             });
             root[LlmProviderCatalog.SectionName] = SerializeLlm(Llm);
             root["Agents"] = SerializeAgents(Agents);
+            if (RemotePeer is not null)
+            {
+                root["RemotePeer"] = JsonSerializer.SerializeToNode(RemotePeer);
+            }
+
+            root["TranslationServer"] = JsonSerializer.SerializeToNode(TranslationServer);
             root["CitationInterop"] = JsonSerializer.SerializeToNode(new
             {
                 CitationInterop.Enabled,
-                CitationInterop.Port
+                CitationInterop.Port,
+                CitationInterop.ZoteroConnectorEnabled
             });
             RenderCacheAppSettings normalizedRenderCache = RenderCache.Normalize();
             root["RenderCache"] = JsonSerializer.SerializeToNode(new
@@ -1104,7 +955,8 @@ public sealed record PatchouliAppSettings(
                     Ui.SearchPageModes,
                     Ui.ParseVirtualLinksInSearchBar,
                     Ui.ExpandFullTextSearchResults,
-                    Ui.ActivateWindowOnProtocolOpen
+                    Ui.ActivateWindowOnProtocolOpen,
+                    PageTurnDebounceMs = UiPreferences.NormalizePageTurnDebounceMs(Ui.PageTurnDebounceMs)
                 });
             }
 
@@ -1143,12 +995,18 @@ public sealed record PatchouliAppSettings(
                 });
             }
 
+            if (saveAll || dirtyFields!.Contains("TranslationServer"))
+            {
+                root["TranslationServer"] = JsonSerializer.SerializeToNode(TranslationServer);
+            }
+
             if (saveAll || dirtyFields!.Contains("CitationInterop"))
             {
                 root["CitationInterop"] = JsonSerializer.SerializeToNode(new
                 {
                     CitationInterop.Enabled,
-                    CitationInterop.Port
+                    CitationInterop.Port,
+                    CitationInterop.ZoteroConnectorEnabled
                 });
             }
 
@@ -1175,6 +1033,13 @@ public sealed record PatchouliAppSettings(
             if (saveAll || dirtyFields!.Contains("Agents"))
             {
                 root["Agents"] = SerializeAgents(Agents);
+            }
+
+            // A general settings save may hold a snapshot from before a credential rotation.
+            if (RemotePeer is not null && (dirtyFields?.Contains("RemotePeer") == true ||
+                                           (saveAll && root["RemotePeer"] is not JsonObject)))
+            {
+                root["RemotePeer"] = JsonSerializer.SerializeToNode(RemotePeer);
             }
 
             temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
@@ -1487,6 +1352,25 @@ public sealed record PatchouliAppSettings(
                 ReadDouble(element, "MaxFailedPageRatio", fallback.MaxFailedPageRatio)));
     }
 
+    private static RemotePeerAppSettings? ReadRemotePeer(JsonElement? section, RemotePeerAppSettings? fallback)
+    {
+        if (section is not { ValueKind: JsonValueKind.Object } element)
+        {
+            return fallback;
+        }
+
+        fallback ??= new RemotePeerAppSettings();
+        return new RemotePeerAppSettings(
+            ReadBool(element, "Enabled", fallback.Enabled),
+            ReadInt(element, "Port", fallback.Port),
+            ReadString(element, "PersistentToken", fallback.PersistentToken),
+            ReadString(element, "PersistentScope", fallback.PersistentScope),
+            ReadInt(element, "ShortLivedTtlMinutes", fallback.ShortLivedTtlMinutes),
+            ReadString(element, "LastRemoteEndpoint", fallback.LastRemoteEndpoint),
+            ReadString(element, "LastSshTarget", fallback.LastSshTarget),
+            ReadString(element, "LastSshRemoteBinary", fallback.LastSshRemoteBinary));
+    }
+
     private static CitationInteropAppSettings ReadCitationInterop(JsonElement? section,
         CitationInteropAppSettings fallback)
     {
@@ -1497,7 +1381,10 @@ public sealed record PatchouliAppSettings(
 
         return new CitationInteropAppSettings(
             ReadBool(element, "Enabled", fallback.Enabled),
-            CitationInteropAppSettings.NormalizePort(ReadInt(element, "Port", fallback.Port)));
+            CitationInteropAppSettings.NormalizePort(ReadInt(element, "Port", fallback.Port)))
+        {
+            ZoteroConnectorEnabled = ReadBool(element, "ZoteroConnectorEnabled", fallback.ZoteroConnectorEnabled)
+        };
     }
 
     /// <summary>

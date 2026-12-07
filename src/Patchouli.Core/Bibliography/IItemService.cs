@@ -9,6 +9,22 @@ public interface IItemService
         CreateItemRequest request,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Creates every requested item in one transaction and one Library revision, or none
+    /// (issue #59 batch capture). Unlike <see cref="CreateItemAsync(CreateItemRequest, CancellationToken)"/>,
+    /// unsupported creator or date roles are rejected instead of normalized, so a caller's
+    /// explicit role mapping can never be silently replaced. A failure carries
+    /// <see cref="ItemBatchFailureDetails"/> naming the offending request. Returns the created
+    /// ids in request order (no per-item read-back).
+    /// </summary>
+    Task<Result<IReadOnlyList<ItemId>>> CreateItemsAsync(
+        IReadOnlyList<CreateItemRequest> requests,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<IReadOnlyList<ItemId>>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Atomic batch item creation is unavailable."));
+    }
+
     /// <summary>Creates an imported item and its primary document atomically, rejecting owned file content.</summary>
     Task<Result<ItemMetadata>> CreateItemWithPrimaryDocumentAsync(
         CreateItemRequest request,
@@ -119,3 +135,31 @@ public interface IItemService
         IdentifierId identifierId,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>Identifies the request of a failed <see cref="IItemService.CreateItemsAsync"/> batch.</summary>
+public sealed record ItemBatchFailureDetails(int RequestIndex) : IResultFailureDetails
+{
+    public string Kind => "item_batch";
+}
+
+/// <summary>Bounded exact identifier lookup used for capture duplicate candidates (no full-library scan).</summary>
+public interface IItemIdentifierLookup
+{
+    /// <summary>Maximum number of identifiers per lookup.</summary>
+    const int MaxIdentifiers = 1000;
+
+    /// <summary>Maximum returned candidate matches; excess fails explicitly instead of truncating.</summary>
+    const int MaxMatches = 4000;
+
+    const string MatchLimitExceeded = "identifier_match_limit_exceeded";
+
+    /// <summary>
+    /// Returns active, non-merged items in the current Library having any of the identifiers.
+    /// Schemes compare exactly after normalization; values compare case-insensitively (ASCII).
+    /// </summary>
+    Task<Result<IReadOnlyList<ItemIdentifierMatch>>> FindActiveItemsAsync(
+        IReadOnlyList<ItemIdentifierInput> identifiers,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record ItemIdentifierMatch(string Scheme, string Value, ItemId ItemId);

@@ -1,7 +1,13 @@
+using Patchouli.Core.Capture;
 using Patchouli.Core.Ids;
 
 namespace Patchouli.Core.Bibliography;
 
+/// <param name="CaptureProvenance">
+/// Optional capture provenance (issue #59) written with the item in the same transaction:
+/// source fields without a Patchouli column, the source citation key and source keys. It is
+/// audit data, never CSL variables.
+/// </param>
 public sealed record CreateItemRequest(
     string ItemType,
     string Title,
@@ -32,7 +38,8 @@ public sealed record CreateItemRequest(
     IReadOnlyList<ItemCreatorInput>? Creators = null,
     IReadOnlyList<ItemDateInput>? Dates = null,
     IReadOnlyList<ItemIdentifierInput>? Identifiers = null,
-    IReadOnlyList<CollectionId>? Collections = null);
+    IReadOnlyList<CollectionId>? Collections = null,
+    ItemCaptureProvenance? CaptureProvenance = null);
 
 public sealed record ItemIdentifierInput(
     string Scheme,

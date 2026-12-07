@@ -1,6 +1,7 @@
 using Patchouli.Core.Import;
 using Patchouli.Core.Results;
 using Patchouli.UI.ViewModels.Dialogs;
+using Patchouli.UseCases.Import;
 
 namespace Patchouli.UI.Services;
 
@@ -24,27 +25,24 @@ public sealed record DragDropImportOutcome(
 }
 
 /// <summary>
-/// Issue #11: window PDF drag-drop import. Follows the "PDF drag" behavior setting
-/// (independent from MCP add), reuses the shared <see cref="IFileImportService"/> core,
-/// and uses the same blocking progress dialog + interaction spec as scan import:
-/// current file, total progress, final added/duplicates/failures, with visible progress
-/// during long fingerprinting and the scan import's cancellation semantics (per-file
-/// atomic commits: completed files are kept, not-started files are skipped; cancellation
-/// never leaves half a book). Non-PDF files, directories and inaccessible files get
-/// explicit feedback instead of silent success.
+/// Issue #11: window PDF drag-drop import through the current library session.
+/// Local imports follow the "PDF drag" behavior setting and remote imports upload the PDF.
+/// The blocking dialog reports progress per file. Each import commits atomically, so
+/// cancellation keeps committed files and skips those still waiting. Rejected paths and
+/// import failures appear in the summary.
 /// </summary>
 public sealed class PdfDragDropImporter
 {
-    private readonly IFileImportService _fileImport;
+    private readonly ILibraryImportUseCases _imports;
     private readonly IModalOperationRunner _modalOperations;
     private readonly IDialogService _dialogs;
 
     public PdfDragDropImporter(
-        IFileImportService fileImport,
+        ILibraryImportUseCases imports,
         IModalOperationRunner modalOperations,
         IDialogService dialogs)
     {
-        _fileImport = fileImport;
+        _imports = imports;
         _modalOperations = modalOperations;
         _dialogs = dialogs;
     }
@@ -120,12 +118,11 @@ public sealed class PdfDragDropImporter
                 cancellationToken.ThrowIfCancellationRequested();
                 string path = pdfs[index];
                 string fileName = Path.GetFileName(path);
-                // Visible progress during long fingerprinting: the import core reports per
-                // file, and cancellation is observed between files so a book is never half
-                // imported (per-file atomic commits).
+                // Show the current file while the use case fingerprints or uploads it.
                 context.Report(index + 1, pdfs.Count, $"正在导入 {index + 1}/{pdfs.Count}：{fileName}", fileName);
-                Result<FileImportResult> imported = await _fileImport.ImportAsync(
-                    new FileImportRequest(path, "pdf", FileImportTrigger.DragDrop), context.CancellationToken);
+                Result<FileImportResult> imported = await _imports.AddFileAsync(
+                    new LibraryAddRequest(path, Guid.CreateVersion7(), "pdf", LibraryImportOrigin.DragDrop,
+                        LibraryImportKinds.Pdf), context.CancellationToken);
                 if (imported.IsSuccess)
                 {
                     if (imported.Value.Reused)

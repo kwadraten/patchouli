@@ -14,8 +14,8 @@ namespace Patchouli.Infrastructure.Documents.Translations;
 
 /// <summary>
 /// Reads and writes box-derived page translations. Stored rows always track the page's current
-/// committed tree revision: reading a stale translation realigns it first, and writing replaces
-/// the whole page atomically after validating the submitted markdown against the source.
+/// committed tree revision: workflow reads can realign stale rows, while explicit read-only
+/// projections never persist. Writes replace the whole page atomically after validation.
 /// </summary>
 public sealed class PageTranslationService : IPageTranslationService
 {
@@ -58,11 +58,20 @@ public sealed class PageTranslationService : IPageTranslationService
         _revisions = revisions;
     }
 
-    public async Task<Result<PageXmlTranslation>> GetPageXmlAsync(
-        DocumentInstanceId documentInstanceId,
-        PageId pageId,
-        int pageIndex,
-        CancellationToken cancellationToken = default)
+    public Task<Result<PageXmlTranslation>> GetPageXmlAsync(DocumentInstanceId documentInstanceId, PageId pageId,
+        int pageIndex, CancellationToken cancellationToken = default)
+    {
+        return GetPageXmlCoreAsync(documentInstanceId, pageId, pageIndex, true, cancellationToken);
+    }
+
+    public Task<Result<PageXmlTranslation>> GetPageXmlReadOnlyAsync(DocumentInstanceId documentInstanceId,
+        PageId pageId, int pageIndex, CancellationToken cancellationToken = default)
+    {
+        return GetPageXmlCoreAsync(documentInstanceId, pageId, pageIndex, false, cancellationToken);
+    }
+
+    private async Task<Result<PageXmlTranslation>> GetPageXmlCoreAsync(DocumentInstanceId documentInstanceId,
+        PageId pageId, int pageIndex, bool realign, CancellationToken cancellationToken)
     {
         if (pageIndex <= 0)
         {
@@ -77,7 +86,7 @@ public sealed class PageTranslationService : IPageTranslationService
         }
 
         DocumentTreeRevision revision = revisionResult.Value;
-        Result<PageTranslationHeaderRow?> headerResult = await RealignIfNeededAsync(revision, cancellationToken);
+        Result<PageTranslationHeaderRow?> headerResult = await ReadHeaderAsync(revision, realign, cancellationToken);
         if (headerResult.IsFailure)
         {
             return Result<PageXmlTranslation>.Failure(headerResult.ErrorCode!, headerResult.ErrorMessage!);
@@ -652,10 +661,20 @@ public sealed class PageTranslationService : IPageTranslationService
         };
     }
 
-    public async Task<TranslatedPageMarkdown?> GetPageTranslationAsync(
-        DocumentInstanceId documentInstanceId,
-        PageId pageId,
+    public Task<TranslatedPageMarkdown?> GetPageTranslationAsync(DocumentInstanceId documentInstanceId, PageId pageId,
         CancellationToken cancellationToken = default)
+    {
+        return GetPageTranslationCoreAsync(documentInstanceId, pageId, true, cancellationToken);
+    }
+
+    public Task<TranslatedPageMarkdown?> GetPageTranslationReadOnlyAsync(DocumentInstanceId documentInstanceId,
+        PageId pageId, CancellationToken cancellationToken = default)
+    {
+        return GetPageTranslationCoreAsync(documentInstanceId, pageId, false, cancellationToken);
+    }
+
+    private async Task<TranslatedPageMarkdown?> GetPageTranslationCoreAsync(DocumentInstanceId documentInstanceId,
+        PageId pageId, bool realign, CancellationToken cancellationToken)
     {
         try
         {
@@ -667,7 +686,8 @@ public sealed class PageTranslationService : IPageTranslationService
             }
 
             DocumentTreeRevision revision = revisionResult.Value;
-            Result<PageTranslationHeaderRow?> headerResult = await RealignIfNeededAsync(revision, cancellationToken);
+            Result<PageTranslationHeaderRow?>
+                headerResult = await ReadHeaderAsync(revision, realign, cancellationToken);
             if (headerResult.IsFailure || headerResult.Value is null)
             {
                 return null;
@@ -820,6 +840,21 @@ public sealed class PageTranslationService : IPageTranslationService
         }
 
         return persisted;
+    }
+
+    private async Task<Result<PageTranslationHeaderRow?>> ReadHeaderAsync(DocumentTreeRevision revision, bool realign,
+        CancellationToken token)
+    {
+        if (realign)
+        {
+            return await RealignIfNeededAsync(revision, token);
+        }
+
+        PageTranslationHeaderRow? header = await LoadHeaderAsync(revision.PageId, token);
+        return header is not null && header.SourceTreeRevisionId != revision.TreeRevisionId.ToString()
+            ? Result<PageTranslationHeaderRow?>.Failure(AppErrorCodes.Conflict,
+                "The page translations changed while reading the XML translation.")
+            : Result<PageTranslationHeaderRow?>.Success(header);
     }
 
     private async Task<Result<PageTranslationHeaderRow?>> RealignIfNeededAsync(

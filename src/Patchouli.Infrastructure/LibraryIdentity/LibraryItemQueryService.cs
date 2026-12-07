@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Data.Common;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Patchouli.Core.Bibliography;
@@ -63,13 +64,14 @@ public sealed class LibraryItemQueryService : ILibraryItemQueryService
         Dictionary<string, object?>? filterParameters = null;
         if (search is not null)
         {
-            Result<IReadOnlyList<string>> rewrites = await RewriteSearchQueryAsync(search.Query, cancellationToken);
-            if (rewrites.IsFailure)
+            Result<(string Sql, Dictionary<string, object?> Parameters)> filter =
+                await BuildSearchFilterAsync(search, cancellationToken);
+            if (filter.IsFailure)
             {
-                return Result<LibraryItemPage>.Failure(rewrites.ErrorCode!, rewrites.ErrorMessage!);
+                return Result<LibraryItemPage>.Failure(filter.ErrorCode!, filter.ErrorMessage!);
             }
 
-            (filterSql, filterParameters) = BuildSearchFilter(search, rewrites.Value);
+            (filterSql, filterParameters) = filter.Value;
         }
 
         (Result<IReadOnlyList<LibraryItemRow>> result, bool hasMore) =
@@ -81,11 +83,125 @@ public sealed class LibraryItemQueryService : ILibraryItemQueryService
             return Result<LibraryItemPage>.Failure(result.ErrorCode!, result.ErrorMessage!);
         }
 
-        LibraryItemRow[] rows = result.Value.ToArray();
+        return Result<LibraryItemPage>.Success(BuildPage(result.Value.ToArray(), hasMore));
+    }
+
+    /// <summary>
+    /// Same filtered keyset page as the paged <see cref="ListRowsAsync"/>, plus the Library
+    /// watermark. One explicit deferred read transaction covers the page rows, their batched
+    /// enrichment and the <c>library_metadata</c> read, so the reported revision belongs to the
+    /// snapshot that produced the rows (issue #84 catalog contract).
+    /// </summary>
+    public async Task<Result<LibraryItemWatermarkedPage>> ListRowsWithWatermarkAsync(
+        int limit,
+        LibraryItemCursor? after,
+        IReadOnlyList<string>? requiredTags = null,
+        CollectionId? requiredCollection = null,
+        bool untaggedOnly = false,
+        BibliographicItemSearch? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (limit <= 0)
+        {
+            return Result<LibraryItemWatermarkedPage>.Failure(AppErrorCodes.ValidationFailed,
+                "Page limit must be a positive integer.");
+        }
+
+        string filterSql = "";
+        Dictionary<string, object?>? filterParameters = null;
+        if (search is not null)
+        {
+            Result<(string Sql, Dictionary<string, object?> Parameters)> filter =
+                await BuildSearchFilterAsync(search, cancellationToken);
+            if (filter.IsFailure)
+            {
+                return Result<LibraryItemWatermarkedPage>.Failure(filter.ErrorCode!, filter.ErrorMessage!);
+            }
+
+            (filterSql, filterParameters) = filter.Value;
+        }
+
+        try
+        {
+            await using SqliteConnection connection = _connectionFactory.CreateReadConnection();
+            await connection.OpenAsync(cancellationToken);
+            // Deferred by name, not by the ADO default: the read pool runs with
+            // PRAGMA query_only, and a default Serializable begin acquires a write-intent
+            // lock that fails immediately there. A deferred begin starts the snapshot at the
+            // first read and never attempts a write.
+            await using DbTransaction transaction = connection.BeginTransaction(true);
+            (Result<IReadOnlyList<LibraryItemRow>> result, bool hasMore) = await QueryPageCoreAsync(
+                connection, transaction, limit, after, QueryScope.Active, cancellationToken,
+                requiredTags: requiredTags, requiredCollection: requiredCollection,
+                untaggedOnly: untaggedOnly, extraFilter: filterSql, extraParameters: filterParameters);
+            if (result.IsFailure)
+            {
+                return Result<LibraryItemWatermarkedPage>.Failure(result.ErrorCode!, result.ErrorMessage!);
+            }
+
+            LibraryItemRow[] rows = result.Value.ToArray();
+            WatermarkRow? metadata = await connection.QuerySingleOrDefaultAsync<WatermarkRow>(
+                WatermarkSql, transaction: transaction);
+            if (metadata is null || string.IsNullOrWhiteSpace(metadata.LibraryId))
+            {
+                return Result<LibraryItemWatermarkedPage>.Failure(AppErrorCodes.InvalidState,
+                    "Current library metadata was not found.");
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return Result<LibraryItemWatermarkedPage>.Success(new LibraryItemWatermarkedPage(
+                BuildPage(rows, hasMore),
+                new LibraryWatermark(LibraryId.Parse(metadata.LibraryId), metadata.LibraryRevision)));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (UnexpectedExceptionReporter.ReportCatch(exception,
+                                              "infrastructure.library-item-query"))
+        {
+            return Result<LibraryItemWatermarkedPage>.Failure(AppErrorCodes.DatabaseError,
+                $"Database operation failed: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Builds the search WHERE fragment, running the per-library rewrite plan first, so paged
+    /// and watermarked callers share one free-text execution point.
+    /// </summary>
+    private async Task<Result<(string Sql, Dictionary<string, object?> Parameters)>> BuildSearchFilterAsync(
+        BibliographicItemSearch search, CancellationToken cancellationToken)
+    {
+        Result<IReadOnlyList<string>> rewrites = await RewriteSearchQueryAsync(search.Query, cancellationToken);
+        if (rewrites.IsFailure)
+        {
+            return Result<(string, Dictionary<string, object?>)>.Failure(rewrites.ErrorCode!, rewrites.ErrorMessage!);
+        }
+
+        (string sql, Dictionary<string, object?> parameters) = BuildSearchFilter(search, rewrites.Value);
+        return Result<(string, Dictionary<string, object?>)>.Success((sql, parameters));
+    }
+
+    private static LibraryItemPage BuildPage(LibraryItemRow[] rows, bool hasMore)
+    {
         LibraryItemCursor? nextCursor = rows.Length == 0
             ? null
             : new LibraryItemCursor(rows[^1].ItemId, rows[^1].CreatedAt);
-        return Result<LibraryItemPage>.Success(new LibraryItemPage(rows, nextCursor, hasMore));
+        return new LibraryItemPage(rows, nextCursor, hasMore);
+    }
+
+    private const string WatermarkSql =
+        """
+        select library_id as LibraryId, coalesce(library_revision, 0) as LibraryRevision
+        from library_metadata
+        order by created_at, library_id
+        limit 1;
+        """;
+
+    private sealed class WatermarkRow
+    {
+        public string LibraryId { get; init; } = "";
+        public long LibraryRevision { get; init; }
     }
 
     public async Task<Result<IReadOnlyList<LibraryItemRow>>> GetRowsByIdsAsync(
@@ -128,11 +244,7 @@ public sealed class LibraryItemQueryService : ILibraryItemQueryService
             return Result<LibraryItemPage>.Failure(result.ErrorCode!, result.ErrorMessage!);
         }
 
-        LibraryItemRow[] rows = result.Value.ToArray();
-        LibraryItemCursor? nextCursor = rows.Length == 0
-            ? null
-            : new LibraryItemCursor(rows[^1].ItemId, rows[^1].CreatedAt);
-        return Result<LibraryItemPage>.Success(new LibraryItemPage(rows, nextCursor, hasMore));
+        return Result<LibraryItemPage>.Success(BuildPage(result.Value.ToArray(), hasMore));
     }
 
     public async Task<Result<IReadOnlyList<LibraryItemRow>>> SearchRowsAsync(
@@ -649,169 +761,8 @@ public sealed class LibraryItemQueryService : ILibraryItemQueryService
         {
             await using SqliteConnection connection = _connectionFactory.CreateReadConnection();
             await connection.OpenAsync(cancellationToken);
-
-            bool probeHasMore = limit is not null;
-            int take = limit is null ? int.MaxValue : limit.Value + 1;
-            string itemIdFilter = itemIds is null
-                ? ""
-                : "and i.item_id in @ItemIds ";
-            string lifecycleClause = scope == QueryScope.Trash
-                ? "and i.deleted_at is not null and i.merged_into_item_id is null"
-                : "and i.deleted_at is null and i.merged_into_item_id is null";
-            string tagFilter = BuildTagFilter(requiredTags);
-            string collectionFilter = requiredCollection is null
-                ? ""
-                : """
-                  and i.item_id in (
-                      select ic.item_id
-                      from item_collections ic
-                      where ic.collection_id = @RequiredCollectionId
-                  )
-                  """;
-            string untaggedFilter = untaggedOnly
-                ? """
-                  and not exists (
-                      select 1 from item_tag_memberships utm where utm.item_id = i.item_id
-                  )
-                  """
-                : "";
-            string keysetClause = after is null
-                ? ""
-                : "and (i.created_at, i.item_id) < (@AfterCreatedAt, @AfterItemId) ";
-            DynamicParameters parameters = new();
-            parameters.Add("Limit", take);
-            if (after is not null)
-            {
-                parameters.Add("AfterCreatedAt", after.CreatedAt);
-                parameters.Add("AfterItemId", after.ItemId.ToString());
-            }
-
-            parameters.Add("ItemIds", itemIds?.Select(static id => id.ToString()).ToArray());
-            parameters.Add("RequiredTags", requiredTags?.ToArray());
-            parameters.Add("RequiredTagCount", requiredTags?.Count ?? 0);
-            parameters.Add("RequiredCollectionId", requiredCollection?.ToString());
-            if (extraParameters is not null)
-            {
-                foreach (KeyValuePair<string, object?> pair in extraParameters)
-                {
-                    parameters.Add(pair.Key, pair.Value);
-                }
-            }
-
-            IEnumerable<CoreRow> rows = await connection.QueryAsync<CoreRow>(
-                string.Format(CultureInfo.InvariantCulture, CoreRowSqlTemplate, itemIdFilter, lifecycleClause,
-                    tagFilter, extraFilter, keysetClause, collectionFilter, untaggedFilter),
-                parameters);
-
-            CoreRow[] coreRows = rows.ToArray();
-            bool hasMore = probeHasMore && coreRows.Length > limit;
-            if (probeHasMore && coreRows.Length > limit)
-            {
-                coreRows = coreRows.Take(limit.Value).ToArray();
-            }
-
-            if (coreRows.Length == 0)
-            {
-                return (Result<IReadOnlyList<LibraryItemRow>>.Success([]), false);
-            }
-
-            string[] itemIdTexts = coreRows.Select(static row => row.ItemId).ToArray();
-            string[] docIdTexts = coreRows
-                .Select(static row => row.DocumentInstanceId)
-                .Where(static id => !string.IsNullOrWhiteSpace(id))
-                .Select(static id => id!)
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-
-            Dictionary<string, string> authorsByItem = (await connection.QueryAsync<AuthorRow>(
-                    AuthorRowSql, new { ItemIds = itemIdTexts }))
-                .GroupBy(static row => row.ItemId, StringComparer.Ordinal)
-                .ToDictionary(static group => group.Key, static group => string.Join(", ", group
-                    .Select(row =>
-                        ItemCreatorNameFormatter.Format(row.Family, row.Given, row.Literal, row.Suffix, row.Particles))
-                    .Where(name => !string.IsNullOrWhiteSpace(name))), StringComparer.Ordinal);
-            Dictionary<string, string> issuedDates = (await connection.QueryAsync<IssuedDateRow>(
-                    IssuedDateRowSql, new { ItemIds = itemIdTexts }))
-                .GroupBy(static row => row.ItemId, StringComparer.Ordinal)
-                .ToDictionary(static group => group.Key, static group => group.First().Literal, StringComparer.Ordinal);
-
-            Dictionary<string, int> pageCounts = ToCountMap(await connection.QueryAsync<DocCountRow>(
-                PageCountSql, new { DocIds = docIdTexts }));
-            Dictionary<string, int> searchUnitCounts = ToCountMap(await connection.QueryAsync<DocCountRow>(
-                SearchUnitCountSql, new { DocIds = docIdTexts }));
-            HashSet<string> currentLayouts = (await connection.QueryAsync<string>(CurrentLayoutSql,
-                new { DocIds = docIdTexts })).ToHashSet(StringComparer.Ordinal);
-            HashSet<string> documentsWithOcrText = (await connection.QueryAsync<string>(OcrTextDocumentSql,
-                new { DocIds = docIdTexts })).ToHashSet(StringComparer.Ordinal);
-            Dictionary<string, string> indexStatusByDoc = (await connection.QueryAsync<IndexStatusRow>(
-                    IndexStatusSql, new { DocIds = docIdTexts }))
-                .ToDictionary(static row => row.DocumentInstanceId, static row => row.IndexStatus,
-                    StringComparer.Ordinal);
-            Dictionary<string, string> latestOcrStateByDoc = (await connection.QueryAsync<LatestOcrStateRow>(
-                    LatestOcrStateSql, new { DocIds = docIdTexts }))
-                .ToDictionary(static row => row.DocumentInstanceId, static row => row.State,
-                    StringComparer.Ordinal);
-            Dictionary<string, string> latestOcrErrorByDoc = (await connection.QueryAsync<LatestOcrErrorRow>(
-                    LatestOcrErrorSql, new { DocIds = docIdTexts }))
-                .GroupBy(static row => row.DocumentInstanceId, StringComparer.Ordinal)
-                .ToDictionary(static group => group.Key, static group => group.First().ErrorMessage,
-                    StringComparer.Ordinal);
-
-            List<LibraryItemRow> models = new(coreRows.Length);
-            foreach (CoreRow row in coreRows)
-            {
-                int pageCount = row.DocumentInstanceId is not null &&
-                                pageCounts.TryGetValue(row.DocumentInstanceId, out int pages)
-                    ? pages
-                    : 0;
-                int searchUnitCount = row.DocumentInstanceId is not null &&
-                                      searchUnitCounts.TryGetValue(row.DocumentInstanceId, out int units)
-                    ? units
-                    : 0;
-                string indexStatus = row.DocumentInstanceId is not null &&
-                                     indexStatusByDoc.TryGetValue(row.DocumentInstanceId, out string? status)
-                    ? status
-                    : "not_indexed";
-                string? latestState = row.DocumentInstanceId is not null &&
-                                      latestOcrStateByDoc.TryGetValue(row.DocumentInstanceId, out string? state)
-                    ? state
-                    : null;
-                string? latestError = row.DocumentInstanceId is not null &&
-                                      latestOcrErrorByDoc.TryGetValue(row.DocumentInstanceId, out string? error)
-                    ? error
-                    : null;
-
-                authorsByItem.TryGetValue(row.ItemId, out string? authors);
-                issuedDates.TryGetValue(row.ItemId, out string? issuedLiteral);
-
-                models.Add(new LibraryItemRow(
-                    ItemId.Parse(row.ItemId),
-                    row.Title,
-                    row.ItemType,
-                    string.IsNullOrWhiteSpace(authors) ? FormatCreators(row.CreatorsJson) : authors,
-                    string.IsNullOrWhiteSpace(issuedLiteral) ? NullIfWhiteSpace(row.Date) : issuedLiteral,
-                    NullIfWhiteSpace(row.PublicationTitle),
-                    NullIfWhiteSpace(row.Publisher),
-                    string.IsNullOrWhiteSpace(row.DocumentInstanceId)
-                        ? null
-                        : DocumentInstanceId.Parse(row.DocumentInstanceId),
-                    NullIfWhiteSpace(row.LinkedFileName),
-                    NullIfWhiteSpace(row.FileAssetId),
-                    row.SourcePath,
-                    row.CreatedAt,
-                    pageCount,
-                    searchUnitCount,
-                    row.DocumentInstanceId is not null && documentsWithOcrText.Contains(row.DocumentInstanceId),
-                    PrimaryDocumentOcrIndexState.Resolve(row.DocumentInstanceId is not null, latestState, latestError,
-                        row.DocumentInstanceId is not null && currentLayouts.Contains(row.DocumentInstanceId),
-                        string.Equals(indexStatus, "current", StringComparison.Ordinal)),
-                    indexStatus,
-                    NullIfWhiteSpace(row.DeletedAt),
-                    NullIfWhiteSpace(row.MergedIntoItemId),
-                    ParseTags(row.TagsJson)));
-            }
-
-            return (Result<IReadOnlyList<LibraryItemRow>>.Success(models), hasMore);
+            return await QueryPageCoreAsync(connection, null, limit, after, scope, cancellationToken,
+                itemIds, requiredTags, requiredCollection, untaggedOnly, extraFilter, extraParameters);
         }
         catch (OperationCanceledException)
         {
@@ -823,6 +774,189 @@ public sealed class LibraryItemQueryService : ILibraryItemQueryService
             return (Result<IReadOnlyList<LibraryItemRow>>.Failure(AppErrorCodes.DatabaseError,
                 $"Database operation failed: {exception.Message}"), false);
         }
+    }
+
+    /// <summary>
+    /// Page query over an already-open connection. Every statement binds the caller's optional
+    /// transaction, so a caller that opened a read transaction (the watermarked catalog path)
+    /// reads its page, enrichment and watermark from one SQLite snapshot.
+    /// </summary>
+    private async Task<(Result<IReadOnlyList<LibraryItemRow>> Result, bool HasMore)> QueryPageCoreAsync(
+        SqliteConnection connection,
+        DbTransaction? transaction,
+        int? limit,
+        LibraryItemCursor? after,
+        QueryScope scope,
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<ItemId>? itemIds = null,
+        IReadOnlyList<string>? requiredTags = null,
+        CollectionId? requiredCollection = null,
+        bool untaggedOnly = false,
+        string extraFilter = "",
+        Dictionary<string, object?>? extraParameters = null)
+    {
+        bool probeHasMore = limit is not null;
+        int take = limit is null ? int.MaxValue : limit.Value + 1;
+        string itemIdFilter = itemIds is null
+            ? ""
+            : "and i.item_id in @ItemIds ";
+        string lifecycleClause = scope == QueryScope.Trash
+            ? "and i.deleted_at is not null and i.merged_into_item_id is null"
+            : "and i.deleted_at is null and i.merged_into_item_id is null";
+        string tagFilter = BuildTagFilter(requiredTags);
+        string collectionFilter = requiredCollection is null
+            ? ""
+            : """
+              and i.item_id in (
+                  select ic.item_id
+                  from item_collections ic
+                  where ic.collection_id = @RequiredCollectionId
+              )
+              """;
+        string untaggedFilter = untaggedOnly
+            ? """
+              and not exists (
+                  select 1 from item_tag_memberships utm where utm.item_id = i.item_id
+              )
+              """
+            : "";
+        string keysetClause = after is null
+            ? ""
+            : "and (i.created_at, i.item_id) < (@AfterCreatedAt, @AfterItemId) ";
+        DynamicParameters parameters = new();
+        parameters.Add("Limit", take);
+        if (after is not null)
+        {
+            parameters.Add("AfterCreatedAt", after.CreatedAt);
+            parameters.Add("AfterItemId", after.ItemId.ToString());
+        }
+
+        parameters.Add("ItemIds", itemIds?.Select(static id => id.ToString()).ToArray());
+        parameters.Add("RequiredTags", requiredTags?.ToArray());
+        parameters.Add("RequiredTagCount", requiredTags?.Count ?? 0);
+        parameters.Add("RequiredCollectionId", requiredCollection?.ToString());
+        if (extraParameters is not null)
+        {
+            foreach (KeyValuePair<string, object?> pair in extraParameters)
+            {
+                parameters.Add(pair.Key, pair.Value);
+            }
+        }
+
+        IEnumerable<CoreRow> rows = await connection.QueryAsync<CoreRow>(
+            string.Format(CultureInfo.InvariantCulture, CoreRowSqlTemplate, itemIdFilter, lifecycleClause,
+                tagFilter, extraFilter, keysetClause, collectionFilter, untaggedFilter),
+            parameters, transaction);
+
+        CoreRow[] coreRows = rows.ToArray();
+        bool hasMore = probeHasMore && coreRows.Length > limit;
+        if (probeHasMore && coreRows.Length > limit)
+        {
+            coreRows = coreRows.Take(limit.Value).ToArray();
+        }
+
+        if (coreRows.Length == 0)
+        {
+            return (Result<IReadOnlyList<LibraryItemRow>>.Success([]), false);
+        }
+
+        string[] itemIdTexts = coreRows.Select(static row => row.ItemId).ToArray();
+        string[] docIdTexts = coreRows
+            .Select(static row => row.DocumentInstanceId)
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Select(static id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        Dictionary<string, string> authorsByItem = (await connection.QueryAsync<AuthorRow>(
+                AuthorRowSql, new { ItemIds = itemIdTexts }, transaction))
+            .GroupBy(static row => row.ItemId, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => string.Join(", ", group
+                .Select(row =>
+                    ItemCreatorNameFormatter.Format(row.Family, row.Given, row.Literal, row.Suffix, row.Particles))
+                .Where(name => !string.IsNullOrWhiteSpace(name))), StringComparer.Ordinal);
+        Dictionary<string, string> issuedDates = (await connection.QueryAsync<IssuedDateRow>(
+                IssuedDateRowSql, new { ItemIds = itemIdTexts }, transaction))
+            .GroupBy(static row => row.ItemId, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.First().Literal, StringComparer.Ordinal);
+
+        Dictionary<string, int> pageCounts = ToCountMap(await connection.QueryAsync<DocCountRow>(
+            PageCountSql, new { DocIds = docIdTexts }, transaction));
+        Dictionary<string, int> searchUnitCounts = ToCountMap(await connection.QueryAsync<DocCountRow>(
+            SearchUnitCountSql, new { DocIds = docIdTexts }, transaction));
+        HashSet<string> currentLayouts = (await connection.QueryAsync<string>(CurrentLayoutSql,
+            new { DocIds = docIdTexts }, transaction)).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> documentsWithOcrText = (await connection.QueryAsync<string>(OcrTextDocumentSql,
+            new { DocIds = docIdTexts }, transaction)).ToHashSet(StringComparer.Ordinal);
+        Dictionary<string, string> indexStatusByDoc = (await connection.QueryAsync<IndexStatusRow>(
+                IndexStatusSql, new { DocIds = docIdTexts }, transaction))
+            .ToDictionary(static row => row.DocumentInstanceId, static row => row.IndexStatus,
+                StringComparer.Ordinal);
+        Dictionary<string, string> latestOcrStateByDoc = (await connection.QueryAsync<LatestOcrStateRow>(
+                LatestOcrStateSql, new { DocIds = docIdTexts }, transaction))
+            .ToDictionary(static row => row.DocumentInstanceId, static row => row.State,
+                StringComparer.Ordinal);
+        Dictionary<string, string> latestOcrErrorByDoc = (await connection.QueryAsync<LatestOcrErrorRow>(
+                LatestOcrErrorSql, new { DocIds = docIdTexts }, transaction))
+            .GroupBy(static row => row.DocumentInstanceId, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.First().ErrorMessage,
+                StringComparer.Ordinal);
+
+        List<LibraryItemRow> models = new(coreRows.Length);
+        foreach (CoreRow row in coreRows)
+        {
+            int pageCount = row.DocumentInstanceId is not null &&
+                            pageCounts.TryGetValue(row.DocumentInstanceId, out int pages)
+                ? pages
+                : 0;
+            int searchUnitCount = row.DocumentInstanceId is not null &&
+                                  searchUnitCounts.TryGetValue(row.DocumentInstanceId, out int units)
+                ? units
+                : 0;
+            string indexStatus = row.DocumentInstanceId is not null &&
+                                 indexStatusByDoc.TryGetValue(row.DocumentInstanceId, out string? status)
+                ? status
+                : "not_indexed";
+            string? latestState = row.DocumentInstanceId is not null &&
+                                  latestOcrStateByDoc.TryGetValue(row.DocumentInstanceId, out string? state)
+                ? state
+                : null;
+            string? latestError = row.DocumentInstanceId is not null &&
+                                  latestOcrErrorByDoc.TryGetValue(row.DocumentInstanceId, out string? error)
+                ? error
+                : null;
+
+            authorsByItem.TryGetValue(row.ItemId, out string? authors);
+            issuedDates.TryGetValue(row.ItemId, out string? issuedLiteral);
+
+            models.Add(new LibraryItemRow(
+                ItemId.Parse(row.ItemId),
+                row.Title,
+                row.ItemType,
+                string.IsNullOrWhiteSpace(authors) ? FormatCreators(row.CreatorsJson) : authors,
+                string.IsNullOrWhiteSpace(issuedLiteral) ? NullIfWhiteSpace(row.Date) : issuedLiteral,
+                NullIfWhiteSpace(row.PublicationTitle),
+                NullIfWhiteSpace(row.Publisher),
+                string.IsNullOrWhiteSpace(row.DocumentInstanceId)
+                    ? null
+                    : DocumentInstanceId.Parse(row.DocumentInstanceId),
+                NullIfWhiteSpace(row.LinkedFileName),
+                NullIfWhiteSpace(row.FileAssetId),
+                row.SourcePath,
+                row.CreatedAt,
+                pageCount,
+                searchUnitCount,
+                row.DocumentInstanceId is not null && documentsWithOcrText.Contains(row.DocumentInstanceId),
+                PrimaryDocumentOcrIndexState.Resolve(row.DocumentInstanceId is not null, latestState, latestError,
+                    row.DocumentInstanceId is not null && currentLayouts.Contains(row.DocumentInstanceId),
+                    string.Equals(indexStatus, "current", StringComparison.Ordinal)),
+                indexStatus,
+                NullIfWhiteSpace(row.DeletedAt),
+                NullIfWhiteSpace(row.MergedIntoItemId),
+                ParseTags(row.TagsJson)));
+        }
+
+        return (Result<IReadOnlyList<LibraryItemRow>>.Success(models), hasMore);
     }
 
     private const string CoreRowSqlTemplate =

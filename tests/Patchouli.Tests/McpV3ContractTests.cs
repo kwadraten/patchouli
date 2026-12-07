@@ -214,6 +214,7 @@ public sealed class McpV3ContractTests
     [InlineData(McpErrorCode.Cancelled, "CANCELLED", 11)]
     [InlineData(McpErrorCode.ItemInTrash, "ITEM_IN_TRASH", 12)]
     [InlineData(McpErrorCode.ItemMerged, "ITEM_MERGED", 13)]
+    [InlineData(McpErrorCode.MissingPrecondition, "MISSING_PRECONDITION", 14)]
     public void Error_table_names_match_the_prd(McpErrorCode code, string name, int numeric)
     {
         ((int)code).Should().Be(numeric);

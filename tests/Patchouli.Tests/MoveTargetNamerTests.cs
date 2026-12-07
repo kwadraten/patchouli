@@ -59,6 +59,18 @@ public sealed class MoveTargetNamerTests
     }
 
     [Fact]
+    public async Task Verified_upload_identity_reuses_managed_candidate_not_ephemeral_source()
+    {
+        string source = Path.Combine(Path.DirectorySeparatorChar.ToString(), "staging", "opaque.upload");
+        MoveTargetPlan plan = await MoveTargetNamer.PlanAsync(source, Root,
+            new MoveCandidateIdentity(100, "full-blake3"),
+            _ => Task.FromResult<MoveCandidateIdentity?>(new MoveCandidateIdentity(100, "full-blake3")),
+            desiredFileName: "paper.pdf", reuseVerifiedCandidate: true);
+        plan.TargetPath.Should().Be(Path.Combine(Root, "paper.pdf"));
+        plan.Moved.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task PlanAsync_same_name_different_content_gains_numeric_suffix()
     {
         string source = Path.Combine(Path.DirectorySeparatorChar.ToString(), "incoming", "paper.pdf");

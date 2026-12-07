@@ -9,6 +9,7 @@ using Patchouli.Host.Composition;
 using Patchouli.Llm;
 using Patchouli.UI;
 using Patchouli.UI.Controls;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
@@ -270,6 +271,18 @@ public sealed class OcrComponentDialogTests(AvaloniaSharedSessionFixture headles
             IExtensionManager manager = services.TranslationExtensions.Manager;
             ExtensionConfigSnapshot untouched = await manager.ReadConfigAsync("ocr.multimodal");
             OcrMultimodalLegacySeed.NeedsSeed("ocr.multimodal", untouched).Should().BeTrue();
+            IDeviceAppSettingsOwner deviceSettings = main.DeviceSettingsOwner;
+            DeviceLlmSettings legacy = deviceSettings.PresentedSettings.Llm;
+            int resolutionCount = 0;
+            Func<(string ProviderId, string Model)> resolveSelection = () =>
+            {
+                resolutionCount++;
+                return deviceSettings.LlmOcrSelection(legacy);
+            };
+            ExtensionConfigSnapshot unrelated = await OcrMultimodalLegacySeed.EnsureSeededAsync(manager,
+                "translation.google-free", untouched, legacy, resolveSelection);
+            unrelated.Should().BeSameAs(untouched);
+            resolutionCount.Should().Be(0, "unrelated extensions never resolve the OCR selection");
 
             using ExtensionSettingsViewModel editor = main.Settings.CreateExtensionEditor();
             await editor.OpenAsync("ocr.multimodal");
@@ -286,6 +299,11 @@ public sealed class OcrComponentDialogTests(AvaloniaSharedSessionFixture headles
             seeded.Values.Should().NotContainKey("model-path",
                 "layout weights resolve through the layout-recognition catalog, not this config");
 
+            DeviceLlmSettings projected = main.DeviceSettingsOwner.PresentedSettings.Llm;
+            (string ProviderId, string Model) resolved = main.DeviceSettingsOwner.LlmOcrSelection(projected);
+            OcrMultimodalLegacySeed.CreateValues(projected, resolved).Should().BeEquivalentTo(seeded.Values,
+                "the one-time seed uses the same presented provider/model resolution and six persisted fields");
+
             ExtensionConfigFieldViewModel layoutModel =
                 editor.Fields.Single(field => field.Descriptor.Key == "layout-model");
             layoutModel.Value.Should().Be("doclayout-yolo",
@@ -296,6 +314,10 @@ public sealed class OcrComponentDialogTests(AvaloniaSharedSessionFixture headles
             await second.OpenAsync("ocr.multimodal");
             await second.LoadAsync();
             (await manager.ReadConfigAsync("ocr.multimodal")).Revision.Should().Be(1);
+            ExtensionConfigSnapshot configured = await OcrMultimodalLegacySeed.EnsureSeededAsync(manager,
+                "ocr.multimodal", seeded, legacy, resolveSelection);
+            configured.Should().BeSameAs(seeded);
+            resolutionCount.Should().Be(0, "an already-configured component must not resolve a new OCR selection");
             return 0;
         }, CancellationToken.None);
     }

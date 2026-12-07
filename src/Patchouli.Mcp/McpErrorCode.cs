@@ -1,14 +1,15 @@
 using Patchouli.Core.Bibliography.MetadataLookup;
 using Patchouli.Core.Results;
+using Patchouli.UseCases;
 
 namespace Patchouli.Mcp;
 
 /// <summary>
 /// Numeric error codes shared by the MCP tools and the patchouli-cli executable.
 /// Values follow the PRD v3 error table: 0 OK, 1 INTERNAL, 2 INVALID_ARGUMENT,
-/// 3 NOT_FOUND, 4 PERMISSION_DENIED, 5 RESERVED (put has no base revision and no
-/// revision conflict), 6 INVALID_CONTENT, 7 RESPONSE_TRUNCATED, 8 UNAVAILABLE,
-/// 9 NOT_CITABLE, 10 DEADLINE_EXCEEDED, 11 CANCELLED, 12 ITEM_IN_TRASH, 13 ITEM_MERGED.
+/// 3 NOT_FOUND, 4 PERMISSION_DENIED, 5 REVISION_CONFLICT, 6 INVALID_CONTENT,
+/// 7 RESPONSE_TRUNCATED, 8 UNAVAILABLE, 9 NOT_CITABLE, 10 DEADLINE_EXCEEDED,
+/// 11 CANCELLED, 12 ITEM_IN_TRASH, 13 ITEM_MERGED, 14 MISSING_PRECONDITION.
 /// </summary>
 public enum McpErrorCode
 {
@@ -25,7 +26,8 @@ public enum McpErrorCode
     DeadlineExceeded = 10,
     Cancelled = 11,
     ItemInTrash = 12,
-    ItemMerged = 13
+    ItemMerged = 13,
+    MissingPrecondition = 14
 }
 
 /// <summary>Single source of truth mapping domain error codes to the shared numeric codes.</summary>
@@ -40,11 +42,13 @@ public static class McpErrorMappings
             AppErrorCodes.NotFound => McpErrorCode.NotFound,
             AppErrorCodes.ValidationFailed => McpErrorCode.InvalidArgument,
             AppErrorCodes.LibraryMismatch => McpErrorCode.NotFound,
-            AppErrorCodes.Conflict => McpErrorCode.RevisionConflict,
+            AppErrorCodes.Conflict or Core.Documents.PageEditConcurrencyErrors.StaleDraft
+                or Core.Documents.PageEditConcurrencyErrors.SupersededDraft => McpErrorCode.RevisionConflict,
             AppErrorCodes.NotCitable => McpErrorCode.NotCitable,
             "general_type_not_renderable" => McpErrorCode.NotCitable,
             AppErrorCodes.BiblatexGeneralExportForbidden => McpErrorCode.PermissionDenied,
-            AppErrorCodes.UnsupportedOperation => McpErrorCode.Unavailable,
+            AppErrorCodes.UnsupportedOperation or SessionErrorCodes.Unavailable or SessionErrorCodes.Disconnected
+                or SessionErrorCodes.CapabilityUnavailable => McpErrorCode.Unavailable,
             AppErrorCodes.ItemInTrash => McpErrorCode.ItemInTrash,
             AppErrorCodes.ItemMerged => McpErrorCode.ItemMerged,
             AppErrorCodes.DatabaseError or AppErrorCodes.InvalidState or AppErrorCodes.MappingRequired
@@ -58,9 +62,11 @@ public static class McpErrorMappings
     {
         return errorCode switch
         {
+            UseCases.ItemWrite.ItemWritePreconditions.MissingPrecondition => McpErrorCode.MissingPrecondition,
             AppErrorCodes.InvalidArgument => McpErrorCode.InvalidArgument,
             AppErrorCodes.NotFound => McpErrorCode.NotFound,
-            AppErrorCodes.Conflict => McpErrorCode.RevisionConflict,
+            AppErrorCodes.Conflict or Core.Documents.PageEditConcurrencyErrors.StaleDraft
+                or Core.Documents.PageEditConcurrencyErrors.SupersededDraft => McpErrorCode.RevisionConflict,
             AppErrorCodes.NotCitable => McpErrorCode.NotCitable,
             AppErrorCodes.ValidationFailed => McpErrorCode.InvalidContent,
             AppErrorCodes.UnsupportedOperation or AppErrorCodes.BiblatexGeneralExportForbidden =>

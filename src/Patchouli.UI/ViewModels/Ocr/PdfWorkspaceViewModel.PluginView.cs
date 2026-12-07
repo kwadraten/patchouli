@@ -1,7 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 
 namespace Patchouli.UI.ViewModels;
@@ -17,7 +16,7 @@ public sealed partial class PdfWorkspaceViewModel
 {
     /// <summary>The declared view hosted by the sidebar's plugin tab, or null.</summary>
     [ObservableProperty]
-    public partial McpPluginViewInfo? ActivePluginView { get; private set; }
+    public partial DevicePluginViewInfo? ActivePluginView { get; private set; }
 
     /// <summary>The live session feeding the plugin web view (HTML, errors, page context).</summary>
     [ObservableProperty]
@@ -30,7 +29,7 @@ public sealed partial class PdfWorkspaceViewModel
 
     /// <summary>Every mount's declared pdf-sidebar views, refreshed on workspace load.</summary>
     [ObservableProperty]
-    public partial IReadOnlyList<McpPluginViewInfo> AvailablePluginSidebarViews { get; private set; } = [];
+    public partial IReadOnlyList<DevicePluginViewInfo> AvailablePluginSidebarViews { get; private set; } = [];
 
     /// <summary>Menu-bound projection of <see cref="AvailablePluginSidebarViews"/>.</summary>
     [ObservableProperty]
@@ -49,7 +48,7 @@ public sealed partial class PdfWorkspaceViewModel
     /// tab (resolving a pending edit session like every other tab switch) and loads the view
     /// HTML through the permission gate.
     /// </summary>
-    public async Task ActivatePluginViewAsync(McpPluginViewInfo view)
+    public async Task ActivatePluginViewAsync(DevicePluginViewInfo view)
     {
         ArgumentNullException.ThrowIfNull(view);
         string? pluginId = TryParsePluginId(view.Uri);
@@ -71,7 +70,7 @@ public sealed partial class PdfWorkspaceViewModel
         PushPluginViewPageUri();
         try
         {
-            IMcpPluginApi plugins = await _main.PluginsAsync();
+            IDevicePluginViews plugins = await _main.DevicePluginViewsAsync();
             if (!await session.LoadAsync(plugins, _workspaceCancellation.Token) &&
                 session.ErrorText is { } error)
             {
@@ -91,10 +90,10 @@ public sealed partial class PdfWorkspaceViewModel
 
     internal async Task RemovePluginViewsAsync(string pluginId)
     {
-        if (ActivePluginView is { } view &&
-            string.Equals(TryParsePluginId(view.Uri), pluginId, StringComparison.Ordinal))
+        if (ActivePluginSession is { } session &&
+            string.Equals(session.PluginId, pluginId, StringComparison.Ordinal))
         {
-            ActivePluginSession?.Release();
+            session.Release();
             ActivePluginSession = null;
             ActivePluginView = null;
             if (ActiveSidebarTab == SidebarTab.Plugin)
@@ -111,24 +110,7 @@ public sealed partial class PdfWorkspaceViewModel
     {
         try
         {
-            IMcpPluginApi plugins = await _main.PluginsAsync();
-            List<McpPluginViewInfo> views = [];
-            foreach (McpPluginMountInfo mount in plugins.Mounts)
-            {
-                if (!plugins.AllowsVerb(mount.PluginId, PluginViewSession.RequiredVerb))
-                {
-                    continue;
-                }
-
-                foreach (McpPluginViewInfo view in plugins.Views(mount.PluginId))
-                {
-                    if (string.Equals(view.Placement, "pdf-sidebar", StringComparison.Ordinal))
-                    {
-                        views.Add(view);
-                    }
-                }
-            }
-
+            IReadOnlyList<DevicePluginViewInfo> views = await _main.GetPdfSidebarPluginViewsAsync();
             AvailablePluginSidebarViews = views;
             PluginSidebarMenuEntries = views
                 .Select(view => new PluginViewMenuEntry(view, ActivatePluginViewAsync))
@@ -175,11 +157,42 @@ public sealed partial class PdfWorkspaceViewModel
     }
 
     /// <summary>Extracts the plugin id from a view URI (patchouli://plugin/{id}/views/{view-id}).</summary>
-    internal static string? TryParsePluginId(string uri)
+    private string? TryParsePluginId(string uri)
     {
-        Result<McpUriParseResult> parsed = McpResourceUris.Parse(uri);
-        return parsed.IsSuccess && parsed.Value.Kind == McpUriKind.PluginResource
+        Result<DeviceVirtualAddress> parsed = _main.ParsePdfSidebarPluginUri(uri);
+        return parsed.IsSuccess && parsed.Value.Kind == DeviceVirtualAddressKind.PluginResource
             ? parsed.Value.PluginId
             : null;
+    }
+}
+
+public sealed partial class MainWindowViewModel
+{
+    internal Result<DeviceVirtualAddress> ParsePdfSidebarPluginUri(string uri)
+    {
+        return _virtualAddresses.Parse(uri);
+    }
+
+    internal async Task<IReadOnlyList<DevicePluginViewInfo>> GetPdfSidebarPluginViewsAsync()
+    {
+        IDevicePluginViews plugins = await DevicePluginViewsAsync();
+        List<DevicePluginViewInfo> views = [];
+        foreach (DevicePluginMountInfo mount in plugins.Mounts)
+        {
+            if (!plugins.AllowsVerb(mount.PluginId, PluginViewSession.RequiredVerb))
+            {
+                continue;
+            }
+
+            foreach (DevicePluginViewInfo view in plugins.Views(mount.PluginId))
+            {
+                if (string.Equals(view.Placement, PluginViewPlacementSidebar, StringComparison.Ordinal))
+                {
+                    views.Add(view);
+                }
+            }
+        }
+
+        return views;
     }
 }

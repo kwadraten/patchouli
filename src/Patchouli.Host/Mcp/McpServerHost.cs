@@ -171,9 +171,9 @@ public sealed class McpServerHost : IAsyncDisposable
         }
 
         BlockingOperationId? operationId = null;
-        if (recordProgress)
+        if (recordProgress && _dependencies.BlockingOperations is { } blockingOperations)
         {
-            Result<BlockingOperation> started = await _dependencies.BlockingOperations.StartAsync(
+            Result<BlockingOperation> started = await blockingOperations.StartAsync(
                 BlockingOperationTypes.McpStartValidation,
                 BlockingOperationScopeTypes.McpServerSettings,
                 "default",
@@ -212,7 +212,7 @@ public sealed class McpServerHost : IAsyncDisposable
                     McpServerHostStatusProjection.ErrorDetail(settingsResult.ErrorMessage, "无法读取 MCP 设置。");
                 if (operationId is not null)
                 {
-                    await _dependencies.BlockingOperations.FailAsync(operationId.Value, settingsResult.ErrorCode!,
+                    await _dependencies.BlockingOperations!.FailAsync(operationId.Value, settingsResult.ErrorCode!,
                         message, cancellationToken: CancellationToken.None);
                 }
 
@@ -228,7 +228,7 @@ public sealed class McpServerHost : IAsyncDisposable
                     McpServerHostStatusProjection.ErrorDetail(validation.ErrorMessage, "MCP 设置无效。");
                 if (operationId is not null)
                 {
-                    await _dependencies.BlockingOperations.FailAsync(operationId.Value, validation.ErrorCode!,
+                    await _dependencies.BlockingOperations!.FailAsync(operationId.Value, validation.ErrorCode!,
                         message, cancellationToken: CancellationToken.None);
                 }
 
@@ -256,7 +256,7 @@ public sealed class McpServerHost : IAsyncDisposable
             SetStatus(McpServerHostStatus.Running, BuildConnectionDetail());
             if (operationId is not null)
             {
-                await _dependencies.BlockingOperations.CompleteAsync(operationId.Value, "MCP HTTP listener 已启动。",
+                await _dependencies.BlockingOperations!.CompleteAsync(operationId.Value, "MCP HTTP listener 已启动。",
                     cancellationToken: CancellationToken.None);
             }
         }
@@ -276,7 +276,8 @@ public sealed class McpServerHost : IAsyncDisposable
             string message = McpOutputSanitizer.Sanitize(ex.Message);
             if (operationId is not null)
             {
-                await _dependencies.BlockingOperations.FailAsync(operationId.Value, AppErrorCodes.InvalidState, message,
+                await _dependencies.BlockingOperations!.FailAsync(operationId.Value, AppErrorCodes.InvalidState,
+                    message,
                     "MCP HTTP listener 启动失败。", ["检查端口占用", "检查 bind 和鉴权设置"], CancellationToken.None);
             }
 

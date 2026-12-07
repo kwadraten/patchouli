@@ -42,6 +42,11 @@ public sealed partial class McpCommandService
             return Fail(McpErrorCode.PermissionDenied, "send is disabled by the host.");
         }
 
+        if (_useCasesOnly)
+        {
+            return Fail(McpErrorCode.Unavailable, "This session has no MCP processing/dispatch contract.");
+        }
+
         Result<McpUriParseResult> address = McpResourceUris.Parse(request.Endpoint);
         if (address.IsSuccess && IsPluginKind(address.Value.Kind))
         {

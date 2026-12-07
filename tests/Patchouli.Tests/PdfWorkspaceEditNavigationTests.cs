@@ -304,7 +304,9 @@ public sealed class PdfWorkspaceEditNavigationTests(AvaloniaSharedSessionFixture
         IReadOnlyList<DocumentBox> boxes =
             (await services.DocumentTrees.ListBoxesAsync(session.DraftRevisionId)).Value;
         DocumentBox box = boxes.First(candidate => candidate.BoxType == DocumentBoxType.Text);
-        Result result = await services.DocumentTreeEditor.UpdateLeafAsync(sessionId,
+        // This simulates a MANUAL writer without updating UI caches, not the separately guarded OCR writer.
+        // The capability tracks its own in-transaction writes; a raw service write is now deliberately stale.
+        Result result = await (await main.UseCasesAsync()).PageContent.UpdateLeafAsync(sessionId,
             new UpdateLeafCommand(box.BoxId, box.BoxType, new TextBoxPayload(text), box.HeadingLevel,
                 box.CodeLanguage));
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);

@@ -23,11 +23,13 @@ using Patchouli.Infrastructure.Search;
 using Patchouli.Infrastructure.Snapshots;
 using Patchouli.Ocr;
 using Microsoft.Data.Sqlite;
+using Patchouli.Core.Import;
 using Patchouli.Core.Library;
+using Patchouli.Infrastructure.Import;
 
 namespace Patchouli.Tests;
 
-public sealed class SnapshotTests
+public sealed partial class SnapshotTests
 {
     [Fact]
     public async Task PublishSnapshot_creates_manifest_shard_and_current_pointer()
@@ -37,6 +39,52 @@ public sealed class SnapshotTests
         File.Exists(r.Value.ManifestPath).Should().BeTrue();
         File.Exists(Path.Combine(c.SyncRoot, r.Value.Shards.Single().FileName)).Should().BeTrue();
         File.Exists(r.Value.CurrentPointerPath).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Peer_import_receipts_are_not_published_and_restore_recreates_an_empty_local_ledger()
+    {
+        await using SnapshotTestContext c = await SnapshotTestContext.CreateAsync();
+        await using (SqliteConnection source = c.Database.ConnectionFactory.CreateConnection())
+        {
+            await source.OpenAsync();
+            await source.ExecuteAsync(
+                "insert into peer_import_receipts values('peer-local-operation','library','fingerprint',0,'{}');");
+        }
+
+        Result<SnapshotPublishResult> published = await c.PublishAsync();
+        published.IsSuccess.Should().BeTrue(published.ErrorMessage);
+        foreach (SnapshotShard shard in published.Value.Shards)
+        {
+            await using SqliteConnection schema = OpenSqlite(Path.Combine(c.SyncRoot, shard.FileName));
+            await schema.OpenAsync();
+            (await schema.ExecuteScalarAsync<int>(
+                    "select count(*) from sqlite_master where name in ('peer_import_receipts','peer_import_state');"))
+                .Should().Be(0);
+        }
+
+        Result<SnapshotImportResult> restored = await c.ImportAsync(published.Value.ManifestPath);
+        restored.IsSuccess.Should().BeTrue(restored.ErrorMessage);
+        await using SqliteConnection local = OpenSqlite(restored.Value.StagingDatabasePath!);
+        await local.OpenAsync();
+        (await local.ExecuteScalarAsync<int>("select count(*) from peer_import_receipts;")).Should().Be(0);
+        long cutoff =
+            await local.ExecuteScalarAsync<long>(
+                "select restore_cutoff_utc_ms from peer_import_state where singleton=1;");
+        cutoff.Should().BeGreaterThan(0);
+        PeerImportReceiptStore ledger =
+            new(
+                new Infrastructure.Database.SqliteConnectionFactory(restored.Value.StagingDatabasePath!));
+        Result<PeerImportReceipt?> old = await ledger.GetAsync(c.LibraryId,
+            new PeerImportOperation(Guid.CreateVersion7(DateTimeOffset.FromUnixTimeMilliseconds(cutoff)),
+                new string('a', 64)));
+        old.ErrorCode.Should().Be(PeerImportErrors.InvalidatedByRestore);
+        Result<PeerImportReceipt?> fresh = await ledger.GetAsync(c.LibraryId,
+            new PeerImportOperation(
+                Guid.CreateVersion7(DateTimeOffset.FromUnixTimeMilliseconds(cutoff).AddMilliseconds(1)),
+                new string('a', 64)));
+        fresh.IsSuccess.Should().BeTrue();
+        fresh.Value.Should().BeNull();
     }
 
     [Fact]

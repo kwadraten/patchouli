@@ -1,10 +1,8 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Csl;
-using Patchouli.Core.Downloads;
 using Patchouli.Core.Results;
-using Patchouli.Host.Composition;
-using Patchouli.Host.Downloads;
+using Patchouli.UI.Device;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
@@ -15,11 +13,12 @@ namespace Patchouli.UI.ViewModels.Csl;
 public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
+    private readonly DownloadOperationRunner _downloadRunner;
     private readonly bool _isConstructing;
     private string? _defaultStyleId;
     private bool _loadingCatalogSources;
-    private HostServices? _installedServices;
-    private HostServices? _catalogServices;
+    private ICslStyleStore? _loadedStore;
+    private ICslStyleCatalog? _loadedCatalog;
     private int _searchVersion;
     private CslCatalogSourceViewModel _selectedCatalogSource = null!;
 
@@ -32,6 +31,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         _httpClientFactory = httpClientFactory;
         _isConstructing = true;
         _main = main;
+        _downloadRunner = new DownloadOperationRunner(main.Dialogs);
         RefreshCommand = new AsyncCommand(RefreshAsync, () => SelectedCatalogSource is not null);
         SearchCommand = new AsyncCommand(SearchAsync, () => SelectedCatalogSource is not null);
         _isConstructing = false;
@@ -94,23 +94,23 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
     public override async Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        HostServices services = await _main.ServicesAsync();
-        if (!ReferenceEquals(services, _installedServices))
+        (IDeviceCslStyles styles, Func<bool> isCurrent) = await OpenStylesAsync();
+        if (!ReferenceEquals(styles.Store, _loadedStore))
         {
-            await LoadInstalledStylesAsync();
+            await LoadInstalledStylesAsync(styles.Store, isCurrent);
         }
     }
 
     public async Task InitializeCatalogAsync()
     {
         await LoadAsync();
-        HostServices services = await _main.ServicesAsync();
-        if (!ReferenceEquals(services, _catalogServices))
+        (IDeviceCslStyles styles, _) = await OpenStylesAsync();
+        if (!ReferenceEquals(styles.Catalog, _loadedCatalog))
         {
             _searchVersion++;
             RemoteStyles.Clear();
-            await LoadCatalogSourcesAsync();
-            _catalogServices = services;
+            LoadCatalogSources(styles.Catalog);
+            _loadedCatalog = styles.Catalog;
         }
     }
 
@@ -126,24 +126,22 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
     public Task RefreshIfLoadedAsync()
     {
-        return _installedServices is null ? Task.CompletedTask : LoadInstalledStylesAsync();
+        return _loadedStore is null ? Task.CompletedTask : RefreshInstalledStylesAsync();
     }
 
-    public Task RefreshInstalledStylesAsync()
+    public async Task RefreshInstalledStylesAsync()
     {
-        return LoadInstalledStylesAsync();
+        (IDeviceCslStyles styles, Func<bool> isCurrent) = await OpenStylesAsync();
+        await LoadInstalledStylesAsync(styles.Store, isCurrent);
     }
 
-    private async Task LoadInstalledStylesAsync()
+    private async Task LoadInstalledStylesAsync(ICslStyleStore store, Func<bool> isCurrent)
     {
         StatusText = "正在加载已安装样式...";
-        HostServices services = await _main.ServicesAsync();
-
-        int generation = _main.LibraryGeneration;
         (Result<CslSettings> settingsResult, Result<IReadOnlyList<CslStyle>> installedResult) =
             await Task.Run(async () =>
-                (await services.CslStore.GetSettingsAsync(), await services.CslStore.ListInstalledStylesAsync()));
-        if (!_main.IsCurrentLibraryContext(services, generation))
+                (await store.GetSettingsAsync(), await store.ListInstalledStylesAsync()));
+        if (!isCurrent())
         {
             return;
         }
@@ -166,7 +164,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
                 InstalledStyles.Add(new CslStyleViewModel(style, this, _defaultStyleId == style.StyleId));
             }
 
-            _installedServices = services;
+            _loadedStore = store;
             HashSet<string> installedIds = InstalledStyles.Select(style => style.StyleId).ToHashSet();
             foreach (CslCatalogStyleViewModel remote in RemoteStyles)
             {
@@ -181,20 +179,19 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         }
     }
 
-    private async Task LoadCatalogSourcesAsync()
+    private void LoadCatalogSources(ICslStyleCatalog catalog)
     {
-        HostServices services = await _main.ServicesAsync();
         _loadingCatalogSources = true;
         try
         {
             CatalogSources.Clear();
-            foreach (CslCatalogSource source in services.CslCatalog.Sources)
+            foreach (CslCatalogSource source in catalog.Sources)
             {
                 CatalogSources.Add(new CslCatalogSourceViewModel(source));
             }
 
             SelectedCatalogSource =
-                CatalogSources.FirstOrDefault(source => source.SourceId == services.CslCatalog.CurrentSource.SourceId)
+                CatalogSources.FirstOrDefault(source => source.SourceId == catalog.CurrentSource.SourceId)
                 ?? CatalogSources.First();
         }
         finally
@@ -207,8 +204,9 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
     {
         int searchVersion = ++_searchVersion;
         StatusText = $"正在刷新远程索引：{SelectedCatalogSource.DisplayName}...";
-        HostServices services = await _main.ServicesAsync();
-        Result<IReadOnlyList<CslCatalogStyle>> refreshResult = await Task.Run(() => services.CslCatalog.RefreshAsync());
+        (IDeviceCslStyles styles, _) = await OpenStylesAsync();
+        ICslStyleCatalog catalog = styles.Catalog;
+        Result<IReadOnlyList<CslCatalogStyle>> refreshResult = await Task.Run(() => catalog.RefreshAsync());
         if (searchVersion != _searchVersion)
         {
             return;
@@ -228,10 +226,11 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
     {
         int searchVersion = ++_searchVersion;
         StatusText = $"正在搜索远程样式：{SelectedCatalogSource.DisplayName}...";
-        HostServices services = await _main.ServicesAsync();
+        (IDeviceCslStyles styles, _) = await OpenStylesAsync();
+        ICslStyleCatalog catalog = styles.Catalog;
         string? query = string.IsNullOrWhiteSpace(SearchQuery) ? null : SearchQuery;
         Result<IReadOnlyList<CslCatalogStyle>> searchResult =
-            await Task.Run(() => services.CslCatalog.SearchAsync(query));
+            await Task.Run(() => catalog.SearchAsync(query));
 
         if (searchVersion != _searchVersion)
         {
@@ -258,9 +257,10 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
     private async Task ChangeCatalogSourceAsync(CslCatalogSourceViewModel source)
     {
         _searchVersion++;
-        HostServices services = await _main.ServicesAsync();
+        (IDeviceCslStyles styles, _) = await OpenStylesAsync();
+        ICslStyleCatalog catalog = styles.Catalog;
         string sourceId = source.SourceId;
-        Result result = await Task.Run(() => services.CslCatalog.SetSource(sourceId));
+        Result result = await Task.Run(() => catalog.SetSource(sourceId));
         if (result.IsFailure)
         {
             StatusText = result.ErrorMessage ?? "切换样式源失败。";
@@ -281,132 +281,11 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        int generation = _main.LibraryGeneration;
-        string relative = Uri.TryCreate(catalogStyle.SourceUrl, UriKind.Absolute, out Uri? styleUri)
-            ? Path.GetFileName(styleUri.AbsolutePath)
-            : "style.csl";
-        if (relative.Length == 0)
-        {
-            relative = "style.csl";
-        }
-
-        Result<CslStyle>? captured = null;
-        string? failureCode = null;
-        string? failureMessage = null;
+        (IDeviceCslStyles styles, Func<bool> isCurrent) = await OpenStylesAsync();
         try
         {
-            DownloadTaskHandle handle = services.DownloadTasks.Start(
-                $"安装样式 {catalogStyle.DisplayName}", async (worker, token) =>
-                {
-                    IDownloadProgress? rich = worker as IDownloadProgress;
-                    DownloadFileProgress current = new(relative, "running", 0, null);
-
-                    void ReportFile(DownloadFileProgress value)
-                    {
-                        current = value;
-                        rich?.ReportFile(value);
-                    }
-
-                    ReportFile(current);
-                    try
-                    {
-                        using HttpClient client = _httpClientFactory?.Invoke() ??
-                                                  services.CreateHttpClient(HostHttpPurpose.CslCatalog);
-                        client.DefaultRequestHeaders.UserAgent.ParseAdd(
-                            $"{Patchouli.Core.BuildInfo.AppName}/{Patchouli.Core.BuildInfo.Version}");
-                        using HttpResponseMessage response = await client.GetAsync(
-                                catalogStyle.SourceUrl, HttpCompletionOption.ResponseHeadersRead, token)
-                            .ConfigureAwait(false);
-                        response.EnsureSuccessStatusCode();
-                        long? total = response.Content.Headers.ContentLength is > 0
-                            ? response.Content.Headers.ContentLength
-                            : null;
-                        ReportFile(new DownloadFileProgress(relative, "running", 0, total));
-                        using MemoryStream buffered = new();
-                        await using (Stream source = await response.Content
-                                         .ReadAsStreamAsync(token).ConfigureAwait(false))
-                        {
-                            byte[] chunk = new byte[81920];
-                            int read;
-                            while ((read = await source.ReadAsync(chunk, token)
-                                       .ConfigureAwait(false)) > 0)
-                            {
-                                await buffered.WriteAsync(chunk.AsMemory(0, read), token)
-                                    .ConfigureAwait(false);
-                                ReportFile(new DownloadFileProgress(relative, "running",
-                                    buffered.Length, total));
-                            }
-                        }
-
-                        if (total is { } declared && buffered.Length != declared)
-                        {
-                            failureMessage = $"样式下载不完整：{buffered.Length}/{declared} 字节。";
-                            rich?.ReportFile(current with
-                            {
-                                State = "failed", ErrorMessage = failureMessage
-                            });
-                            return Result.Failure("download_failed", failureMessage);
-                        }
-
-                        using ByteArrayContent decoded = new(buffered.ToArray());
-                        decoded.Headers.ContentType = response.Content.Headers.ContentType;
-                        string xml = await decoded.ReadAsStringAsync(token).ConfigureAwait(false);
-                        ReportFile(new DownloadFileProgress(relative, "verifying",
-                            buffered.Length, total));
-                        Result<CslLocalStyleInfo> parsed = CslStyleXmlParser.Parse(xml);
-                        if (parsed.IsFailure)
-                        {
-                            failureCode = parsed.ErrorCode;
-                            failureMessage = parsed.ErrorMessage;
-                            rich?.ReportFile(current with
-                            {
-                                State = "failed", ErrorMessage = parsed.ErrorMessage
-                            });
-                            return Result.Failure(parsed.ErrorCode!, parsed.ErrorMessage!);
-                        }
-
-                        Result<CslStyle> inner = await services.CslStore
-                            .InstallStyleAsync(catalogStyle, xml, token).ConfigureAwait(false);
-                        if (inner.IsSuccess)
-                        {
-                            captured = inner;
-                            rich?.ReportFile(current with { State = "succeeded" });
-                            return Result.Success();
-                        }
-
-                        failureCode = inner.ErrorCode;
-                        failureMessage = inner.ErrorMessage;
-                        rich?.ReportFile(current with
-                        {
-                            State = "failed", ErrorMessage = inner.ErrorMessage
-                        });
-                        return Result.Failure(inner.ErrorCode!, inner.ErrorMessage!);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        rich?.ReportFile(current with { State = "cancelled" });
-                        throw;
-                    }
-                    catch (Exception exception) when (exception is HttpRequestException
-                                                          or InvalidDataException)
-                    {
-                        failureMessage = exception.Message;
-                        rich?.ReportFile(current with
-                        {
-                            State = "failed", ErrorMessage = exception.Message
-                        });
-                        return Result.Failure("download_failed",
-                            $"样式下载失败：{exception.Message}");
-                    }
-                }, CancellationToken.None,
-                [new DownloadFileProgress(relative, "queued", 0, null)], false);
-            Result outcome = await new DownloadOperationRunner(_main.Dialogs)
-                .RunAsync($"安装样式 {catalogStyle.DisplayName}", services.DownloadTasks, handle);
-            Result<CslStyle> result = captured ?? Result<CslStyle>.Failure(
-                failureCode ?? outcome.ErrorCode ?? "install_failed",
-                failureMessage ?? outcome.ErrorMessage ?? "安装失败。");
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            Result result = await styles.InstallCatalogStyleAsync(catalogStyle);
+            if (!isCurrent())
             {
                 return;
             }
@@ -414,7 +293,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
             if (result.IsSuccess)
             {
                 StatusText = $"安装成功：{catalogStyle.DisplayName}";
-                await LoadInstalledStylesAsync();
+                await LoadInstalledStylesAsync(styles.Store, isCurrent);
 
                 // Update remote view
                 CslCatalogStyleViewModel? remote = RemoteStyles.FirstOrDefault(r => r.StyleId == catalogStyle.StyleId);
@@ -436,10 +315,10 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
     internal async Task SetDefaultStyleAsync(string styleId)
     {
-        HostServices services = await _main.ServicesAsync();
-        int generation = _main.LibraryGeneration;
-        Result<CslSettings> result = await Task.Run(() => services.CslStore.SaveDefaultStyleAsync(styleId));
-        if (!_main.IsCurrentLibraryContext(services, generation))
+        (IDeviceCslStyles styles, Func<bool> isCurrent) = await OpenStylesAsync();
+        ICslStyleStore store = styles.Store;
+        Result<CslSettings> result = await Task.Run(() => store.SaveDefaultStyleAsync(styleId));
+        if (!isCurrent())
         {
             return;
         }
@@ -463,10 +342,10 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
     internal async Task RemoveStyleAsync(string styleId)
     {
-        HostServices services = await _main.ServicesAsync();
-        int generation = _main.LibraryGeneration;
-        Result result = await Task.Run(() => services.CslStore.RemoveStyleAsync(styleId));
-        if (!_main.IsCurrentLibraryContext(services, generation))
+        (IDeviceCslStyles styles, Func<bool> isCurrent) = await OpenStylesAsync();
+        ICslStyleStore store = styles.Store;
+        Result result = await Task.Run(() => store.RemoveStyleAsync(styleId));
+        if (!isCurrent())
         {
             return;
         }
@@ -474,7 +353,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         if (result.IsSuccess)
         {
             StatusText = "已移除样式。";
-            await LoadInstalledStylesAsync();
+            await LoadInstalledStylesAsync(store, isCurrent);
             CslCatalogStyleViewModel? remote = RemoteStyles.FirstOrDefault(r => r.StyleId == styleId);
             if (remote != null)
             {
@@ -485,6 +364,11 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         {
             StatusText = result.ErrorMessage ?? "移除失败。";
         }
+    }
+
+    private Task<(IDeviceCslStyles Styles, Func<bool> IsCurrent)> OpenStylesAsync()
+    {
+        return _main.OpenCslStylesAsync(_downloadRunner.RunAsync, _httpClientFactory);
     }
 }
 

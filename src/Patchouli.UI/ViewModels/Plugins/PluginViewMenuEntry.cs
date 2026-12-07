@@ -1,4 +1,4 @@
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
@@ -8,7 +8,7 @@ namespace Patchouli.UI.ViewModels;
 /// </summary>
 public sealed class PluginViewMenuEntry
 {
-    public PluginViewMenuEntry(McpPluginViewInfo view, Func<McpPluginViewInfo, Task> activate)
+    public PluginViewMenuEntry(DevicePluginViewInfo view, Func<DevicePluginViewInfo, Task> activate)
     {
         ArgumentNullException.ThrowIfNull(view);
         ArgumentNullException.ThrowIfNull(activate);
@@ -16,7 +16,7 @@ public sealed class PluginViewMenuEntry
         ActivateCommand = new AsyncCommand(() => activate(view));
     }
 
-    public McpPluginViewInfo View { get; }
+    public DevicePluginViewInfo View { get; }
     public string Title => View.Title;
     public AsyncCommand ActivateCommand { get; }
 }

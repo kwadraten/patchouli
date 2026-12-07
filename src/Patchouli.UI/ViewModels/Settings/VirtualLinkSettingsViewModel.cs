@@ -61,10 +61,10 @@ public sealed partial class VirtualLinkSettingsViewModel : SettingsSectionViewMo
     {
         if (!_isSyncing)
         {
-            _main.UpdateAppOptionsDeferred(current => current with
+            _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui => ui with
             {
-                Ui = current.Ui with { ParseVirtualLinksInSearchBar = value }
-            }, "Ui");
+                ParseVirtualLinksInSearchBar = value
+            });
         }
     }
 
@@ -72,10 +72,10 @@ public sealed partial class VirtualLinkSettingsViewModel : SettingsSectionViewMo
     {
         if (!_isSyncing)
         {
-            _main.UpdateAppOptionsDeferred(current => current with
+            _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui => ui with
             {
-                Ui = current.Ui with { ActivateWindowOnProtocolOpen = value }
-            }, "Ui");
+                ActivateWindowOnProtocolOpen = value
+            });
         }
     }
 
@@ -104,8 +104,9 @@ public sealed partial class VirtualLinkSettingsViewModel : SettingsSectionViewMo
         _isSyncing = true;
         try
         {
-            ParseLinksInSearchBar = _main.AppOptions.Ui.ParseVirtualLinksInSearchBar;
-            ActivateWindowOnProtocolOpen = _main.AppOptions.Ui.ActivateWindowOnProtocolOpen;
+            UiPreferences ui = _main.DeviceSettingsOwner.PresentedUiPreferences;
+            ParseLinksInSearchBar = ui.ParseVirtualLinksInSearchBar;
+            ActivateWindowOnProtocolOpen = ui.ActivateWindowOnProtocolOpen;
             ProtocolRegistrationState state = _registration.GetState();
             RegistrationSupported = state.IsSupported;
             RegisterProtocol = state.IsRegistered;

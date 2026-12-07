@@ -37,6 +37,13 @@ public sealed record LlmProviderAppSettings(
         : ProviderId.Trim().ToLowerInvariant();
 
     /// <summary>Builds the default settings row for a catalog entry.</summary>
+    public static LlmProviderAppSettings FromCatalog(string providerId, string displayName, string protocol,
+        string defaultBaseUrl, bool requiresSubscription, bool requiresDeployment)
+    {
+        return FromCatalog(new LlmProviderCatalogEntry(providerId, displayName, protocol, defaultBaseUrl,
+            requiresSubscription, requiresDeployment));
+    }
+
     public static LlmProviderAppSettings FromCatalog(LlmProviderCatalogEntry entry)
     {
         return new LlmProviderAppSettings(entry.ProviderId, entry.DisplayName, entry.DefaultBaseUrl,

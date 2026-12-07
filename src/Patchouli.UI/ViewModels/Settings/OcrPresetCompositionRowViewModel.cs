@@ -2,12 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Ids;
-using Patchouli.Core.Results;
-using Patchouli.Host;
-using Patchouli.Ocr;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
@@ -16,12 +13,15 @@ namespace Patchouli.UI.ViewModels.Settings;
 ///     provider, with icon-only save/archive/refresh actions. Rows only compose components —
 ///     component configuration itself stays in the component catalog's own dialogs. A save that
 ///     changes the engine/provider captures the components' current resolved configuration into a
-///     NEW immutable <see cref="OcrPresetVersion" />; a rename-only save never touches the frozen
+///     new immutable version; a rename-only save never touches the frozen
 ///     snapshot; the refresh action explicitly recaptures the selected components into a new
 ///     version. Unsaved edits survive list refreshes: the owner never rewrites a dirty row.
 /// </summary>
 public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
 {
+    private const string MissingTextPageOcr = "page-ocr";
+    private const string MissingTextFail = "fail";
+
     private readonly OcrProviderSettingsViewModel _owner;
     private int _editRevision;
     private bool _isApplying;
@@ -30,8 +30,8 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     private string? _persistedEngineId;
     private string? _persistedProviderId;
     private string? _persistedDescription;
-    private string _persistedMissingTextPolicy = TextLayerMissingTextPolicies.PageOcr;
-    private OcrPresetVersion? _baselineVersion;
+    private string _persistedMissingTextPolicy = MissingTextPageOcr;
+    private DeviceOcrPresetVersion? _baselineVersion;
 
     /// <summary>A freshly added row: not yet persisted; the first save creates the preset.</summary>
     internal OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner,
@@ -47,16 +47,12 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         StatusText = "新预设（尚未保存）";
     }
 
-    /// <summary>A persisted row built from the preset, its current version and the readback.</summary>
     internal OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner,
         IReadOnlyList<OcrEngineOption> engines, IReadOnlyList<OcrTextLayerProviderOption> providers,
-        OcrPreset preset, OcrPresetVersion? version, OcrPresetComposition? composition,
-        string? statusOverride)
+        DeviceOcrPresetRow snapshot, string? statusOverride)
         : this(owner)
     {
-        PresetId = preset.PresetId;
-        ApplyPersisted(preset, version, composition, engines, providers, statusOverride);
-        IsDirty = false;
+        ApplyPersisted(snapshot, engines, providers, statusOverride);
     }
 
     private OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner)
@@ -80,7 +76,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     /// <summary>
     ///     When a text-layer provider reports no usable native text, the page falls back to
     ///     whole-page image OCR by default; unchecking freezes the strict
-    ///     <see cref="TextLayerMissingTextPolicies.Fail" /> policy into the next version.
+    ///     <c>fail</c> policy into the next version.
     /// </summary>
     [ObservableProperty]
     public partial bool MissingTextFallback { get; set; } = true;
@@ -115,9 +111,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     [ExcludeFromDerivedGeneration]
     internal int EditRevision => _editRevision;
 
-    [ExcludeFromDerivedGeneration] internal OcrPresetVersion? BaselineVersion => _baselineVersion;
-
-    [ExcludeFromDerivedGeneration] internal OcrPresetVersionId? BaselineVersionId => _baselineVersion?.PresetVersionId;
+    [ExcludeFromDerivedGeneration] internal OcrPresetVersionId? BaselineVersionId => _baselineVersion?.VersionId;
 
     [ExcludeFromDerivedGeneration] internal string? PersistedDescription => _persistedDescription;
 
@@ -129,8 +123,8 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     internal string? SelectedProviderId => SelectedProvider?.ProviderId;
 
     internal string SelectedMissingTextPolicy => MissingTextFallback
-        ? TextLayerMissingTextPolicies.PageOcr
-        : TextLayerMissingTextPolicies.Fail;
+        ? MissingTextPageOcr
+        : MissingTextFail;
 
     [ExcludeFromDerivedGeneration]
     internal string PersistedMissingTextPolicy =>
@@ -269,52 +263,60 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     }
 
     /// <summary>
-    ///     Applies a fresh persisted snapshot to a CLEAN row (dirty/new rows are never touched by
-    ///     the owner). <paramref name="providerKnown" /> is false when the stored envelope is
-    ///     unreadable — the previous provider selection is then preserved instead of being
-    ///     blanked out.
+    ///     Applies a persisted snapshot. An unreadable envelope retains the previous persisted
+    ///     provider and policy. A save can advance the baseline while keeping newer edits visible.
     /// </summary>
-    internal void ApplyPersisted(OcrPreset preset, OcrPresetVersion? version,
-        OcrPresetComposition? composition, IReadOnlyList<OcrEngineOption> engines,
-        IReadOnlyList<OcrTextLayerProviderOption> providers, string? statusOverride = null)
+    internal void ApplyPersisted(DeviceOcrPresetRow snapshot, IReadOnlyList<OcrEngineOption> engines,
+        IReadOnlyList<OcrTextLayerProviderOption> providers, string? statusOverride = null, bool preserveEdits = false)
     {
-        bool providerKnown = composition is { IsValid: true };
-        string? providerId = providerKnown ? composition!.TextLayerProviderId : _persistedProviderId;
+        DeviceOcrPresetVersion? version = snapshot.Version;
+        DeviceOcrPresetComposition? composition = snapshot.Composition;
+        string? providerId = composition is { IsValid: true } ? composition.TextLayerProviderId : _persistedProviderId;
         string? engineId = version?.EngineId ?? _persistedEngineId;
 
         _isApplying = true;
         try
         {
-            PresetId = preset.PresetId;
-            _persistedName = preset.Name;
-            _persistedDescription = preset.Description;
+            PresetId = snapshot.PresetId;
+            _persistedName = snapshot.Name;
+            _persistedDescription = snapshot.Description;
             _persistedEngineId = engineId;
             _persistedProviderId = providerId;
             _baselineVersion = version ?? _baselineVersion;
-            _persistedMissingTextPolicy = ReadMissingTextPolicy(version) ??
-                                          _persistedMissingTextPolicy;
-            IsArchived = preset.Archived;
+            _persistedMissingTextPolicy = version?.MissingTextPolicy ?? _persistedMissingTextPolicy;
+            IsArchived = snapshot.Archived;
             IsRemoved = false;
             HasError = false;
 
-            Name = preset.Name;
-            MissingTextFallback = !string.Equals(_persistedMissingTextPolicy,
-                TextLayerMissingTextPolicies.Fail, StringComparison.Ordinal);
-            RebuildEngineOptions(engines, engineId);
-            RebuildProviderOptions(providers, providerId);
-            SelectedEngine = EngineOptions.FirstOrDefault(option =>
-                string.Equals(option.EngineId, engineId, StringComparison.Ordinal));
-            SelectedProvider = ProviderOptions.FirstOrDefault(option =>
-                                   string.Equals(option.ProviderId, NormalizeProviderId(providerId),
-                                       StringComparison.Ordinal)) ??
-                               OcrTextLayerProviderOption.Disabled;
+            if (!preserveEdits)
+            {
+                Name = snapshot.Name;
+                MissingTextFallback = !string.Equals(_persistedMissingTextPolicy,
+                    MissingTextFail, StringComparison.Ordinal);
+                RebuildEngineOptions(engines, engineId);
+                RebuildProviderOptions(providers, providerId);
+                SelectedEngine = EngineOptions.FirstOrDefault(option =>
+                    string.Equals(option.EngineId, engineId, StringComparison.Ordinal));
+                SelectedProvider = ProviderOptions.FirstOrDefault(option =>
+                                       string.Equals(option.ProviderId, NormalizeProviderId(providerId),
+                                           StringComparison.Ordinal)) ??
+                                   OcrTextLayerProviderOption.Disabled;
+            }
         }
         finally
         {
             _isApplying = false;
         }
 
-        IsDirty = IsNew;
+        if (preserveEdits)
+        {
+            UpdateDirty();
+        }
+        else
+        {
+            IsDirty = IsNew;
+        }
+
         StatusText = statusOverride ?? ComposeStatus(version, composition);
     }
 
@@ -350,7 +352,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         UpdateDirty();
     }
 
-    private string ComposeStatus(OcrPresetVersion? version, OcrPresetComposition? composition)
+    private string ComposeStatus(DeviceOcrPresetVersion? version, DeviceOcrPresetComposition? composition)
     {
         if (IsArchived)
         {
@@ -364,7 +366,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
 
         if (composition is null)
         {
-            return $"版本 {ShortId(version.PresetVersionId.ToString())}";
+            return $"版本 {ShortId(version.VersionId.ToString())}";
         }
 
         if (!composition.IsValid)
@@ -386,28 +388,11 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         string providerName = provider == OcrTextLayerProviderOption.Disabled.ProviderId
             ? "无文本层"
             : provider;
-        return $"版本 {ShortId(version.PresetVersionId.ToString())} · {providerName}";
+        return $"版本 {ShortId(version.VersionId.ToString())} · {providerName}";
     }
 
     private static string ShortId(string id)
     {
         return id.Length > 8 ? id[..8] : id;
-    }
-
-    /// <summary>
-    ///     Lenient envelope read for the row's persisted policy — a malformed or absent version
-    ///     keeps the previous value rather than silently flipping the toggle.
-    /// </summary>
-    private static string? ReadMissingTextPolicy(OcrPresetVersion? version)
-    {
-        if (version is null)
-        {
-            return null;
-        }
-
-        Result<OcrPresetConfiguration> read = OcrPresetConfiguration.TryRead(version);
-        return read is { IsSuccess: true, Value.IsValid: true }
-            ? read.Value.TextLayerMissingTextPolicy
-            : null;
     }
 }

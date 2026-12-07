@@ -1,5 +1,5 @@
 using Patchouli.Core.Results;
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels.Core;
 
@@ -9,69 +9,90 @@ public sealed partial class MainWindowViewModel
 {
     internal async Task OpenProtocolUriAsync(string uri)
     {
-        if (!DesktopUriActivation.IsValid(uri))
+        if (!DesktopUriActivation.TryParse(uri, _virtualAddresses, out DeviceVirtualAddress? target))
         {
             ReportError("无法解析文献虚拟链接。");
             return;
         }
 
-        // Services are published before Library hydration finishes; wait for the whole startup.
-        await RunStartupAsync(false);
-        await ServicesAsync(false);
-        await NavigateToVfsUriAsync(uri);
+        // Same parsed value crosses hydration. Unsupported page kinds reject in the switch without starting a Library.
+        await NavigateToParsedVfsUriAsync(uri, target!, true);
     }
 
     /// <summary>Opens canonical VFS links, whose physical page numbers are one-based.</summary>
     public async Task NavigateToVfsUriAsync(string uri)
     {
-        Result<McpUriParseResult> parsed = McpResourceUris.Parse(uri);
+        Result<DeviceVirtualAddress> parsed = _virtualAddresses.Parse(uri);
         if (parsed.IsFailure)
         {
             ReportError(parsed.ErrorMessage ?? "无法解析 Patchouli VFS URI。");
             return;
         }
 
-        McpUriParseResult target = parsed.Value;
+        await NavigateToParsedVfsUriAsync(uri, parsed.Value);
+    }
+
+    private async Task NavigateToParsedVfsUriAsync(string uri, DeviceVirtualAddress target, bool requireStartup = false)
+    {
+        async Task EnsureNavigationReadyAsync()
+        {
+            if (!requireStartup)
+            {
+                return;
+            }
+
+            // Services publish before Library hydration finishes; supported protocol navigation waits for the whole startup.
+            await RunStartupAsync(false);
+            await ServicesAsync(false);
+        }
+
         switch (target.Kind)
         {
-            case McpUriKind.Item:
+            case DeviceVirtualAddressKind.Item:
+                await EnsureNavigationReadyAsync();
                 await NavigateToItemUriAsync(new PatchouliNavigationTarget(
                     PatchouliNavigationKind.Item, uri, target.ItemId!.Value.ToString()));
                 return;
-            case McpUriKind.Document:
-            case McpUriKind.Page:
-            case McpUriKind.Evidence:
-            case McpUriKind.TranslationDocument:
-            case McpUriKind.TranslationPage:
+            case DeviceVirtualAddressKind.Document:
+            case DeviceVirtualAddressKind.Page:
+            case DeviceVirtualAddressKind.Evidence:
+            case DeviceVirtualAddressKind.TranslationDocument:
+            case DeviceVirtualAddressKind.TranslationPage:
+                await EnsureNavigationReadyAsync();
                 await NavigateToTextUriAsync(new PatchouliNavigationTarget(
                     target.PageIndex is null ? PatchouliNavigationKind.TextDocument : PatchouliNavigationKind.TextPage,
                     uri, target.DocumentId!.Value.ToString(),
                     target.PageIndex is { } page ? page - 1 : null,
                     target.TreeRevisionId, target.BoxId));
-                if (target.Kind is McpUriKind.TranslationDocument or McpUriKind.TranslationPage &&
+                if (target.Kind is DeviceVirtualAddressKind.TranslationDocument
+                        or DeviceVirtualAddressKind.TranslationPage &&
                     ActiveTab?.Content is PdfWorkspaceViewModel pdf)
                 {
                     await pdf.ShowTranslationTabCommand.ExecuteAsync();
                 }
 
                 return;
-            case McpUriKind.Style:
-            case McpUriKind.StylesScope:
+            case DeviceVirtualAddressKind.Style:
+            case DeviceVirtualAddressKind.StylesScope:
+                await EnsureNavigationReadyAsync();
                 await OpenCslStyleManagerAsync();
                 return;
-            case McpUriKind.RunsScope:
-            case McpUriKind.RunsOcrScope:
-            case McpUriKind.RunOcrStatus:
+            case DeviceVirtualAddressKind.RunsScope:
+            case DeviceVirtualAddressKind.RunsOcrScope:
+            case DeviceVirtualAddressKind.RunOcrStatus:
+                await EnsureNavigationReadyAsync();
                 await OpenOcrQueueAsync();
                 return;
-            case McpUriKind.PluginResource when IsPluginViewPath(target.PluginPath, out string? viewId):
+            case DeviceVirtualAddressKind.PluginResource when IsPluginViewPath(target.PluginPath, out string? viewId):
+                await EnsureNavigationReadyAsync();
                 await OpenPluginViewAsync(target.PluginId!, viewId!);
                 return;
-            case McpUriKind.Root:
-            case McpUriKind.Library:
-            case McpUriKind.ItemsScope:
-            case McpUriKind.TextsScope:
-            case McpUriKind.TranslationsScope:
+            case DeviceVirtualAddressKind.Root:
+            case DeviceVirtualAddressKind.Library:
+            case DeviceVirtualAddressKind.ItemsScope:
+            case DeviceVirtualAddressKind.TextsScope:
+            case DeviceVirtualAddressKind.TranslationsScope:
+                await EnsureNavigationReadyAsync();
                 await ActivateTabAsync(WorkspaceTabKind.Library, "Library", LibraryTabTitle, "Database", false,
                     () => Shell);
                 await Shell.RefreshItemsAsync();

@@ -55,6 +55,20 @@ public sealed record TranslationStructureFailureDetails(
 /// </summary>
 public interface IPageTranslationService
 {
+    /// <summary>Read-only projection: stale translation headers are not realigned or persisted.</summary>
+    Task<Result<PageXmlTranslation>> GetPageXmlReadOnlyAsync(DocumentInstanceId documentInstanceId, PageId pageId,
+        int pageIndex, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<PageXmlTranslation>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Read-only translation projection unavailable."));
+    }
+
+    Task<TranslatedPageMarkdown?> GetPageTranslationReadOnlyAsync(DocumentInstanceId documentInstanceId, PageId pageId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<TranslatedPageMarkdown?>(null);
+    }
+
     Task<Result<PageXmlTranslation>> GetPageXmlAsync(
         DocumentInstanceId documentInstanceId,
         PageId pageId,

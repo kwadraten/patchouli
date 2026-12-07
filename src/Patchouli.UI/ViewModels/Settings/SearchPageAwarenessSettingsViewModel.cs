@@ -60,15 +60,15 @@ public sealed partial class SearchPageAwarenessSettingsViewModel : SettingsSecti
 
     partial void OnExpandFullTextSearchResultsChanged(bool value)
     {
-        if (_isSyncing || _main.AppOptions.Ui.ExpandFullTextSearchResults == value)
+        if (_isSyncing || _main.DeviceSettingsOwner.PresentedUiPreferences.ExpandFullTextSearchResults == value)
         {
             return;
         }
 
-        _main.UpdateAppOptionsDeferred(current => current with
+        _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui => ui with
         {
-            Ui = current.Ui with { ExpandFullTextSearchResults = value }
-        }, "Ui");
+            ExpandFullTextSearchResults = value
+        });
     }
 
     /// <summary>Re-reads the persisted preferences into the row selections without writing back.</summary>
@@ -77,7 +77,7 @@ public sealed partial class SearchPageAwarenessSettingsViewModel : SettingsSecti
         _isSyncing = true;
         try
         {
-            UiPreferences preferences = _main.AppOptions.Ui;
+            UiPreferences preferences = _main.DeviceSettingsOwner.PresentedUiPreferences;
             ExpandFullTextSearchResults = preferences.ExpandFullTextSearchResults;
             foreach (SearchPageModeRowViewModel row in Rows)
             {
@@ -101,7 +101,7 @@ public sealed partial class SearchPageAwarenessSettingsViewModel : SettingsSecti
         string persisted = SearchPageAwareness.ToPersistedValue(option.Mode);
         bool isDefault = option.Mode == SearchPageAwareness.DefaultMode(kind);
         string key = kind.ToString();
-        Dictionary<string, string>? existing = _main.AppOptions.Ui.SearchPageModes;
+        Dictionary<string, string>? existing = _main.DeviceSettingsOwner.PresentedUiPreferences.SearchPageModes;
         if (isDefault && (existing is null || !existing.ContainsKey(key)))
         {
             return;
@@ -114,11 +114,11 @@ public sealed partial class SearchPageAwarenessSettingsViewModel : SettingsSecti
             return;
         }
 
-        _main.UpdateAppOptionsDeferred(current =>
+        _main.DeviceSettingsOwner.UpdateUiPreferencesDeferred(ui =>
         {
-            Dictionary<string, string> modes = current.Ui.SearchPageModes is null
+            Dictionary<string, string> modes = ui.SearchPageModes is null
                 ? new Dictionary<string, string>(StringComparer.Ordinal)
-                : new Dictionary<string, string>(current.Ui.SearchPageModes, StringComparer.Ordinal);
+                : new Dictionary<string, string>(ui.SearchPageModes, StringComparer.Ordinal);
             if (isDefault)
             {
                 modes.Remove(key);
@@ -128,11 +128,8 @@ public sealed partial class SearchPageAwarenessSettingsViewModel : SettingsSecti
                 modes[key] = persisted;
             }
 
-            return current with
-            {
-                Ui = current.Ui with { SearchPageModes = modes.Count == 0 ? null : modes }
-            };
-        }, "Ui");
+            return ui with { SearchPageModes = modes.Count == 0 ? null : modes };
+        });
     }
 }
 

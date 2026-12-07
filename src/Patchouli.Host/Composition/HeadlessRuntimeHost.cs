@@ -5,51 +5,86 @@ using Patchouli.Core.Results;
 using Patchouli.Host.CitationInterop;
 using Patchouli.Host.Lifecycle;
 using Patchouli.Host.Mcp;
+using Patchouli.Host.Remote;
 using Patchouli.Infrastructure.Migrations;
 using Patchouli.Mcp;
 using Patchouli.McpServer;
 using Patchouli.UI.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace Patchouli.Host.Composition;
+
+public sealed record HeadlessPeerOptions(
+    bool Enabled = false,
+    int? PortOverride = null,
+    string? ExplicitToken = null,
+    bool IssueSessionToken = false,
+    int? TtlMinutes = null,
+    bool? ReadOnly = null,
+    bool PrintReadyJson = false)
+{
+    public override string ToString()
+    {
+        return "Headless peer options";
+    }
+}
 
 /// <summary>Runs the UI executable as the persistent, UI-less owner of one Library.</summary>
 public static class HeadlessRuntimeHost
 {
-    public static async Task<int> RunAsync(
+    public static Task<int> RunAsync(
         string databasePath,
         int? portOverride = null,
         CancellationToken cancellationToken = default)
     {
-        UnexpectedExceptions.Configure(new UI.PlatformAppPaths());
+        return RunAsync(databasePath, portOverride, null, cancellationToken);
+    }
 
-        static void ReportUnexpected(Exception exception, string boundary, string? operation)
-        {
-            string context = operation is null ? boundary : $"{boundary}/{operation}";
-            string errorId = UnexpectedExceptions.Sink.Report(exception, boundary, operation);
-            Console.Error.WriteLine(McpOutputSanitizer.Sanitize(
-                $"Unexpected error in {context} (error id {errorId}); review the Patchouli host log."));
-        }
-
+    public static Task<int> RunAsync(string? databasePath, int? mcpPortOverride, HeadlessPeerOptions? peerOptions,
+        CancellationToken cancellationToken = default)
+    {
+        UI.PlatformAppPaths appPaths = new();
+        UnexpectedExceptions.Configure(appPaths);
         UnexpectedExceptionReporter.Configure(ReportUnexpected);
+        return RunAsync(databasePath, mcpPortOverride, peerOptions, appPaths, Console.Out, cancellationToken);
+    }
+
+    public static Task<int> RunAsync(string? databasePath, int? mcpPortOverride, bool peerEnabled, int? peerPort,
+        string? peerToken, int? peerTtlMinutes, bool? peerReadOnly, bool peerPrintReady)
+    {
+        return RunAsync(databasePath, mcpPortOverride, new HeadlessPeerOptions(peerEnabled, peerPort, peerToken,
+            peerTtlMinutes.HasValue, peerTtlMinutes, peerReadOnly,
+            peerPrintReady));
+    }
+
+    internal static async Task<int> RunAsync(string? databasePath, int? mcpPortOverride,
+        HeadlessPeerOptions? peerOptions, UI.IAppPaths appPaths, TextWriter readyOutput,
+        CancellationToken cancellationToken)
+    {
         using PosixSignalRegistration? hangup = OperatingSystem.IsWindows()
             ? null
             : PosixSignalRegistration.Create(PosixSignal.SIGHUP, context => context.Cancel = true);
         using HostActivityTracker activityTracker = new();
         LibrarySession? session = null;
+        LibraryDeviceRuntime? deviceRuntime = null;
         try
         {
-            string settingsPath = new UI.PlatformAppPaths().Resolve().UserSettingsPath;
-            session = await LibrarySession.OpenAsync(
-                new LibrarySessionOpenRequest(
-                    databasePath,
-                    LibrarySessionOwnership.Headless,
-                    SettingsPath: settingsPath,
-                    ReportUnexpected: ReportUnexpected,
-                    ActivityTracker: activityTracker,
-                    CitationBridgeFactory: _ => new UnavailableCitationDesktopBridge(),
-                    CreateWatcherAndOrchestrator: false),
-                cancellationToken);
+            UI.AppStorageLocations paths = appPaths.Resolve();
+            UI.PatchouliAppSettings appSettings = UI.PatchouliAppSettings.Load(appPaths);
+            LibrarySessionOpenRequest request = new(
+                string.IsNullOrWhiteSpace(databasePath) ? appSettings.Runtime.RuntimeDatabasePath : databasePath,
+                LibrarySessionOwnership.Headless,
+                appSettings,
+                paths.UserSettingsPath,
+                ReportUnexpected: ReportUnexpected,
+                ActivityTracker: activityTracker,
+                AppPaths: appPaths,
+                CitationBridgeFactory: _ => new UnavailableCitationDesktopBridge(),
+                CreateWatcherAndOrchestrator: false,
+                LeaseDirectory: Path.Combine(paths.DataDirectory, "runtime-hosts"));
+            deviceRuntime = new LibraryDeviceRuntime(request);
+            session = (LibrarySession)await deviceRuntime.OpenAsync(request, cancellationToken);
 
             HostServices services = session.Services;
             Result<LibraryMetadata> library = await services.Library.GetCurrentLibraryAsync(cancellationToken);
@@ -60,14 +95,14 @@ public static class HeadlessRuntimeHost
             }
 
             McpServerSettings settings = services.StartupSettings.Mcp;
-            if (portOverride is not null)
+            if (mcpPortOverride is not null)
             {
-                settings = settings with { Port = portOverride.Value };
+                settings = settings with { Port = mcpPortOverride.Value };
             }
 
             McpServerHost host = session.Mcp;
             await host.StartAsync(settings, cancellationToken);
-            if (!host.IsRunning && portOverride is null)
+            if (!host.IsRunning && mcpPortOverride is null)
             {
                 settings = settings with { Port = RuntimeHostCoordinator.ReserveEphemeralLoopbackPort() };
                 await host.StartAsync(settings, cancellationToken);
@@ -76,6 +111,13 @@ public static class HeadlessRuntimeHost
             if (!host.IsRunning)
             {
                 return 1;
+            }
+
+            UI.RemotePeerAppSettings peerSettings = appSettings.RemotePeer ?? new UI.RemotePeerAppSettings();
+            if (peerOptions?.Enabled == true || peerSettings.Enabled)
+            {
+                await StartPeerAsync(deviceRuntime.CatalogPeer, peerSettings, peerOptions, readyOutput,
+                    cancellationToken);
             }
 
             // Citation interop (issue #14): headless hosts expose the TexPile
@@ -138,10 +180,60 @@ public static class HeadlessRuntimeHost
         }
         finally
         {
-            if (session is not null)
+            if (deviceRuntime is not null)
+            {
+                await deviceRuntime.DisposeAsync();
+            }
+            else if (session is not null)
             {
                 await session.DisposeAsync();
             }
+        }
+    }
+
+    private static void ReportUnexpected(Exception exception, string boundary, string? operation)
+    {
+        string context = operation is null ? boundary : $"{boundary}/{operation}";
+        string errorId = UnexpectedExceptions.Sink.Report(exception, boundary, operation);
+        Console.Error.WriteLine(McpOutputSanitizer.Sanitize(
+            $"Unexpected error in {context} (error id {errorId}); review the Patchouli host log."));
+    }
+
+    private static async Task StartPeerAsync(CatalogPeerHost peer, UI.RemotePeerAppSettings settings,
+        HeadlessPeerOptions? options, TextWriter readyOutput, CancellationToken cancellationToken)
+    {
+        int port = options?.PortOverride ?? settings.Port;
+        if (port == 0)
+        {
+            port = RuntimeHostCoordinator.ReserveEphemeralLoopbackPort();
+        }
+
+        string? explicitToken = options?.ExplicitToken;
+        string? token = string.IsNullOrWhiteSpace(explicitToken) ? settings.PersistentToken : explicitToken;
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            bool readOnly = options?.ReadOnly ??
+                            (string.IsNullOrWhiteSpace(explicitToken) && settings.PersistentScope == "read");
+            await peer.SetPersistentCredentialAsync(token, readOnly, cancellationToken);
+        }
+        else
+        {
+            token = null;
+        }
+
+        if (options is not null && (options.IssueSessionToken || (options.Enabled && token is null)))
+        {
+            CatalogPeerCredentialGrant grant = await peer.IssueCredentialAsync(
+                TimeSpan.FromMinutes(options.TtlMinutes ?? 60), options.ReadOnly == true, cancellationToken);
+            token = grant.TakeSecret();
+        }
+
+        await peer.StartAsync(port, cancellationToken);
+        if (options?.PrintReadyJson == true)
+        {
+            string json = JsonSerializer.Serialize(new { endpoint = peer.Endpoint, port, token = token ?? "" });
+            readyOutput.WriteLine($"PATCHOULI_PEER_READY {json}");
+            readyOutput.Flush();
         }
     }
 }

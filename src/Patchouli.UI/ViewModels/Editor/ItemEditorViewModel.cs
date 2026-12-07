@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Patchouli.Core.Bibliography;
 using Patchouli.Core.Bibliography.MetadataLookup;
 using Patchouli.Core.Csl;
@@ -23,6 +25,9 @@ using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Core;
 using Patchouli.UI.ViewModels.Dialogs;
+using Patchouli.UseCases;
+using Patchouli.UseCases.ItemRead;
+using Patchouli.UseCases.ItemWrite;
 
 namespace Patchouli.UI.ViewModels.Editor;
 
@@ -411,12 +416,14 @@ public sealed partial class ExtraCslRowViewModel : ViewModelBase
 public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposable
 {
     private readonly MainWindowViewModel _main;
+    private readonly ILibraryItemWriteUseCases? _itemWriter;
     private bool _isConstructing = true;
     private bool _isLoading;
     private ItemId? _itemId;
     private ItemMetadata? _loadedItem;
+    private IReadOnlyList<ItemIdentifier> _persistedIdentifiers = [];
     private readonly List<ItemIdentifierInput> _pendingIdentifiers = new();
-    private readonly List<IdentifierId> _pendingIdentifierRemovals = new();
+    private readonly List<ItemIdentifier> _pendingIdentifierRemovals = new();
     private readonly List<string> _pendingFileRegistrations = new();
     private readonly List<DocumentInstanceId> _pendingDocumentRemovals = new();
     private DocumentInstanceId? _pendingPrimaryDocumentId;
@@ -437,13 +444,15 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     private long _identifierInputRevision;
     private AsyncOperationLifetime _operations = new();
     private HostServices? _boundServices;
+    private ILibraryUseCases? _boundUseCases;
     private int _boundLibraryGeneration;
     private bool _editorDisposed;
+    private bool _requiresReloadAfterSave;
 
     [ExcludeFromDerivedGeneration]
-    private bool IsBoundLibraryCurrent => !_editorDisposed && (_boundServices is null ||
-                                                               _main.IsCurrentLibraryContext(_boundServices,
-                                                                   _boundLibraryGeneration));
+    private bool IsBoundLibraryCurrent => !_editorDisposed && (_boundUseCases is { } useCases
+        ? _main.IsCurrentSnapshotUseCases(useCases, _boundLibraryGeneration)
+        : _boundServices is null || _main.IsCurrentLibraryContext(_boundServices, _boundLibraryGeneration));
 
     private int _buildFieldsGeneration;
 
@@ -459,10 +468,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     internal ItemEditorViewModel(
         MainWindowViewModel main,
         IScheduler? uiScheduler,
-        IScheduler? timingScheduler)
+        IScheduler? timingScheduler,
+        ILibraryItemWriteUseCases? itemWriter = null)
     {
         _isConstructing = true;
         _main = main;
+        _itemWriter = itemWriter;
         NewCommand = new AsyncCommand(NewAsync);
         SaveCommand = new AsyncCommand(SaveAsync);
         DiscardCommand = new AsyncCommand(DiscardAsync);
@@ -791,17 +802,25 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        HostServices profileServices = await _main.ServicesAsync();
-        Result<CslItemTypeProfile> profileResult =
-            await Task.Run(() => profileServices.ItemTypeProfiles.GetProfileAsync(currentType));
+        CslItemTypeProfile? profile;
+        if (_main.IsRemoteSession)
+        {
+            profile = RemoteItemTypeProfile(currentType);
+        }
+        else
+        {
+            HostServices profileServices = await _main.ServicesAsync();
+            Result<CslItemTypeProfile> profileResult =
+                await Task.Run(() => profileServices.ItemTypeProfiles.GetProfileAsync(currentType));
+            profile = profileResult.IsSuccess ? profileResult.Value : null;
+        }
 
         if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _buildFieldsGeneration))
         {
             return;
         }
 
-        BuildFields(profileResult.IsSuccess ? profileResult.Value : null,
-            identifierRevision != _identifierInputRevision);
+        BuildFields(profile, identifierRevision != _identifierInputRevision);
     }
 
     private void UpdateIdentifierSchemeShortcuts(CslItemTypeProfile? profile, bool preserveIdentifierInput)
@@ -995,6 +1014,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        if (_main.IsRemoteSession)
+        {
+            Status = "远程书库不能新建题录。";
+            return;
+        }
+
         await EnsureAvailableItemTypesAsync();
         _isLoading = true;
         long identifierRevision = _identifierInputRevision;
@@ -1005,6 +1030,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             _itemId = null;
             ItemIdText = "";
             _loadedItem = null;
+            _persistedIdentifiers = [];
+            _requiresReloadAfterSave = false;
+            _boundUseCases = null;
             IsMergedSource = false;
             MergedIntoItemIdText = "";
             MergedBannerText = "";
@@ -1089,11 +1117,18 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             await EnsureAvailableItemTypesAsync();
+            ItemId parsed = ItemId.Parse(itemId);
+            if (_main.IsRemoteSession)
+            {
+                await LoadRemoteItemAsync(parsed, identifierRevision);
+                return;
+            }
+
             HostServices services = await _main.ServicesAsync();
             int libraryGeneration = _main.LibraryGeneration;
             _boundServices = services;
             _boundLibraryGeneration = libraryGeneration;
-            ItemId parsed = ItemId.Parse(itemId);
+            _boundUseCases = null;
             (Result<long> currentRevision, Result<ItemMetadata> item) = await Task.Run(async () =>
                 (await services.LibraryRevisions.GetCurrentRevisionAsync(), await services.Items.GetItemAsync(parsed)));
             if (_editorDisposed || !_main.IsCurrentLibraryContext(services, libraryGeneration))
@@ -1128,52 +1163,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 return;
             }
 
-            IsMergedSource = false;
-            MergedIntoItemIdText = "";
-            MergedBannerText = "";
-
-            _itemId = parsed;
-            ItemIdText = parsed.ToString();
-            _loadedItem = item.Value;
-            ItemType = item.Value.ItemType;
-            Raise(nameof(ItemType));
-            SelectedItemTypeOption = AvailableItemTypes.FirstOrDefault(option => option.Key == ItemType);
-
-            _fieldValueCache.Clear();
-            _creatorCache.Clear();
-            _fieldValueCache["Title"] = item.Value.Title;
-            _fieldValueCache["Subtitle"] = item.Value.Subtitle ?? "";
-            _fieldValueCache["TitleShort"] = item.Value.TitleShort ?? "";
-            _fieldValueCache["IssuedDate"] = FormatDate(item.Value.Dates, ItemDateRoles.Issued, item.Value.Date);
-            _fieldValueCache["AccessedDate"] = FormatDate(item.Value.Dates, ItemDateRoles.Accessed, null);
-            _fieldValueCache["OriginalDate"] = FormatDate(item.Value.Dates, ItemDateRoles.OriginalDate, null);
-            _fieldValueCache["EventDate"] = FormatDate(item.Value.Dates, ItemDateRoles.EventDate, null);
-            _fieldValueCache["SubmittedDate"] = FormatDate(item.Value.Dates, ItemDateRoles.Submitted, null);
-            _fieldValueCache["PublicationTitle"] = item.Value.PublicationTitle ?? "";
-            _fieldValueCache["ContainerTitleShort"] = item.Value.ContainerTitleShort ?? "";
-            _fieldValueCache["CollectionTitle"] = item.Value.CollectionTitle ?? "";
-            _fieldValueCache["Publisher"] = item.Value.Publisher ?? "";
-            _fieldValueCache["Place"] = item.Value.Place ?? "";
-            _fieldValueCache["Edition"] = item.Value.Edition ?? "";
-            _fieldValueCache["Genre"] = item.Value.Genre ?? "";
-            _fieldValueCache["Number"] = item.Value.Number ?? "";
-            _fieldValueCache["ChapterNumber"] = item.Value.ChapterNumber ?? "";
-            _fieldValueCache["Volume"] = item.Value.Volume ?? "";
-            _fieldValueCache["Version"] = item.Value.Version ?? "";
-            _fieldValueCache["Issue"] = item.Value.Issue ?? "";
-            _fieldValueCache["Pages"] = item.Value.Pages ?? "";
-            _fieldValueCache["Language"] = item.Value.Language ?? "";
-            _fieldValueCache["Status"] = item.Value.Status ?? "";
-            _fieldValueCache["Note"] = item.Value.Note ?? "";
-            _fieldValueCache["AbstractText"] = item.Value.Abstract ?? "";
-            LoadTags(item.Value.TagsJson);
-            LoadExtraCslRows(item.Value.CustomFieldsJson);
-            foreach (ItemCreator creator in item.Value.Creators)
-            {
-                CreatorItemViewModel editableCreator = CreateCreatorItem();
-                editableCreator.LoadFrom(creator);
-                _creatorCache.Add(editableCreator);
-            }
+            ApplyLoadedItemFields(item.Value);
 
             string itemType = ItemType;
             Result<CslItemTypeProfile> profileResult =
@@ -1184,6 +1174,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             Fields.Clear();
+            MoreFields.Clear();
             BuildFields(profileResult.IsSuccess ? profileResult.Value : null,
                 identifierRevision != _identifierInputRevision);
 
@@ -1213,10 +1204,73 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
+    private void ApplyLoadedItemFields(ItemMetadata item)
+    {
+        IsMergedSource = false;
+        MergedIntoItemIdText = "";
+        MergedBannerText = "";
+
+        _itemId = item.ItemId;
+        ItemIdText = item.ItemId.ToString();
+        _loadedItem = item;
+        _persistedIdentifiers = item.Identifiers;
+        _requiresReloadAfterSave = false;
+        ItemType = item.ItemType;
+        Raise(nameof(ItemType));
+        SelectedItemTypeOption = AvailableItemTypes.FirstOrDefault(option => option.Key == ItemType);
+
+        _fieldValueCache.Clear();
+        _creatorCache.Clear();
+        _fieldValueCache["Title"] = item.Title;
+        _fieldValueCache["Subtitle"] = item.Subtitle ?? "";
+        _fieldValueCache["TitleShort"] = item.TitleShort ?? "";
+        _fieldValueCache["IssuedDate"] = FormatDate(item.Dates, ItemDateRoles.Issued, item.Date);
+        _fieldValueCache["AccessedDate"] = FormatDate(item.Dates, ItemDateRoles.Accessed, null);
+        _fieldValueCache["OriginalDate"] = FormatDate(item.Dates, ItemDateRoles.OriginalDate, null);
+        _fieldValueCache["EventDate"] = FormatDate(item.Dates, ItemDateRoles.EventDate, null);
+        _fieldValueCache["SubmittedDate"] = FormatDate(item.Dates, ItemDateRoles.Submitted, null);
+        _fieldValueCache["PublicationTitle"] = item.PublicationTitle ?? "";
+        _fieldValueCache["ContainerTitleShort"] = item.ContainerTitleShort ?? "";
+        _fieldValueCache["CollectionTitle"] = item.CollectionTitle ?? "";
+        _fieldValueCache["Publisher"] = item.Publisher ?? "";
+        _fieldValueCache["Place"] = item.Place ?? "";
+        _fieldValueCache["Edition"] = item.Edition ?? "";
+        _fieldValueCache["Genre"] = item.Genre ?? "";
+        _fieldValueCache["Number"] = item.Number ?? "";
+        _fieldValueCache["ChapterNumber"] = item.ChapterNumber ?? "";
+        _fieldValueCache["Volume"] = item.Volume ?? "";
+        _fieldValueCache["Version"] = item.Version ?? "";
+        _fieldValueCache["Issue"] = item.Issue ?? "";
+        _fieldValueCache["Pages"] = item.Pages ?? "";
+        _fieldValueCache["Language"] = item.Language ?? "";
+        _fieldValueCache["Status"] = item.Status ?? "";
+        _fieldValueCache["Note"] = item.Note ?? "";
+        _fieldValueCache["AbstractText"] = item.Abstract ?? "";
+        LoadTags(item.TagsJson);
+        LoadExtraCslRows(item.CustomFieldsJson);
+        foreach (ItemCreator creator in item.Creators)
+        {
+            CreatorItemViewModel editableCreator = CreateCreatorItem();
+            editableCreator.LoadFrom(creator);
+            _creatorCache.Add(editableCreator);
+        }
+    }
+
     private async Task EnsureAvailableItemTypesAsync()
     {
         if (_availableItemTypesLoaded)
         {
+            return;
+        }
+
+        if (_main.IsRemoteSession)
+        {
+            foreach ((string key, string name) in CslItemTypeDisplayNames.Names)
+            {
+                AvailableItemTypes.Add(new ItemTypeOption(key, name));
+            }
+
+            _availableItemTypesLoaded = true;
             return;
         }
 
@@ -1242,6 +1296,75 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         SelectedItemTypeOption = AvailableItemTypes.FirstOrDefault(option => option.Key == ItemType);
     }
 
+    private async Task LoadRemoteItemAsync(ItemId itemId, long identifierRevision)
+    {
+        int generation = _main.LibraryGeneration;
+        ILibraryUseCases useCases = await _main.UseCasesAsync();
+        Result<LibraryItemReadResult> read = await useCases.ItemRead.ReadAsync(new LibraryItemReadRequest(itemId));
+        if (_editorDisposed || !_main.IsCurrentSnapshotUseCases(useCases, generation))
+        {
+            return;
+        }
+
+        if (read.IsFailure || read.Value.State != LibraryItemReadState.Active ||
+            read.Value.Metadata is not { } metadata)
+        {
+            Status = read.ErrorMessage ?? "无法加载远程题录。";
+            return;
+        }
+
+        _boundServices = null;
+        _boundUseCases = useCases;
+        _boundLibraryGeneration = generation;
+        ItemMetadata item = RemoteItemMetadata(read.Value.Watermark.LibraryId, metadata);
+        ApplyLoadedItemFields(item);
+        Fields.Clear();
+        MoreFields.Clear();
+        _pendingIdentifiers.Clear();
+        _pendingIdentifierRemovals.Clear();
+        _projectionStaged.Clear();
+        _pendingFileRegistrations.Clear();
+        _pendingDocumentRemovals.Clear();
+        _pendingPrimaryDocumentId = null;
+        Collections.Clear();
+        LinkedFiles.Clear();
+        DocumentCommits.Clear();
+        BuildFields(RemoteItemTypeProfile(item.ItemType), identifierRevision != _identifierInputRevision);
+        RefreshIdentifierRows(item.Identifiers, null);
+        CslPreviewText = "远程题录无法在此编辑器中预览 CSL 引用。";
+        Status = $"正在编辑：{item.Title}";
+        ResetUnsavedState();
+        LoadedRevision = read.Value.Watermark.LibraryRevision;
+        RaiseAll();
+    }
+
+    private static CslItemTypeProfile RemoteItemTypeProfile(string itemType)
+    {
+        return new CslItemTypeProfile(itemType, CslItemTypeDisplayNames.Names.GetValueOrDefault(itemType, itemType), "",
+            ["container-title", "publisher", "publisher-place", "volume", "issue", "pages", "language"],
+            [], [], ItemCreatorRoles.Supported.ToArray(), [], [BuiltInIdentifierSchemes.URL],
+            new Dictionary<string, string>(), [], itemType != "general");
+    }
+
+    private static ItemMetadata RemoteItemMetadata(LibraryId libraryId, LibraryItemMetadata item)
+    {
+        return new ItemMetadata(item.ItemId, libraryId, item.ItemType, item.CitationKey, item.Title, item.Subtitle,
+            item.TitleShort, item.CreatorsJson,
+            item.Creators.Select(creator => new ItemCreator("", item.ItemId, creator.Role, creator.Family,
+                creator.Given,
+                creator.Literal, creator.Suffix, creator.Particles, creator.SequenceIndex, item.UpdatedAt)).ToArray(),
+            item.Date,
+            item.Dates.Select(date => new ItemDate("", item.ItemId, date.Role, date.DatePartsJson, date.Circa,
+                date.Season, date.Literal, item.UpdatedAt)).ToArray(),
+            item.Identifiers.Select(identifier => new ItemIdentifier(default, item.ItemId, identifier.Scheme,
+                identifier.Value, identifier.Note, item.UpdatedAt)).ToArray(),
+            item.PublicationTitle, item.ContainerTitleShort, item.CollectionTitle, item.Publisher, item.Place,
+            item.Edition, item.Genre, item.Number, item.ChapterNumber, item.Volume, item.Version, item.Issue,
+            item.Pages,
+            item.Language, item.Status, item.Note, item.Abstract, item.TagsJson, item.CollectionsJson,
+            item.CustomFieldsJson, item.UpdatedAt, item.UpdatedAt);
+    }
+
     private string GetFieldValue(string key)
     {
         return Fields.Concat(MoreFields).FirstOrDefault(f => f.Key == key)?.Value ?? "";
@@ -1253,7 +1376,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         return _fieldValueCache.GetValueOrDefault(key, "");
     }
 
-    private async Task SaveAsync()
+    private async Task SaveAsync(CancellationToken cancellationToken)
     {
         using IDisposable? operation = _operations.TryEnter();
         if (operation is null || _editorDisposed)
@@ -1269,7 +1392,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         IsSaving = true;
         try
         {
-            await SaveCoreAsync();
+            await SaveCoreAsync(cancellationToken);
         }
         finally
         {
@@ -1277,9 +1400,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private async Task SaveCoreAsync()
+    private async Task SaveCoreAsync(CancellationToken cancellationToken)
     {
-        if (_boundServices is not null && !_main.IsCurrentLibraryContext(_boundServices, _boundLibraryGeneration))
+        if (!IsBoundLibraryCurrent)
         {
             Status = "此编辑器所属的书库已关闭，请在当前书库中重新打开题录。";
             return;
@@ -1291,6 +1414,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        if (_requiresReloadAfterSave)
+        {
+            Status = "无法确认已保存题录的版本，请重新加载后再保存。";
+            return;
+        }
+
         CacheCurrentFields();
         string title = GetSavedFieldValue("Title");
         if (string.IsNullOrWhiteSpace(title))
@@ -1299,11 +1428,25 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-
-        int libraryGeneration = _main.LibraryGeneration;
         ItemId? savingItemId = _itemId;
         long editGeneration = _editGeneration;
+        bool remote = _main.IsRemoteSession;
+        if (remote && (savingItemId is null || _pendingFileRegistrations.Count > 0 ||
+                       _pendingDocumentRemovals.Count > 0 || _pendingPrimaryDocumentId is not null))
+        {
+            Status = "远程书库不能新建题录或更改关联文件。";
+            return;
+        }
+
+        HostServices? services = remote ? null : _boundServices ?? await _main.ServicesAsync();
+        int libraryGeneration = _main.LibraryGeneration;
+
+        bool IsCurrentLibrary()
+        {
+            return IsBoundLibraryCurrent && libraryGeneration == _main.LibraryGeneration &&
+                   (services is null || _main.IsCurrentLibraryContext(services, libraryGeneration));
+        }
+
         ItemFieldDescriptor? creatorField = GetCreatorField();
         List<ItemCreatorInput> creators = creatorField?.Creators
             .Select(c => c.IsLiteral
@@ -1350,7 +1493,13 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             }
         }
 
-        if (_itemId is null)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsCurrentLibrary() || _itemId != savingItemId)
+        {
+            return;
+        }
+
+        if (savingItemId is null && services is not null)
         {
             CreateItemRequest request = new(
                 ItemType,
@@ -1381,7 +1530,8 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 Dates: dates,
                 Identifiers: _pendingIdentifiers.ToArray(),
                 Collections: _collectionsDirty ? SelectedCollectionIds() : null);
-            Result<ItemMetadata> created = await Task.Run(() => services.Items.CreateItemAsync(request));
+            Result<ItemMetadata> created = await Task.Run(() => services.Items.CreateItemAsync(request,
+                cancellationToken), cancellationToken);
             if (_editorDisposed || !_main.IsCurrentLibraryContext(services, libraryGeneration) ||
                 _itemId != savingItemId)
             {
@@ -1399,32 +1549,17 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             _loadedItem = created.Value;
             _pendingIdentifiers.Clear();
         }
-        else
+        else if (savingItemId is { } updateItemId)
         {
-            ItemMetadata loadedItem;
-            if (_loadedItem is null)
+            if (_loadedItem is not { } loadedItem)
             {
-                ItemId itemId = _itemId.Value;
-                Result<ItemMetadata> existing = await Task.Run(() => services.Items.GetItemAsync(itemId));
-                if (_editorDisposed || !_main.IsCurrentLibraryContext(services, libraryGeneration) ||
-                    _itemId != savingItemId)
-                {
-                    return;
-                }
-
-                if (existing.IsFailure)
-                {
-                    Status = existing.ErrorMessage ?? "无法加载待保存的题录。";
-                    return;
-                }
-
-                loadedItem = existing.Value;
-            }
-            else
-            {
-                loadedItem = _loadedItem;
+                Status = "无法确认待保存题录的版本，请重新加载题录。";
+                return;
             }
 
+            string[] tags = Tags.Select(tag => tag.Name).ToArray();
+            string tagsJson = JsonSerializer.Serialize(tags);
+            bool tagsChanged = !tags.SequenceEqual(ReadTags(loadedItem.TagsJson), StringComparer.Ordinal);
             UpdateItemRequest request = new(
                 ItemType,
                 title,
@@ -1447,35 +1582,94 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 Status: GetOptionalFieldValue("Status", loadedItem.Status),
                 Note: GetOptionalFieldValue("Note", loadedItem.Note),
                 AbstractText: NullIfWhiteSpace(GetSavedFieldValue("AbstractText")),
-                TagsJson: SerializeTags(),
-                CollectionsJson: loadedItem.CollectionsJson,
+                TagsJson: tagsJson,
                 CustomFieldsJson: customFieldsJson,
                 Creators: creators,
                 Dates: dates,
-                ExpectedUpdatedAt: loadedItem.UpdatedAt,
                 Collections: _collectionsDirty ? SelectedCollectionIds() : null);
-            ItemId updateItemId = _itemId.Value;
-            Result<ItemMetadata> updated = await Task.Run(() => services.Items.UpdateItemAsync(updateItemId, request));
-            if (_editorDisposed || !_main.IsCurrentLibraryContext(services, libraryGeneration) ||
+            KeyValuePair<string, ItemIdentifierInput?>[] projections = _projectionStaged.ToArray();
+            ItemIdentifier[] removals = _pendingIdentifierRemovals.ToArray();
+            List<ItemIdentifierInput> added = [];
+            IReadOnlyList<ItemIdentifierInput> identifiers = BuildWriteIdentifiers(_persistedIdentifiers, projections,
+                removals, added, stagedOperationFailures);
+
+            ILibraryUseCases useCases = await _main.UseCasesAsync();
+            if (!IsCurrentLibrary() || !_main.IsCurrentSnapshotUseCases(useCases, libraryGeneration) ||
                 _itemId != savingItemId)
             {
                 return;
             }
 
-            if (updated.IsFailure)
+            bool preserveTags = !remote || !tagsChanged;
+            string yaml = BuildItemWriteYaml(request, identifiers, preserveTags);
+            LibraryItemWriteRequest write = new(updateItemId, loadedItem.UpdatedAt, yaml, preserveTags,
+                request.Collections is null);
+            cancellationToken.ThrowIfCancellationRequested();
+            Result<LibraryItemWriteResult> updated =
+                await (_itemWriter ?? useCases.ItemWrite).WriteAsync(write, cancellationToken);
+            if (!IsCurrentLibrary() || _itemId != savingItemId)
             {
-                Status = updated.ErrorMessage ?? "题录保存失败。";
-                Raise(nameof(Status));
-                _main.Report(Status);
                 return;
             }
 
-            _loadedItem = updated.Value;
-            stagedOperationFailures.AddRange(await ApplyStagedProjectionIdentifiersAsync(services));
+            if (updated.IsFailure || updated.Value is not { Committed: true })
+            {
+                Status = updated.ErrorCode == AppErrorCodes.Conflict
+                    ? $"题录保存失败，题录已被其他操作修改，请重新加载后再保存。 {updated.ErrorMessage}"
+                    : updated.ErrorMessage is { } error
+                        ? $"题录保存失败：{error}"
+                        : "题录保存失败。";
+                return;
+            }
+
+            _requiresReloadAfterSave = true;
+            foreach ((string scheme, ItemIdentifierInput? staged) in projections)
+            {
+                if (_projectionStaged.TryGetValue(scheme, out ItemIdentifierInput? current) && current == staged)
+                {
+                    _projectionStaged.Remove(scheme);
+                }
+            }
+
+            foreach (ItemIdentifier removal in removals)
+            {
+                _pendingIdentifierRemovals.Remove(removal);
+            }
+
+            foreach (ItemIdentifierInput addition in added)
+            {
+                _pendingIdentifiers.Remove(addition);
+            }
+
+            if (services is not null && tagsChanged)
+            {
+                // The YAML write only accepts existing tag names. The editor can also create tags.
+                Result savedTags = await Task.Run(() => services.Tags.SetTagsAsync([updateItemId], tags));
+                if (!IsCurrentLibrary() || _itemId != savingItemId)
+                {
+                    return;
+                }
+
+                if (savedTags.IsFailure)
+                {
+                    stagedOperationFailures.Add($"保存标签：{savedTags.ErrorMessage}");
+                    MarkUnsaved();
+                }
+            }
+
+            await RefreshSavedItemAsync(useCases, services, updateItemId, libraryGeneration, title.Trim());
+            if (!IsCurrentLibrary() || _itemId != savingItemId)
+            {
+                return;
+            }
         }
 
-        stagedOperationFailures.AddRange(await ApplyStagedIdentifierAndFileOpsAsync(services));
-        if (!_main.IsCurrentLibraryContext(services, libraryGeneration))
+        if (services is not null)
+        {
+            stagedOperationFailures.AddRange(await ApplyStagedFileOpsAsync(services));
+        }
+
+        if (!IsCurrentLibrary() || (savingItemId is not null && _itemId != savingItemId))
         {
             return;
         }
@@ -1488,6 +1682,11 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             Status += $"。部分暂存操作失败：{string.Join("；", stagedOperationFailures)}";
         }
 
+        if (_requiresReloadAfterSave)
+        {
+            Status += "。无法确认保存后的题录版本，请重新加载后再编辑。";
+        }
+
         if (_editGeneration == editGeneration)
         {
             ResetUnsavedState();
@@ -1495,14 +1694,179 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         RaiseAll();
         _main.Report(Status);
-        await RefreshIdentifiersAsync();
-        await RefreshDocumentCommitsAsync();
-        await RefreshCslPreviewAsync();
+        if (services is not null)
+        {
+            if (savingItemId is null)
+            {
+                await RefreshIdentifiersAsync();
+            }
+
+            await RefreshDocumentCommitsAsync();
+            await RefreshCslPreviewAsync();
+        }
+
         if (_itemId is not null)
         {
             await _main.Shell.RefreshItemsAsync();
             _main.RefreshItemWorkspaceTabTitles(_itemId.Value.ToString(), title.Trim(), this);
         }
+    }
+
+    private IReadOnlyList<ItemIdentifierInput> BuildWriteIdentifiers(
+        IReadOnlyList<ItemIdentifier> persisted,
+        KeyValuePair<string, ItemIdentifierInput?>[] projections,
+        ItemIdentifier[] removals,
+        List<ItemIdentifierInput> added,
+        List<string> failures)
+    {
+        List<ItemIdentifierInput> identifiers = persisted
+            .Select(identifier => new ItemIdentifierInput(identifier.Scheme, identifier.Value, identifier.Note))
+            .ToList();
+        foreach ((string scheme, ItemIdentifierInput? projection) in projections)
+        {
+            if (projection is not null && identifiers.Any(identifier =>
+                    identifier.Scheme == scheme && identifier.Value == projection.Value))
+            {
+                continue;
+            }
+
+            identifiers.RemoveAll(identifier => identifier.Scheme == scheme);
+            if (projection is not null)
+            {
+                identifiers.Add(projection);
+            }
+        }
+
+        foreach (ItemIdentifier removal in removals)
+        {
+            identifiers.RemoveAll(identifier =>
+                identifier.Scheme == removal.Scheme && identifier.Value == removal.Value);
+        }
+
+        foreach (ItemIdentifierInput addition in _pendingIdentifiers)
+        {
+            string scheme = BuiltInIdentifierSchemes.Normalize(addition.Scheme);
+            if (identifiers.Any(identifier => identifier.Scheme == scheme && identifier.Value == addition.Value))
+            {
+                failures.Add($"添加标识符 {scheme}：题录已存在此标识符。");
+                continue;
+            }
+
+            identifiers.Add(addition with { Scheme = scheme });
+            added.Add(addition);
+        }
+
+        return identifiers;
+    }
+
+    private static readonly JsonSerializerOptions ItemWriteJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private static string BuildItemWriteYaml(UpdateItemRequest request, IReadOnlyList<ItemIdentifierInput> identifiers,
+        bool preserveTags)
+    {
+        JsonObject csl = new()
+        {
+            ["type"] = request.ItemType,
+            ["title"] = request.Title,
+            ["subtitle"] = request.Subtitle,
+            ["title-short"] = request.TitleShort,
+            ["container-title"] = request.PublicationTitle,
+            ["container-title-short"] = request.ContainerTitleShort,
+            ["collection-title"] = request.CollectionTitle,
+            ["publisher"] = request.Publisher,
+            ["publisher-place"] = request.Place,
+            ["edition"] = request.Edition,
+            ["genre"] = request.Genre,
+            ["number"] = request.Number,
+            ["chapter-number"] = request.ChapterNumber,
+            ["volume"] = request.Volume,
+            ["version"] = request.Version,
+            ["issue"] = request.Issue,
+            ["page"] = request.Pages,
+            ["language"] = request.Language,
+            ["status"] = request.Status,
+            ["note"] = request.Note,
+            ["abstract"] = request.AbstractText
+        };
+        foreach (IGrouping<string, ItemCreatorInput> role in (request.Creators ?? []).GroupBy(creator => creator.Role))
+        {
+            csl[role.Key] = new JsonArray(role.Select(creator => (JsonNode)new JsonObject
+            {
+                ["family"] = creator.Family,
+                ["given"] = creator.Given,
+                ["literal"] = creator.Literal,
+                ["suffix"] = creator.Suffix,
+                ["non-dropping-particle"] = creator.Particles
+            }).ToArray());
+        }
+
+        foreach (ItemDateInput date in request.Dates ?? [])
+        {
+            csl[date.Role] = new JsonObject
+            {
+                ["date-parts"] = JsonNode.Parse(date.DatePartsJson),
+                ["circa"] = date.Circa,
+                ["season"] = date.Season,
+                ["literal"] = date.Literal
+            };
+        }
+
+        JsonObject patchouli = new()
+        {
+            ["custom_fields"] = JsonNode.Parse(request.CustomFieldsJson ?? "{}"),
+            ["identifiers"] = JsonSerializer.SerializeToNode(identifiers, ItemWriteJsonOptions)
+        };
+        if (!preserveTags)
+        {
+            patchouli["tags"] = JsonNode.Parse(request.TagsJson ?? "[]");
+        }
+
+        if (request.Collections is { } collections)
+        {
+            patchouli["collections"] = new JsonArray(collections
+                .Select(id => (JsonNode?)JsonValue.Create(id.ToString()))
+                .ToArray());
+        }
+
+        // The item profile accepts JSON flow syntax as YAML 1.2.
+        return new JsonObject
+        {
+            ["profile"] = "patchouli-item-1",
+            ["csl"] = csl,
+            ["extensions"] = new JsonObject { ["patchouli"] = patchouli }
+        }.ToJsonString(ItemWriteJsonOptions);
+    }
+
+    private async Task RefreshSavedItemAsync(ILibraryUseCases useCases, HostServices? services, ItemId itemId,
+        int generation, string savedTitle)
+    {
+        ItemMetadata? saved;
+        if (services is not null)
+        {
+            Result<ItemMetadata> read = await Task.Run(() => services.Items.GetItemAsync(itemId));
+            saved = read.IsSuccess ? read.Value : null;
+        }
+        else
+        {
+            Result<LibraryItemReadResult> read = await useCases.ItemRead.ReadAsync(new LibraryItemReadRequest(itemId));
+            saved = read.IsSuccess && read.Value.State == LibraryItemReadState.Active && read.Value.Metadata is { } item
+                ? RemoteItemMetadata(read.Value.Watermark.LibraryId, item)
+                : null;
+        }
+
+        if (saved is null || !IsBoundLibraryCurrent || !_main.IsCurrentSnapshotUseCases(useCases, generation) ||
+            _itemId != itemId)
+        {
+            return;
+        }
+
+        _loadedItem = saved;
+        _requiresReloadAfterSave = !string.Equals(saved.Title, savedTitle, StringComparison.Ordinal);
+        RefreshIdentifierRows(saved.Identifiers, services);
     }
 
     private Task AddIdentifierAsync()
@@ -1561,8 +1925,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     public async Task ImportBiblatexFromPathAsync(string path)
     {
         byte[] bytes = await File.ReadAllBytesAsync(path);
-        Result utf8 = Infrastructure.Bibliography.Biblatex.BiblatexImportPlanner.ReadUtf8Strict(
-            bytes, out string text);
+        Result<string> utf8 = HostServices.DecodeDeviceBiblatexText(bytes);
         if (utf8.IsFailure)
         {
             Status = utf8.ErrorMessage ?? "编码错误";
@@ -1572,7 +1935,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         string? directory = Path.GetDirectoryName(path);
-        bool applied = await _main.ImportBiblatexTextIntoEditorAsync(text, directory, _itemId);
+        bool applied = await _main.ImportBiblatexTextIntoEditorAsync(utf8.Value, directory, _itemId);
         if (applied && _itemId is not null)
         {
             await LoadAsync(_itemId.Value.ToString());
@@ -1581,6 +1944,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task RegisterFileAsync()
     {
+        if (_main.IsRemoteSession)
+        {
+            Status = "远程书库不能注册本机文件。";
+            return Task.CompletedTask;
+        }
+
         if (string.IsNullOrWhiteSpace(FilePath))
         {
             Status = "请填写关联文件路径。";
@@ -1664,7 +2033,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     public async Task RefreshCollectionCatalogAsync()
     {
         using IDisposable? operation = _operations.TryEnter();
-        if (operation is null || !IsBoundLibraryCurrent)
+        if (operation is null || !IsBoundLibraryCurrent || _main.IsRemoteSession)
         {
             return;
         }
@@ -1691,7 +2060,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     private async Task RefreshIdentifiersAsync()
     {
         using IDisposable? operation = _operations.TryEnter();
-        if (operation is null || !IsBoundLibraryCurrent)
+        if (operation is null || !IsBoundLibraryCurrent || _main.IsRemoteSession)
         {
             return;
         }
@@ -1708,31 +2077,30 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 return;
             }
 
-            Identifiers.Clear();
-
-            if (identifiers.IsSuccess)
-            {
-                foreach (ItemIdentifier identifier in identifiers.Value)
-                {
-                    // A staged projection edit temporarily replaces the persisted row in the UI,
-                    // and a staged removal hides it until save (discard restores it).
-                    if (_projectionStaged.ContainsKey(identifier.Scheme) ||
-                        _pendingIdentifierRemovals.Contains(identifier.IdentifierId))
-                    {
-                        continue;
-                    }
-
-                    Identifiers.Add(new IdentifierItemViewModel(
-                        identifier,
-                        MetadataLookupUiBridge.CanLookup(services, identifier.Scheme),
-                        LookupIdentifierAsync,
-                        RemoveIdentifierAsync));
-                }
-            }
+            RefreshIdentifierRows(identifiers.IsSuccess ? identifiers.Value : _persistedIdentifiers, services);
         }
         else
         {
-            Identifiers.Clear();
+            RefreshIdentifierRows([], null);
+        }
+    }
+
+    private void RefreshIdentifierRows(IReadOnlyList<ItemIdentifier> identifiers, HostServices? services)
+    {
+        _persistedIdentifiers = identifiers;
+        Identifiers.Clear();
+        foreach (ItemIdentifier identifier in identifiers)
+        {
+            // A staged projection replaces the visible row, and a staged removal hides it.
+            if (_projectionStaged.ContainsKey(identifier.Scheme) || _pendingIdentifierRemovals.Any(removal =>
+                    removal.Scheme == identifier.Scheme && removal.Value == identifier.Value))
+            {
+                continue;
+            }
+
+            Identifiers.Add(new IdentifierItemViewModel(identifier,
+                services is not null && MetadataLookupUiBridge.CanLookup(services, identifier.Scheme),
+                LookupIdentifierAsync, RemoveIdentifierAsync));
         }
 
         foreach ((string _, ItemIdentifierInput? staged) in _projectionStaged)
@@ -1809,6 +2177,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     /// explicit fetch action, so on a loaded item the identifier is persisted immediately.</summary>
     private async Task FetchMetadataFromUrlAsync()
     {
+        if (_main.IsRemoteSession)
+        {
+            Status = "远程题录不能在此编辑器中从 URL 获取元数据。";
+            return;
+        }
+
         string url = CurrentProjectionValue(BuiltInIdentifierSchemes.URL).Trim();
         if (url.Length == 0)
         {
@@ -1898,7 +2272,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         // Staged until save: the row disappears immediately and the deletion is applied on save;
         // 放弃更改 reloads and restores it.
-        _pendingIdentifierRemovals.Add(row.ItemIdentifier.IdentifierId);
+        _pendingIdentifierRemovals.Add(row.ItemIdentifier);
         Identifiers.Remove(row);
         SyncProjectionFields();
         Status = "标识符已标记移除，保存题录时生效；放弃更改可恢复。";
@@ -2289,20 +2663,22 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         return ItemDateText.Format(date, fallback);
     }
 
-    private void LoadTags(string tagsJson)
+    private static IReadOnlyList<string> ReadTags(string tagsJson)
     {
-        IReadOnlyList<string> names;
         try
         {
-            names = TagNormalizer.NormalizeMany(JsonSerializer.Deserialize<string[]>(tagsJson));
+            return TagNormalizer.NormalizeMany(JsonSerializer.Deserialize<string[]>(tagsJson));
         }
         catch (JsonException)
         {
-            names = Array.Empty<string>();
+            return [];
         }
+    }
 
+    private void LoadTags(string tagsJson)
+    {
         Tags.Clear();
-        foreach (string name in names)
+        foreach (string name in ReadTags(tagsJson))
         {
             Tags.Add(new EditorTagViewModel(name, RemoveTag));
         }
@@ -2571,40 +2947,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private async Task<IReadOnlyList<string>> ApplyStagedProjectionIdentifiersAsync(HostServices services)
-    {
-        if (_itemId is null || _projectionStaged.Count == 0)
-        {
-            return [];
-        }
-
-        List<string> failures = [];
-        ItemId? itemId = _itemId;
-        int generation = _main.LibraryGeneration;
-        foreach ((string scheme, ItemIdentifierInput? staged) in _projectionStaged.ToArray())
-        {
-            Result result = await ApplyProjectionIdentifierAsync(services, scheme, staged);
-            if (!_main.IsCurrentLibraryContext(services, generation) || _itemId != itemId)
-            {
-                return failures;
-            }
-
-            if (result.IsSuccess)
-            {
-                if (_projectionStaged.TryGetValue(scheme, out ItemIdentifierInput? current) && current == staged)
-                {
-                    _projectionStaged.Remove(scheme);
-                }
-            }
-            else
-            {
-                failures.Add($"标识符 {scheme}：{result.ErrorMessage}");
-            }
-        }
-
-        return failures;
-    }
-
     /// <summary>Upserts one scheme's projection: removes persisted rows that differ from the
     /// staged value and adds the staged value when missing.</summary>
     private async Task<Result> ApplyProjectionIdentifierAsync(HostServices services, string scheme,
@@ -2663,54 +3005,15 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         });
     }
 
-    /// <summary>Applies the staged identifier removals/additions, file registrations and the staged
-    /// primary-document switch, in order, right after the item itself has been saved.</summary>
-    private async Task<IReadOnlyList<string>> ApplyStagedIdentifierAndFileOpsAsync(HostServices services)
+    private async Task<IReadOnlyList<string>> ApplyStagedFileOpsAsync(HostServices services)
     {
-        if (_itemId is null)
+        if (_itemId is not { } itemId)
         {
             return [];
         }
 
         List<string> failures = [];
-        ItemId itemId = _itemId.Value;
         int generation = _main.LibraryGeneration;
-        foreach (IdentifierId identifierId in _pendingIdentifierRemovals.ToArray())
-        {
-            Result result = await Task.Run(() => services.Items.RemoveIdentifierAsync(itemId, identifierId));
-            if (!_main.IsCurrentLibraryContext(services, generation) || _itemId != itemId)
-            {
-                return failures;
-            }
-
-            if (result.IsSuccess)
-            {
-                _pendingIdentifierRemovals.Remove(identifierId);
-            }
-            else
-            {
-                failures.Add($"移除标识符：{result.ErrorMessage}");
-            }
-        }
-
-        foreach (ItemIdentifierInput input in _pendingIdentifiers.ToArray())
-        {
-            Result<ItemIdentifier> result =
-                await Task.Run(() => services.Items.AddIdentifierAsync(itemId, input.Scheme, input.Value, input.Note));
-            if (!_main.IsCurrentLibraryContext(services, generation) || _itemId != itemId)
-            {
-                return failures;
-            }
-
-            if (result.IsSuccess)
-            {
-                _pendingIdentifiers.Remove(input);
-            }
-            else
-            {
-                failures.Add($"添加标识符 {input.Scheme}：{result.ErrorMessage}");
-            }
-        }
 
         DocumentInstanceId[] removals = _pendingDocumentRemovals.ToArray();
         if (removals.Length > 0)
@@ -2999,7 +3302,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     private async Task RefreshCslPreviewAsync()
     {
         using IDisposable? operation = _operations.TryEnter();
-        if (operation is null || !IsBoundLibraryCurrent)
+        if (operation is null || !IsBoundLibraryCurrent || _main.IsRemoteSession)
         {
             return;
         }

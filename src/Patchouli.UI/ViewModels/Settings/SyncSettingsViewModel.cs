@@ -3,17 +3,16 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Settings;
 using Patchouli.Host.Composition;
-using Patchouli.Infrastructure.Snapshots;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI;
 using Patchouli.UI.ViewModels;
@@ -24,9 +23,10 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
     private readonly SettingsDraftStore _draftStore;
+    private readonly IDeviceSyncSettings _syncSettings;
     [ExcludeFromDerivedGeneration] private string DraftKey => "sync:" + Path.GetFullPath(_main.RuntimeDatabasePath);
-    private SyncAppSettings _persisted;
-    private SyncAppSettings _draft;
+    private IDeviceSyncDraft _persisted;
+    private IDeviceSyncDraft _draft;
     private LibraryId? _libraryId;
     private int _libraryGeneration = -1;
     private long _editGeneration;
@@ -41,7 +41,9 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         _isConstructing = true;
         _main = main;
         _draftStore = new SettingsDraftStore(main.SettingsFilePath);
-        _persisted = main.AppOptions.Sync;
+        _syncSettings = HostServices.CreateDeviceSyncSettings(() => main.AppOptions.Sync, main.UpdateSyncBindingAsync,
+            main.SetMetadataLookupSyncEnabledAsync);
+        _persisted = _syncSettings.Read();
         _draft = _persisted;
         OpenSyncCenterCommand = new AsyncCommand(main.OpenSyncCenterAsync);
         PublishSnapshotCommand = new AsyncCommand(PublishSnapshotAsync);
@@ -52,7 +54,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         _isConstructing = false;
     }
 
-    [ExcludeFromDerivedGeneration] public string DeviceId => _draft.DeviceId;
+    [ExcludeFromDerivedGeneration] public string DeviceId => _draft.Preferences.DeviceId;
 
     [ObservableProperty] public partial string DeviceName { get; set; } = "";
 
@@ -63,7 +65,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        _draft = _draft with { DeviceName = value };
+        _draft = _draft.WithDeviceName(value);
         MarkDirty();
     }
 
@@ -78,7 +80,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        _draft = _draft with { SyncRoot = value };
+        _draft = _draft.WithSyncRoot(value);
         MarkDirty();
     }
 
@@ -94,7 +96,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        _draft = _draft.WithSettingEnabled(LibrarySettingKeys.MetadataLookup, value);
+        _draft = _draft.WithMetadataLookupSync(value);
         MarkDirty();
         RefreshScopeRows();
     }
@@ -138,15 +140,16 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
     public override async Task SaveAsync()
     {
         long editRevision = _editGeneration;
-        SyncAppSettings draft = _draft;
+        IDeviceSyncDraft draft = _draft;
+        string syncRoot = draft.Preferences.SyncRoot;
         string draftKey = DraftKey;
         int generation = _main.LibraryGeneration;
-        string? incompleteReason = string.IsNullOrWhiteSpace(draft.SyncRoot) ? "请补全本机同步目录。" : null;
+        string? incompleteReason = string.IsNullOrWhiteSpace(syncRoot) ? "请补全本机同步目录。" : null;
         if (incompleteReason is null)
         {
             try
             {
-                _ = Path.GetFullPath(draft.SyncRoot);
+                _ = Path.GetFullPath(syncRoot);
             }
             catch (Exception exception) when (exception is ArgumentException or NotSupportedException
                                                   or PathTooLongException)
@@ -189,51 +192,13 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
 
         SaveState = SettingsSaveState.Saving;
         Status = "正在保存...";
-        bool rootChanged = string.IsNullOrWhiteSpace(_persisted.SyncRoot) ||
-                           !string.Equals(
-                               Path.GetFullPath(_persisted.SyncRoot),
-                               Path.GetFullPath(draft.SyncRoot),
-                               StringComparison.OrdinalIgnoreCase);
-        string logicalRootId = rootChanged || string.IsNullOrWhiteSpace(_persisted.SyncRootId)
-            ? await ResolveSyncRootIdAsync(draft.SyncRoot)
-            : _persisted.SyncRootId;
-        IReadOnlyList<string> enabledKeys = draft.EnabledSettingKeys;
-        SnapshotSyncLocalState snapshotState = rootChanged
-            ? SnapshotSyncLocalState.NotConfigured
-            : _persisted.SnapshotState ?? SnapshotSyncLocalState.NotConfigured;
-        DeviceRootBindingAppSettings binding = new(
-            library.Value.ToString(),
-            LogicalRootKinds.SyncRoot,
-            logicalRootId,
-            draft.DeviceId,
-            Path.GetFullPath(draft.SyncRoot),
-            "settings_ui",
-            Directory.Exists(draft.SyncRoot),
-            FileSearchRootAuthorizationKinds.None,
-            null,
-            null,
-            null,
-            DateTimeOffset.UtcNow.ToString("O"),
-            snapshotState,
-            enabledKeys);
-        SyncAppSettings savedDraft = draft.WithDeviceBinding(binding) with
-        {
-            SyncRoot = binding.LocalPath,
-            SyncRootId = binding.LogicalRootId,
-            SnapshotState = binding.SnapshotState,
-            SyncedSettingKeys = enabledKeys,
-            SyncMetadataLookup = enabledKeys.Contains(LibrarySettingKeys.MetadataLookup, StringComparer.Ordinal)
-        };
-        bool syncMetadataLookup = savedDraft.IsSettingEnabled(LibrarySettingKeys.MetadataLookup);
-        bool persistedSyncMetadataLookup = _persisted.IsSettingEnabled(LibrarySettingKeys.MetadataLookup);
-        SettingsSaveResult result = syncMetadataLookup == persistedSyncMetadataLookup
-            ? await _main.UpdateSyncBindingAsync(savedDraft, binding)
-            : await _main.SetMetadataLookupSyncEnabledAsync(syncMetadataLookup, savedDraft);
+        (SettingsSaveResult result, IDeviceSyncDraft? savedDraft) = await _syncSettings.SaveAsync(library.Value,
+            _persisted, draft, () => generation == _main.LibraryGeneration);
 
-        if (result.IsSuccess)
+        if (result.IsSuccess && savedDraft is not null)
         {
-            await _draftStore.WriteAsync<SyncAppSettings>(draftKey, null);
-            _persisted = ToLibraryDraft(savedDraft, binding);
+            await _draftStore.WriteAsync<JsonObject>(draftKey, null);
+            _persisted = savedDraft;
             if (editRevision == _editGeneration && generation == _main.LibraryGeneration)
             {
                 SyncFromDraft(_persisted);
@@ -255,9 +220,9 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         RaiseState();
     }
 
-    private async Task SaveIncompleteDraftAsync(SyncAppSettings draft, string key, long revision, string reason)
+    private async Task SaveIncompleteDraftAsync(IDeviceSyncDraft draft, string key, long revision, string reason)
     {
-        await _draftStore.WriteAsync(key, draft);
+        await _draftStore.WriteAsync(key, draft.Serialize());
         _persisted = draft;
         _isDirty = revision != _editGeneration;
         LastError = reason;
@@ -290,14 +255,15 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         long loadGeneration = ++_loadGeneration;
         long editGeneration = _editGeneration;
         int generation = _main.LibraryGeneration;
-        SyncAppSettings? savedForm = await _draftStore.ReadAsync<SyncAppSettings>(DraftKey, cancellationToken);
-        if (savedForm is not null && loadGeneration == _loadGeneration && editGeneration == _editGeneration &&
+        JsonObject? serializedDraft = await _draftStore.ReadAsync<JsonObject>(DraftKey, cancellationToken);
+        if (serializedDraft is not null && loadGeneration == _loadGeneration && editGeneration == _editGeneration &&
             generation == _main.LibraryGeneration && !IsDirty)
         {
+            IDeviceSyncDraft savedForm = _syncSettings.RestoreDraft(serializedDraft);
             _persisted = savedForm;
             SyncFromDraft(savedForm);
             ValidationState = SettingsValidationState.Invalid;
-            LastError = string.IsNullOrWhiteSpace(savedForm.SyncRoot)
+            LastError = string.IsNullOrWhiteSpace(savedForm.Preferences.SyncRoot)
                 ? "请补全本机同步目录。"
                 : "请打开或创建书库后确认同步目录并完成配置。";
             SaveState = SettingsSaveState.Saved;
@@ -324,9 +290,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        SyncAppSettings sync = _main.AppOptions.Sync;
-        DeviceRootBindingAppSettings? binding = sync.CurrentSyncRootBinding(library.Value);
-        _persisted = ToLibraryDraft(sync, binding);
+        _persisted = _syncSettings.Read(library.Value);
         SyncFromDraft(_persisted);
         _isDirty = false;
         LastError = null;
@@ -361,7 +325,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        _persisted = _main.AppOptions.Sync;
+        _persisted = _syncSettings.Read();
         SyncFromDraft(_persisted);
         SaveState = SettingsSaveState.Clean;
         Status = "同步设置将在新资料库加载后刷新";
@@ -395,40 +359,15 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         return Result<LibraryId>.Success(_libraryId.Value);
     }
 
-    private static SyncAppSettings ToLibraryDraft(
-        SyncAppSettings sync,
-        DeviceRootBindingAppSettings? binding)
-    {
-        if (binding is null)
-        {
-            return sync with
-            {
-                SyncRoot = "",
-                SyncRootId = "",
-                SnapshotState = SnapshotSyncLocalState.NotConfigured,
-                SyncedSettingKeys = [],
-                SyncMetadataLookup = false
-            };
-        }
-
-        IReadOnlyList<string> enabledKeys = LibrarySettingCatalog.NormalizeSnapshotKeys(binding.SyncedSettingKeys);
-        return sync with
-        {
-            SyncRoot = binding.LocalPath,
-            SyncRootId = binding.LogicalRootId,
-            SnapshotState = binding.SnapshotState ?? SnapshotSyncLocalState.NotConfigured,
-            SyncedSettingKeys = enabledKeys,
-            SyncMetadataLookup = enabledKeys.Contains(LibrarySettingKeys.MetadataLookup, StringComparer.Ordinal)
-        };
-    }
-
-    private void SyncFromDraft(SyncAppSettings draft)
+    private void SyncFromDraft(IDeviceSyncDraft draft)
     {
         _isSyncing = true;
         _draft = draft;
-        DeviceName = draft.DeviceName;
-        SyncRoot = draft.SyncRoot;
-        SyncMetadataLookup = draft.IsSettingEnabled(LibrarySettingKeys.MetadataLookup);
+        DeviceSyncPreferences preferences = draft.Preferences;
+        DeviceName = preferences.DeviceName;
+        SyncRoot = preferences.SyncRoot;
+        SyncMetadataLookup = preferences.EnabledSettingKeys.Contains(LibrarySettingKeys.MetadataLookup,
+            StringComparer.Ordinal);
         _isSyncing = false;
         Raise(nameof(DeviceId));
         RefreshScopeRows();
@@ -437,10 +376,11 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
     private void RefreshScopeRows()
     {
         _settingScopeRows.Clear();
+        IReadOnlyList<string> enabledKeys = _draft.Preferences.EnabledSettingKeys;
         foreach (SettingCatalogEntry entry in LibrarySettingCatalog.All)
         {
             bool enabled = entry.IsSnapshotEligible &&
-                           _draft.EnabledSettingKeys.Contains(entry.SettingKey, StringComparer.Ordinal);
+                           enabledKeys.Contains(entry.SettingKey, StringComparer.Ordinal);
             _settingScopeRows.Add(new SyncSettingScopeRowViewModel(entry, enabled));
         }
 
@@ -496,26 +436,6 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         Status = LastError;
         RaiseState();
         return false;
-    }
-
-    private static async Task<string> ResolveSyncRootIdAsync(string syncRoot)
-    {
-        try
-        {
-            SnapshotCurrentPointer? current = await SnapshotPublisher.ReadJsonAsync<SnapshotCurrentPointer>(
-                Path.Combine(Path.GetFullPath(syncRoot), "current.json"),
-                CancellationToken.None);
-            if (current is not null && !string.IsNullOrWhiteSpace(current.SyncRootId))
-            {
-                return current.SyncRootId.Trim();
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            _ = exception;
-        }
-
-        return Guid.NewGuid().ToString("D");
     }
 }
 

@@ -5,6 +5,8 @@ using Avalonia.VisualTree;
 using FluentAssertions;
 using Patchouli.Core.Results;
 using Patchouli.Host.Agents;
+using Patchouli.Host.Composition;
+using Patchouli.UI.Device;
 using LucideIcon = Patchouli.Lucide.Avalonia.Lucide;
 using Patchouli.UI.Controls;
 using Patchouli.UI.ViewModels;
@@ -30,7 +32,8 @@ public sealed class AgentSkillViewTests(AvaloniaSharedSessionFixture headless)
             Directory.CreateDirectory(state);
             AgentSkillService skills = new(new AgentSkillLocations(home, state));
             await using MainWindowViewModel main = new(settingsPath: settings.Path);
-            using AgentIntegrationSettingsViewModel section = new(main, skills);
+            using AgentIntegrationSettingsViewModel section =
+                new(main, HostServices.CreateDeviceAgentSkills(skills));
             section.Enabled = false;
             SettingsPage page = new();
             Window window = new() { Width = 850, Height = 900, Content = page };
@@ -53,7 +56,7 @@ public sealed class AgentSkillViewTests(AvaloniaSharedSessionFixture headless)
                         .Count(candidate => ReferenceEquals(candidate.Command, row.ToggleSkillCommand))
                         .Should().Be(1);
                     row.ApplySkillStatus(
-                        Result<AgentSkillStatus>.Success(new AgentSkillStatus("test", false, "native")));
+                        Result<DeviceAgentSkillStatus>.Success(new DeviceAgentSkillStatus("test", false, "native")));
                     Dispatcher.UIThread.RunJobs();
                     button.IsEnabled.Should().BeTrue();
                     button.IsEffectivelyEnabled.Should().BeTrue();
@@ -67,7 +70,7 @@ public sealed class AgentSkillViewTests(AvaloniaSharedSessionFixture headless)
                     button.GetVisualDescendants().OfType<LucideIcon>().Single().Icon.Should().Be("Download");
 
                     row.ApplySkillStatus(
-                        Result<AgentSkillStatus>.Success(new AgentSkillStatus("test", true, "native")));
+                        Result<DeviceAgentSkillStatus>.Success(new DeviceAgentSkillStatus("test", true, "native")));
                     Dispatcher.UIThread.RunJobs();
                     button.GetVisualDescendants().OfType<TextBlock>().Should().Contain(block => block.Text == "清除已有");
                     button.GetVisualDescendants().OfType<LucideIcon>().Single().Icon.Should().Be("Trash2");

@@ -2,6 +2,12 @@ using Dapper;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Patchouli.Core.Library;
+using Patchouli.Core.Bibliography;
+using Patchouli.Core.CitationInterop;
+using Patchouli.Core.Results;
+using Patchouli.Tests.CitationInterop;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Citations;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Lifecycle;
 using Patchouli.UI;
@@ -58,6 +64,55 @@ public sealed class LibrarySessionTests : IDisposable
             database.Path, RuntimeHostKind.Headless, _leaseRoot);
         released.Should().NotBeNull("disposing the session releases the lease");
         await released!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Citation_surfaces_share_real_local_session_contract_and_reject_calls_after_dispose()
+    {
+        using TemporaryAppSettingsFile settings = new();
+        PatchouliAppSettings options = PatchouliAppSettings.Load(settings.Path);
+        await using TemporarySqliteDatabase database = await TemporarySqliteDatabase.CreateMigratedAsync();
+        CountingCitationBridge bridge = new();
+        LibrarySession session = await LibrarySession.OpenAsync(BuildRequest(options, settings, database,
+                LibrarySessionOwnership.None) with
+            {
+                CitationBridgeFactory = _ => bridge
+            });
+        ICitationUseCases citations = session.UseCases.Citations;
+        try
+        {
+            session.UseCases.Kind.Should().Be(LibrarySessionKind.Local);
+            session.UseCases.Capabilities.CitationInterop.Should().BeTrue();
+            session.CitationInterop.Citations.Should().BeSameAs(citations);
+            ILibraryUseCaseSource typedSession = session;
+            typedSession.UseCases.Should().BeSameAs(session.UseCases);
+            (await session.Services.Library.CreateLibraryAsync("Session Contract")).IsSuccess.Should().BeTrue();
+            Result<ItemMetadata> created = await session.Services.Items.CreateItemAsync(
+                new CreateItemRequest("book", "Session Contract Book"));
+            created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+            bridge.Selected = [created.Value.ItemId];
+            int port = RuntimeHostCoordinator.ReserveEphemeralLoopbackPort();
+            await session.CitationInterop.StartAsync(new CitationInteropAppSettings(true, port));
+            session.CitationInterop.IsRunning.Should().BeTrue();
+            LoopbackHttpResponse searched = await LoopbackHttp.SendAsync("POST",
+                $"http://127.0.0.1:{port}/better-bibtex/json-rpc",
+                """{"method":"item.search","params":["Session Contract"]}""", ("Content-Type", "application/json"));
+            searched.StatusCode.Should().Be(200);
+            searched.Body.Should().Contain(created.Value.CitationKey);
+            LoopbackHttpResponse selected = await LoopbackHttp.SendAsync("GET",
+                $"http://127.0.0.1:{port}/better-bibtex/cayw?selected=1&format=latex&clipboard=1");
+            selected.StatusCode.Should().Be(200);
+            selected.Body.Should().Contain(created.Value.CitationKey);
+            bridge.ClipboardTexts.Should().ContainSingle().Which.Should().Be(selected.Body);
+        }
+        finally
+        {
+            await session.DisposeAsync();
+        }
+
+        (await citations.SearchAsync("")).ErrorCode.Should().Be(SessionErrorCodes.Unavailable);
+        (await citations.ProduceCitationAsync(new CitationOutputRequest([], "latex", new CitationFormatOptions())))
+            .ErrorCode.Should().Be(SessionErrorCodes.Unavailable);
     }
 
     [Fact]

@@ -114,6 +114,39 @@ public sealed class UpdateCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void Update_contracts_are_neutral_and_Infrastructure_has_no_UI_assembly_reference()
+    {
+        typeof(IDeviceUpdateChecks).Assembly.GetName().Name.Should().Be("Patchouli.Core");
+        typeof(DeviceUpdateCheckOutcome).Assembly.GetName().Name.Should().Be("Patchouli.Core");
+        typeof(DeviceUpdateCheckStatus).Assembly.GetName().Name.Should().Be("Patchouli.Core");
+        typeof(IDeviceUpdateChecks).Namespace.Should().Be("Patchouli.Core.Update");
+        typeof(UpdateCoordinator).Assembly.GetReferencedAssemblies()
+            .Should().NotContain(reference =>
+                reference.Name != null && reference.Name.StartsWith("Patchouli.UI", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Device_update_check_contract_preserves_real_failure_status_and_cancellation()
+    {
+        _source.Handler = _ => Task.FromResult(Result<ReleaseInfo?>.Failure("network_failure", "原样更新错误"));
+        UpdateCoordinator coordinator = Coordinator();
+        UpdateCheckOutcome legacy = await coordinator.CheckForUpdatesAsync(true);
+        IDeviceUpdateChecks device = (IDeviceUpdateChecks)coordinator;
+        DeviceUpdateCheckOutcome result = await device.CheckForUpdatesAsync(true);
+        result.Status.ToString().Should().Be(legacy.Status.ToString());
+        result.Message.Should().Be(legacy.Message).And.Be("原样更新错误");
+        result.Release.Should().BeNull();
+        result.Asset.Should().BeNull();
+        Enum.GetValues<UpdateCheckStatus>().Select(status => (status.ToString(), (int)status)).Should()
+            .Equal(Enum.GetValues<DeviceUpdateCheckStatus>()
+                .Select(status => (status.ToString(), (int)status)));
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            device.CheckForUpdatesAsync(true, cancelled.Token));
+    }
+
+    [Fact]
     public async Task Second_concurrent_check_returns_AlreadyRunning()
     {
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -11,5 +11,5 @@ namespace Patchouli.Host.Mcp;
 /// </summary>
 public sealed record McpServerHostDependencies(
     IMcpServerSettingsService Settings,
-    IBlockingOperationService BlockingOperations,
+    IBlockingOperationService? BlockingOperations,
     IMcpServerInstanceFactory ServerFactory);

@@ -175,7 +175,7 @@ public static class RuntimeHostCoordinator
     public static string CanonicalizeDatabasePath(string databasePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-        return UI.AppPathGuard.ResolveRealPath(databasePath);
+        return UI.PlatformRealPathResolver.Instance.Resolve(databasePath);
     }
 
     internal static string ComputePathKey(string canonicalPath)

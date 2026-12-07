@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Patchouli.Core.Bibliography;
 using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 using static Patchouli.Tests.CitationInterop.CaywIndependentQueries;
 
 namespace Patchouli.Tests.CitationInterop;

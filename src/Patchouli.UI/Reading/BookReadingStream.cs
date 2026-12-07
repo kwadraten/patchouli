@@ -4,11 +4,14 @@ using Patchouli.Core.Layout;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
 using Patchouli.Reading;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Documents;
+using Patchouli.UseCases.Media;
 
 namespace Patchouli.UI.Reading;
 
 /// <summary>
-/// Host-backed <see cref="IBookReadingStream"/>. The view model asks for the page list once and
+/// Library-backed <see cref="IBookReadingStream"/>. The view model asks for the page list once and
 /// then compiles individual pages on demand as its window grows, so a large book never pays for a
 /// whole-book compile when the reader only looks at a few pages. Pages without a committed
 /// revision (or whose compile fails) fall back to a placeholder scene so the reading flow stays
@@ -18,16 +21,16 @@ namespace Patchouli.UI.Reading;
 /// </summary>
 public sealed class BookReadingStream : IBookReadingStream
 {
-    private readonly Func<DocumentInstanceId, CancellationToken, Task<Result<IReadOnlyList<Page>>>> _listPages;
+    private sealed record ReadingPage(PageId PageId, int Index);
 
-    private readonly Func<DocumentInstanceId, PageId, CancellationToken, Task<Result<DocumentTreeRevision>>>
-        _getCurrentRevision;
+    private sealed record PageList(DocumentInstanceId DocumentId, ReadingPage[] Pages);
 
-    private readonly Func<DocumentTreeRevisionId, bool, CancellationToken, bool, Task<Result<CompiledMarkdown>>>
-        _compilePageMarkdown;
+    private readonly Func<DocumentInstanceId, CancellationToken, Task<ReadingPage[]?>> _listPages;
 
-    private readonly Func<DocumentTreeRevisionId, CancellationToken, Task<Result<IReadOnlyList<DocumentBox>>>>
-        _listBoxes;
+    private readonly Func<DocumentInstanceId, PageId, CancellationToken,
+        Task<(CompiledMarkdown Markdown, IReadOnlyList<DocumentBox> Boxes)?>> _readPage;
+
+    private readonly IDocumentMediaUseCases? _media;
 
     // Fallback parser for a CompiledMarkdown that carries no pre-parsed Document model (the
     // compiler always fills it in production; tests and caches may not).
@@ -41,17 +44,45 @@ public sealed class BookReadingStream : IBookReadingStream
     // Page list cache: LoadPageAsync runs once per page, so re-listing the whole document for
     // every page would multiply the database round-trips by the window size. A stream instance
     // lives for one reading session, so a stale list is not a concern.
-    private Page[]? _pages;
+    private PageList? _pages;
 
     public BookReadingStream(HostServices services)
+        : this((services ?? throw new ArgumentNullException(nameof(services))).Pages.ListPagesAsync,
+            services.DocumentTrees.GetCurrentRevisionAsync, services.DocumentMarkdown.CompilePageMarkdownAsync,
+            (revisionId, token) => services.DocumentTrees.ListBoxesAsync(revisionId, token),
+            services.PageTranslations.GetPageTranslationAsync, services.Markdown.Parse)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        _listPages = services.Pages.ListPagesAsync;
-        _getCurrentRevision = services.DocumentTrees.GetCurrentRevisionAsync;
-        _compilePageMarkdown = services.DocumentMarkdown.CompilePageMarkdownAsync;
-        _listBoxes = (revisionId, token) => services.DocumentTrees.ListBoxesAsync(revisionId, token);
-        _parseMarkdown = services.Markdown.Parse;
-        _getPageTranslation = services.PageTranslations.GetPageTranslationAsync;
+    }
+
+    internal BookReadingStream(ILibraryUseCases useCases, IPageTranslationService? translations = null,
+        IMarkdownEngine? markdown = null)
+    {
+        IDocumentMediaUseCases media = useCases.DocumentMedia;
+        _media = media;
+        IDocumentPageReadUseCases navigation = useCases.DocumentPageRead;
+        IPageContentUseCases content = useCases.PageContent;
+        _listPages = async (documentId, token) =>
+        {
+            Result<int> count = await media.GetPageCountAsync(documentId, token).ConfigureAwait(false);
+            if (count.IsFailure || count.Value == 0)
+            {
+                return count.IsFailure ? null : [];
+            }
+
+            Result<DocumentPageNavigation> listed = await navigation.GetPagesAsync(documentId, token)
+                .ConfigureAwait(false);
+            return listed.IsSuccess
+                ? listed.Value.Pages.Select(page => new ReadingPage(page.PageId, page.Index)).ToArray()
+                : null;
+        };
+        _readPage = async (documentId, pageId, token) =>
+        {
+            Result<PageContentSnapshot> read = await content.ReadAsync(new PageContentRead(documentId, pageId), token)
+                .ConfigureAwait(false);
+            return read.IsSuccess ? (read.Value.Markdown, read.Value.Boxes) : null;
+        };
+        _parseMarkdown = markdown is null ? ParsePlainMarkdown : markdown.Parse;
+        _getPageTranslation = translations is null ? NoTranslationAsync : translations.GetPageTranslationAsync;
     }
 
     // Seam for tests: the host calls the stream actually depends on, so a test can drive
@@ -65,23 +96,44 @@ public sealed class BookReadingStream : IBookReadingStream
         Func<DocumentInstanceId, PageId, CancellationToken, Task<TranslatedPageMarkdown?>>? getPageTranslation = null,
         Func<string, MarkdownDocumentModel>? parseMarkdown = null)
     {
-        _listPages = listPages;
-        _getCurrentRevision = getCurrentRevision;
-        _compilePageMarkdown = compilePageMarkdown;
-        _listBoxes = listBoxes ??
-                     ((_, _) => Task.FromResult(Result<IReadOnlyList<DocumentBox>>.Success([])));
-        _parseMarkdown = parseMarkdown ?? (markdown => new MarkdownDocumentModel(
-            string.IsNullOrWhiteSpace(markdown)
-                ? []
-                : [new MarkdownBlock("paragraph", markdown.Trim(), 0, markdown.Trim().Length)]));
-        _getPageTranslation = getPageTranslation ?? ((_, _, _) => Task.FromResult<TranslatedPageMarkdown?>(null));
+        _listPages = async (documentId, token) =>
+        {
+            Result<IReadOnlyList<Page>> listed = await listPages(documentId, token).ConfigureAwait(false);
+            return listed.IsSuccess
+                ? listed.Value.Select(page => new ReadingPage(page.PageId, page.PageIndex)).ToArray()
+                : null;
+        };
+        _readPage = async (documentId, pageId, token) =>
+        {
+            Result<DocumentTreeRevision> revision = await getCurrentRevision(documentId, pageId, token)
+                .ConfigureAwait(false);
+            if (revision.IsFailure)
+            {
+                return null;
+            }
+
+            DocumentTreeRevisionId revisionId = revision.Value.TreeRevisionId;
+            Result<CompiledMarkdown> compiled = await compilePageMarkdown(revisionId, false, token, true)
+                .ConfigureAwait(false);
+            if (compiled.IsFailure)
+            {
+                return null;
+            }
+
+            Result<IReadOnlyList<DocumentBox>>? boxes = listBoxes is null
+                ? null
+                : await listBoxes(revisionId, token).ConfigureAwait(false);
+            return (compiled.Value, boxes is { IsSuccess: true } ? boxes.Value : []);
+        };
+        _parseMarkdown = parseMarkdown ?? ParsePlainMarkdown;
+        _getPageTranslation = getPageTranslation ?? NoTranslationAsync;
     }
 
     public async Task<IReadOnlyList<int>> ListPageIndicesAsync(
         DocumentInstanceId documentInstanceId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Page[]? pages = await GetPagesAsync(documentInstanceId, cancellationToken).ConfigureAwait(false);
+        ReadingPage[]? pages = await GetPagesAsync(documentInstanceId, cancellationToken).ConfigureAwait(false);
         if (pages is null)
         {
             // The contract has no error channel: an unreadable document reports no pages rather
@@ -89,47 +141,63 @@ public sealed class BookReadingStream : IBookReadingStream
             return [];
         }
 
-        return pages.Select(page => page.PageIndex).ToArray();
+        return pages.Select(page => page.Index).ToArray();
+    }
+
+    internal async Task<PageId?> GetPageIdAsync(DocumentInstanceId documentId, int pageIndex,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ReadingPage[]? pages = await GetPagesAsync(documentId, cancellationToken).ConfigureAwait(false);
+        return pages?.FirstOrDefault(page => page.Index == pageIndex)?.PageId;
+    }
+
+    internal async Task<DocumentPageGeometry?> GetPageGeometryAsync(DocumentInstanceId documentId, int pageIndex,
+        CancellationToken cancellationToken = default)
+    {
+        if (_media is null ||
+            await GetPageIdAsync(documentId, pageIndex, cancellationToken).ConfigureAwait(false) is not { } pageId)
+        {
+            return null;
+        }
+
+        Result<DocumentPageGeometry> geometry = await _media.GetPageGeometryAsync(documentId, pageId, cancellationToken)
+            .ConfigureAwait(false);
+        return geometry.IsSuccess ? geometry.Value : null;
+    }
+
+    internal async Task<DocumentPageImage?> RenderPageAsync(DocumentInstanceId documentId, int pageIndex,
+        CancellationToken cancellationToken)
+    {
+        if (_media is null ||
+            await GetPageIdAsync(documentId, pageIndex, cancellationToken).ConfigureAwait(false) is not { } pageId)
+        {
+            return null;
+        }
+
+        Result<DocumentPageImage> rendered = await _media.RenderPageAsync(
+            new DocumentPageImageRequest(documentId, pageId), cancellationToken).ConfigureAwait(false);
+        return rendered.IsSuccess ? rendered.Value : null;
     }
 
     public async Task<BookReadingPage> LoadPageAsync(
         DocumentInstanceId documentInstanceId, int pageIndex, int pageCount,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        Page[]? pages = await GetPagesAsync(documentInstanceId, cancellationToken).ConfigureAwait(false);
-        Page? page = pages?.FirstOrDefault(candidate => candidate.PageIndex == pageIndex);
-        if (page is null)
+        PageId? page = await GetPageIdAsync(documentInstanceId, pageIndex, cancellationToken).ConfigureAwait(false);
+        if (page is not { } pageId ||
+            await _readPage(documentInstanceId, pageId, cancellationToken).ConfigureAwait(false) is not { } content)
         {
             return Placeholder(pageIndex, pageCount);
         }
 
-        Result<DocumentTreeRevision> revision =
-            await _getCurrentRevision(page.DocumentInstanceId, page.PageId, cancellationToken).ConfigureAwait(false);
-        if (revision.IsFailure)
-        {
-            return Placeholder(pageIndex, pageCount);
-        }
-
-        DocumentTreeRevisionId revisionId = revision.Value.TreeRevisionId;
-        Result<CompiledMarkdown> compiled =
-            await _compilePageMarkdown(revisionId, false, cancellationToken, true).ConfigureAwait(false);
-        if (compiled.IsFailure)
-        {
-            return Placeholder(pageIndex, pageCount);
-        }
-
-        Result<IReadOnlyList<DocumentBox>> boxes =
-            await _listBoxes(revisionId, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<DocumentBox> pageBoxes = boxes.IsSuccess ? boxes.Value : [];
-        MarkdownDocumentModel model = compiled.Value.Document ??
-                                      _parseMarkdown(compiled.Value.Markdown);
-        string imageKey = ImageKeyFor(page);
+        (CompiledMarkdown compiled, IReadOnlyList<DocumentBox> pageBoxes) = content;
+        MarkdownDocumentModel model = compiled.Document ?? _parseMarkdown(compiled.Markdown);
+        string imageKey = $"page:{pageIndex}";
         ReadingScene source = model.Blocks.Count == 0
             ? PlaceholderScene(pageIndex)
-            : ReadingSceneBuilder.Build(model, compiled.Value.SourceMap, pageBoxes, imageKey, pageIndex,
-                compiled.Value.Markdown);
-        Dictionary<DocumentBoxId, DocumentBoxId> predecessors = compiled.Value.Continuations
+            : ReadingSceneBuilder.Build(model, compiled.SourceMap, pageBoxes, imageKey, pageIndex, compiled.Markdown);
+        Dictionary<DocumentBoxId, DocumentBoxId> predecessors = compiled.Continuations
             .ToDictionary(item => item.BoxId, item => item.FromBoxId);
         Dictionary<DocumentBoxId, DocumentBox> boxesById = pageBoxes.ToDictionary(box => box.BoxId);
         source = new ReadingScene(source.Blocks.Select(block =>
@@ -140,18 +208,18 @@ public sealed class BookReadingStream : IBookReadingStream
                 .Select(id => predecessors.TryGetValue(id, out DocumentBoxId parent) ? parent : (DocumentBoxId?)null)
                 .FirstOrDefault(parent => parent is not null);
             bool hasContinuation = sourceIds.Any(predecessors.ContainsKey) ||
-                                   compiled.Value.Continuations.Any(item => sourceIds.Contains(item.FromBoxId));
+                                   compiled.Continuations.Any(item => sourceIds.Contains(item.FromBoxId));
             return block with
             {
                 ContinuesFromBoxId = predecessor,
                 Segments = hasContinuation
-                    ? BuildContinuationSegments(block, sourceIds, compiled.Value.SourceMap, boxesById, pageIndex)
+                    ? BuildContinuationSegments(block, sourceIds, compiled.SourceMap, boxesById, pageIndex)
                     : null
             };
         }).ToArray());
 
         TranslatedPageMarkdown? translation =
-            await _getPageTranslation(page.DocumentInstanceId, page.PageId, cancellationToken).ConfigureAwait(false);
+            await _getPageTranslation(documentInstanceId, pageId, cancellationToken).ConfigureAwait(false);
         ReadingScene? translated = BuildTranslationScene(translation, pageBoxes, imageKey, pageIndex);
 
         // IsPrepend is the view model's call; the stream only reports page content.
@@ -237,30 +305,37 @@ public sealed class BookReadingStream : IBookReadingStream
         return blocks.Count == 0 ? null : new ReadingScene(blocks);
     }
 
-    // The image key names the owning page bitmap the host resolves; whole-book reading keys by
-    // page index so the media cache can load each page render on demand.
-    private static string ImageKeyFor(Page page)
+    private static MarkdownDocumentModel ParsePlainMarkdown(string markdown)
     {
-        return $"page:{page.PageIndex}";
+        string text = markdown.Trim();
+        return new MarkdownDocumentModel(text.Length == 0
+            ? []
+            : [new MarkdownBlock("paragraph", text, 0, text.Length)]);
+    }
+
+    private static Task<TranslatedPageMarkdown?> NoTranslationAsync(DocumentInstanceId documentId, PageId pageId,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult<TranslatedPageMarkdown?>(null);
     }
 
     // Returns null when the page list cannot be read; only a successful list is cached.
-    private async Task<Page[]?> GetPagesAsync(
+    private async Task<ReadingPage[]?> GetPagesAsync(
         DocumentInstanceId documentInstanceId, CancellationToken cancellationToken)
     {
-        if (_pages is not null)
+        if (_pages is { } cached && cached.DocumentId == documentInstanceId)
         {
-            return _pages;
+            return cached.Pages;
         }
 
-        Result<IReadOnlyList<Page>> listed = await _listPages(documentInstanceId, cancellationToken)
-            .ConfigureAwait(false);
-        if (listed.IsFailure)
+        ReadingPage[]? listed = await _listPages(documentInstanceId, cancellationToken).ConfigureAwait(false);
+        if (listed is null)
         {
             return null;
         }
 
-        _pages = listed.Value.OrderBy(page => page.PageIndex).ToArray();
-        return _pages;
+        ReadingPage[] pages = listed.OrderBy(page => page.Index).ToArray();
+        _pages = new PageList(documentInstanceId, pages);
+        return pages;
     }
 }

@@ -1,8 +1,9 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Results;
-using Patchouli.Host.Composition;
-using Patchouli.Host.Plugins;
+using Patchouli.UI.Device;
+using Patchouli.UI.Services;
+using Patchouli.Extensions.Contracts;
 using Patchouli.UI.ViewModels.Dialogs;
 using Patchouli.UI.ViewModels.Settings;
 
@@ -15,12 +16,32 @@ namespace Patchouli.UI.ViewModels;
 /// </summary>
 public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
 {
-    private readonly MainWindowViewModel _main;
+    private readonly MainWindowViewModel? _main;
+    private readonly IDevicePluginStore? _store;
+    private readonly IDialogService _dialogs;
 
     public PluginStoreViewModel(MainWindowViewModel main)
     {
         _main = main;
+        _dialogs = main.Dialogs;
         RefreshCommand = new AsyncCommand(cancellationToken => RefreshAsync(true, cancellationToken));
+    }
+
+    public PluginStoreViewModel(IDevicePluginStore store, IDialogService dialogs)
+    {
+        _store = store;
+        _dialogs = dialogs;
+        RefreshCommand = new AsyncCommand(cancellationToken => RefreshAsync(true, cancellationToken));
+    }
+
+    private Task<IDevicePluginStore> StoreAsync()
+    {
+        return _store is not null ? Task.FromResult(_store) : _main!.DevicePluginStoreAsync();
+    }
+
+    internal static string KindLabel(string kind)
+    {
+        return ExtensionManagerViewModel.KindLabel(Enum.Parse<ExtensionKind>(kind));
     }
 
     public ObservableCollection<PluginStoreRowViewModel> Plugins { get; } = [];
@@ -73,8 +94,8 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
         Status = force ? "正在刷新签名索引…" : "正在读取插件目录…";
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            Result<PluginStoreSnapshot> result = await services.PluginStore.RefreshAsync(force, cancellationToken);
+            IDevicePluginStore services = await StoreAsync();
+            Result<DevicePluginStoreSnapshot> result = await services.RefreshAsync(force, cancellationToken);
             if (result.IsFailure)
             {
                 LastError = result.ErrorMessage;
@@ -84,13 +105,13 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
             }
 
             Plugins.Clear();
-            foreach (PluginStoreItem item in result.Value.Items)
+            foreach (DevicePluginStoreItem item in result.Value.Items)
             {
                 Plugins.Add(new PluginStoreRowViewModel(this, item));
             }
 
             Extensions.Clear();
-            foreach (ExtensionStoreItem item in result.Value.Extensions)
+            foreach (DeviceExtensionStoreItem item in result.Value.Extensions)
             {
                 Extensions.Add(new ExtensionStoreRowViewModel(this, item));
             }
@@ -116,9 +137,9 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
 
     internal async Task InstallAsync(PluginStoreRowViewModel row, CancellationToken cancellationToken)
     {
-        PluginCatalogEntry plugin = row.Item.Catalog;
+        DevicePluginCard plugin = row.Item.Catalog;
         bool update = row.Item.InstalledVersion is not null;
-        ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+        ConfirmDialogResult? choice = await _dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(update ? "更新插件？" : "安装插件？",
                 $"{plugin.Name} {plugin.Version}\n" +
                 $"来源：{plugin.Repository}\n固定源码修订：{plugin.SourceRevision}\n" +
@@ -133,10 +154,10 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
 
         await RunOperationAsync(row, async services =>
             {
-                Result<PluginDefinition> result = row.Item.InstalledVersions.Contains(plugin.Version,
+                Result result = row.Item.InstalledVersions.Contains(plugin.Version,
                     StringComparer.Ordinal)
-                    ? await services.PluginStore.ActivateAsync(plugin.Id, plugin.Version, cancellationToken)
-                    : await services.PluginStore.InstallAsync(plugin.Id, cancellationToken);
+                    ? await services.ActivateAsync(plugin.Id, plugin.Version, cancellationToken)
+                    : await services.InstallAsync(plugin.Id, cancellationToken);
                 return result.IsSuccess
                     ? Result.Success()
                     : Result.Failure(result.ErrorCode!, result.ErrorMessage!);
@@ -146,12 +167,12 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
     internal async Task InstallExtensionAsync(ExtensionStoreRowViewModel row,
         CancellationToken cancellationToken)
     {
-        ExtensionCatalogEntry extension = row.Item.Catalog;
+        DeviceExtensionCard extension = row.Item.Catalog;
         bool update = row.Item.InstalledVersion is not null;
-        ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+        ConfirmDialogResult? choice = await _dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(update ? "更新扩展？" : "安装扩展？",
                 $"{extension.Name} {extension.Version}\n" +
-                $"类型：{ExtensionManagerViewModel.KindLabel(extension.Kind)}\n" +
+                $"类型：{KindLabel(extension.Kind)}\n" +
                 $"来源：{extension.Repository}\n固定源码修订：{extension.SourceRevision}\n" +
                 $"宿主 API：{extension.HostApi}\n\n" +
                 "扩展是编译后在宿主进程内运行的可信代码，能访问当前用户可访问的文件和网络。索引签名与产物哈希用于验证来源和完整性，不是安全沙箱。",
@@ -162,7 +183,7 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
         }
 
         await RunOperationAsync(row, services =>
-                services.PluginStore.InstallExtensionAsync(extension.Id, cancellationToken),
+                services.InstallExtensionAsync(extension.Id, cancellationToken),
             update ? "扩展更新失败" : "扩展安装失败",
             $"已安装 {extension.Name} {extension.Version}。");
     }
@@ -171,7 +192,7 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
     {
         bool enabled = !row.Item.IsEnabled;
         return RunOperationAsync(row,
-            services => services.PluginStore.SetEnabledAsync(row.Item.Catalog.Id, enabled, cancellationToken),
+            services => services.SetEnabledAsync(row.Item.Catalog.Id, enabled, cancellationToken),
             "无法更改插件状态", enabled ? "插件已启用。" : "插件已停用。");
     }
 
@@ -182,17 +203,17 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        PluginCatalogEntry plugin = row.Item.Catalog;
-        int generation = _main.LibraryGeneration;
+        DevicePluginCard plugin = row.Item.Catalog;
+        int generation = _main?.LibraryGeneration ?? 0;
         string versions = string.Join("、", row.Item.InstalledVersions);
-        ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+        ConfirmDialogResult? choice = await _dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel("卸载插件？",
                 $"将卸载 {plugin.Name}，删除已安装版本" +
                 (versions.Length > 0 ? $"（{versions}）" : "") +
                 "与可回滚版本包及其包内数据。书库中的文献、题录、插件在书库中保存的数据以及版本目录之外的插件数据不会删除。",
                 "卸载"));
         if (choice != ConfirmDialogResult.Confirm || IsBusy ||
-            _main.LibraryGeneration != generation)
+            (_main?.LibraryGeneration ?? 0) != generation)
         {
             return;
         }
@@ -201,24 +222,24 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
         Status = $"正在卸载 {plugin.Name}…";
         try
         {
-            HostServices services = await _main.ServicesAsync();
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            IDevicePluginStore services = await StoreAsync();
+            if (!(_main is null || _main.IsCurrentDevicePluginStore(services, generation)))
             {
                 return;
             }
 
             Result result = await Task.Run(
-                () => services.PluginStore.UninstallAsync(plugin.Id, cancellationToken),
+                () => services.UninstallAsync(plugin.Id, cancellationToken),
                 cancellationToken);
-            bool mountGone = await Task.Run(() => services.Plugins.FindMount(plugin.Id) is null);
-            if (!_main.IsCurrentLibraryContext(services, generation))
+            bool mountGone = await Task.Run(() => !services.IsMounted(plugin.Id));
+            if (!(_main is null || _main.IsCurrentDevicePluginStore(services, generation)))
             {
                 return;
             }
 
             if (result.IsSuccess || mountGone)
             {
-                await _main.ClosePluginViewsAsync(plugin.Id);
+                await (_main?.ClosePluginViewsAsync(plugin.Id) ?? Task.CompletedTask);
             }
 
             if (result.IsFailure)
@@ -227,18 +248,18 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
                 SaveState = SettingsSaveState.Failed;
                 Status = $"插件卸载失败：{result.ErrorMessage}";
                 await RefreshAfterOperationAsync(services, Status);
-                await _main.RefreshExtensionMenuAsync();
+                await (_main?.RefreshExtensionMenuAsync() ?? Task.CompletedTask);
                 return;
             }
 
             LastError = null;
             SaveState = SettingsSaveState.Clean;
             await RefreshAfterOperationAsync(services, $"已卸载 {plugin.Name}。");
-            await _main.RefreshExtensionMenuAsync();
+            await (_main?.RefreshExtensionMenuAsync() ?? Task.CompletedTask);
         }
         catch (Exception exception)
         {
-            if (_main.LibraryGeneration == generation)
+            if ((_main?.LibraryGeneration ?? 0) == generation)
             {
                 LastError = exception.Message;
                 SaveState = SettingsSaveState.Failed;
@@ -252,7 +273,7 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
     }
 
     private async Task RunOperationAsync(ExtensionManagerRowViewModel row,
-        Func<HostServices, Task<Result>> operation, string failurePrefix, string successStatus)
+        Func<IDevicePluginStore, Task<Result>> operation, string failurePrefix, string successStatus)
     {
         if (IsBusy)
         {
@@ -263,7 +284,7 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
         Status = $"正在处理 {row.Name}…";
         try
         {
-            HostServices services = await _main.ServicesAsync();
+            IDevicePluginStore services = await StoreAsync();
             Result result = await operation(services);
             if (result.IsFailure)
             {
@@ -289,9 +310,9 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
         }
     }
 
-    private async Task RefreshAfterOperationAsync(HostServices services, string successStatus)
+    private async Task RefreshAfterOperationAsync(IDevicePluginStore services, string successStatus)
     {
-        Result<PluginStoreSnapshot> refreshed = await services.PluginStore.RefreshAsync(false);
+        Result<DevicePluginStoreSnapshot> refreshed = await services.RefreshAsync(false);
         if (refreshed.IsFailure)
         {
             Status = $"{successStatus} 但列表刷新失败：{refreshed.ErrorMessage}";
@@ -299,13 +320,13 @@ public sealed partial class PluginStoreViewModel : SettingsSectionViewModelBase
         }
 
         Plugins.Clear();
-        foreach (PluginStoreItem item in refreshed.Value.Items)
+        foreach (DevicePluginStoreItem item in refreshed.Value.Items)
         {
             Plugins.Add(new PluginStoreRowViewModel(this, item));
         }
 
         Extensions.Clear();
-        foreach (ExtensionStoreItem item in refreshed.Value.Extensions)
+        foreach (DeviceExtensionStoreItem item in refreshed.Value.Extensions)
         {
             Extensions.Add(new ExtensionStoreRowViewModel(this, item));
         }
@@ -320,7 +341,7 @@ public sealed class PluginStoreRowViewModel : ExtensionManagerRowViewModel
 {
     private readonly PluginStoreViewModel _owner;
 
-    internal PluginStoreRowViewModel(PluginStoreViewModel owner, PluginStoreItem item)
+    internal PluginStoreRowViewModel(PluginStoreViewModel owner, DevicePluginStoreItem item)
     {
         _owner = owner;
         Item = item;
@@ -329,7 +350,7 @@ public sealed class PluginStoreRowViewModel : ExtensionManagerRowViewModel
         UninstallCommand = new AsyncCommand(cancellationToken => owner.UninstallAsync(this, cancellationToken));
     }
 
-    internal PluginStoreItem Item { get; }
+    internal DevicePluginStoreItem Item { get; }
     public override bool IsBusy => _owner.IsBusy;
 
     internal void NotifyBusyChanged()
@@ -380,7 +401,7 @@ public sealed class ExtensionStoreRowViewModel : ExtensionManagerRowViewModel
 {
     private readonly PluginStoreViewModel _owner;
 
-    internal ExtensionStoreRowViewModel(PluginStoreViewModel owner, ExtensionStoreItem item)
+    internal ExtensionStoreRowViewModel(PluginStoreViewModel owner, DeviceExtensionStoreItem item)
     {
         _owner = owner;
         Item = item;
@@ -388,7 +409,7 @@ public sealed class ExtensionStoreRowViewModel : ExtensionManagerRowViewModel
             owner.InstallExtensionAsync(this, cancellationToken));
     }
 
-    internal ExtensionStoreItem Item { get; }
+    internal DeviceExtensionStoreItem Item { get; }
     public override bool IsBusy => _owner.IsBusy;
 
     internal void NotifyBusyChanged()
@@ -404,10 +425,10 @@ public sealed class ExtensionStoreRowViewModel : ExtensionManagerRowViewModel
     public override string VersionText => $"版本 {Item.Catalog.Version}";
 
     public override string MetaText =>
-        $"来源：{Item.Catalog.Repository} · 类型：{ExtensionManagerViewModel.KindLabel(Item.Catalog.Kind)} · 宿主 API：{Item.Catalog.HostApi}";
+        $"来源：{Item.Catalog.Repository} · 类型：{PluginStoreViewModel.KindLabel(Item.Catalog.Kind)} · 宿主 API：{Item.Catalog.HostApi}";
 
     public override IReadOnlyList<string> Tags =>
-        ["扩展", "社区", ExtensionManagerViewModel.KindLabel(Item.Catalog.Kind)];
+        ["扩展", "社区", PluginStoreViewModel.KindLabel(Item.Catalog.Kind)];
 
     public override bool ShowInstall => Item.InstalledVersion is null || Item.UpdateAvailable;
     public override string InstallText => Item.UpdateAvailable ? "更新" : "安装";

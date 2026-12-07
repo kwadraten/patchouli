@@ -28,7 +28,7 @@ public static class SettingsSearchIndex
         new("appearance", "appearance_theme", "显示", "主题与阅读", "主题与配色",
             ["主题", "外观", "明暗", "配色", "颜色", "theme", "palette"]),
         new("appearance", "appearance_reading", "显示", "主题与阅读", "阅读",
-            ["阅读", "字体", "字号", "对照翻译"]),
+            ["阅读", "字体", "字号", "对照翻译", "翻页", "防抖", "debounce"]),
 
         new("startup", "startup_database", "行为", "启动", "启动",
             ["启动", "记住", "上次", "数据库", "database", "remember"]),

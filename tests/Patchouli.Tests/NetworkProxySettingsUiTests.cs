@@ -238,8 +238,10 @@ public sealed class NetworkProxySettingsUiTests(AvaloniaSharedSessionFixture hea
 
             await section.TestConnectionCommand.ExecuteAsync();
 
+            appliedDuringTest.Should()
+                .NotBeNull(
+                    $"tester must run after save: {section.ConnectionResultText}; {section.Status}; {section.LastError}");
             ranOffUiThread.Should().BeTrue();
-            appliedDuringTest.Should().NotBeNull();
             appliedDuringTest!.ProxyAddress.Should().Be(Address, "the draft is saved and applied before probing");
             appliedDuringTest.HasProxyPassword.Should().BeTrue();
             PatchouliAppSettings.Load(settings.Path).Network.ProxyAddress.Should().Be(Address);

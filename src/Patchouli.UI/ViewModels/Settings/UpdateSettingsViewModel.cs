@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Results;
 using Patchouli.Core.Settings;
-using Patchouli.Host.Composition;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.ViewModels;
 
@@ -52,9 +51,8 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
     {
         try
         {
-            HostServices services = await _main.ServicesAsync();
             Result<UpdateCheckSettings> result =
-                await services.UpdateCheckSettings.GetSettingsAsync(cancellationToken);
+                await _main.DeviceUpdateCheckSettings.GetSettingsAsync(cancellationToken);
             if (result.IsFailure)
             {
                 SetStatus($"读取更新设置失败：{result.ErrorMessage}");
@@ -89,12 +87,11 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
         SetStatus("正在保存…");
         try
         {
-            HostServices services = await _main.ServicesAsync();
             // SaveAutoCheckAsync holds the settings-file write gate across
             // the read-modify-write, so a concurrent RecordCheckAsync from an
             // update check cannot interleave and clobber the flag.
             Result<UpdateCheckSettings> saved =
-                await services.UpdateCheckSettings.SaveAutoCheckAsync(AutoCheckEnabled);
+                await _main.DeviceUpdateCheckSettings.SaveAutoCheckAsync(AutoCheckEnabled);
             if (saved.IsFailure)
             {
                 LastError = saved.ErrorMessage ?? "保存失败。";

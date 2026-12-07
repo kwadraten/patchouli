@@ -2,6 +2,7 @@ using FluentAssertions;
 using Patchouli.Core.Bibliography;
 using Patchouli.Core.Ids;
 using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 
 namespace Patchouli.Tests.CitationInterop;
 
@@ -28,7 +29,8 @@ public sealed class CaywRequestHandlerTests
 
         public bool IsInteractiveAvailable => Available;
 
-        public Task<CitationPickBridgeResult> PickCitationsAsync(CancellationToken cancellationToken)
+        public Task<CitationPickBridgeResult> PickCitationsAsync(ICitationUseCases citations,
+            CancellationToken cancellationToken)
         {
             Calls.Add("pick");
             return OnPick?.Invoke(cancellationToken)

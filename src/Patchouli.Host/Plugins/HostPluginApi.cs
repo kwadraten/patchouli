@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Patchouli.Core.Results;
 using Patchouli.Mcp;
+using Patchouli.UI.Device;
 
 namespace Patchouli.Host.Plugins;
 
@@ -10,8 +11,37 @@ namespace Patchouli.Host.Plugins;
 /// supervises one stdio plugin process per mount for real find/fetch/send. Verbs require the
 /// manifest declaration AND the registry allowed_verbs grant; nothing else is reachable.
 /// </summary>
-public sealed class HostPluginApi : IMcpPluginApi, IPluginManagedDefinitionSource, IAsyncDisposable
+public sealed class HostPluginApi : IMcpPluginApi, IPluginManagedDefinitionSource, UI.Device.IDevicePluginFiles,
+    IAsyncDisposable
 {
+    Result<UI.Device.DevicePluginFilesStatus> UI.Device.IDevicePluginFiles.Status(string pluginId)
+    {
+        return ProjectDeviceFiles(TryManagedFileStatus(pluginId));
+    }
+
+    async Task<Result<UI.Device.DevicePluginFilesStatus>> UI.Device.IDevicePluginFiles.EnsureAsync(string pluginId,
+        CancellationToken cancellationToken)
+    {
+        Result ensured = await EnsureManagedFilesAsync(pluginId, cancellationToken).ConfigureAwait(false);
+        return ensured.IsFailure
+            ? Result<UI.Device.DevicePluginFilesStatus>.Failure(ensured.ErrorCode!, ensured.ErrorMessage!)
+            : ProjectDeviceFiles(TryManagedFileStatus(pluginId));
+    }
+
+    private static Result<UI.Device.DevicePluginFilesStatus> ProjectDeviceFiles(Result<PluginManagedFilesStatus> status)
+    {
+        if (status.IsFailure)
+        {
+            return Result<UI.Device.DevicePluginFilesStatus>.Failure(status.ErrorCode!, status.ErrorMessage!);
+        }
+
+        PluginManagedFilesStatus value = status.Value;
+        return Result<UI.Device.DevicePluginFilesStatus>.Success(new DevicePluginFilesStatus(value.PluginId,
+            value.Files.Select(file =>
+                new UI.Device.DevicePluginFileStatus(file.Path, file.Ready, file.Mismatch, file.ExpectedBytes,
+                    file.Sha256, file.Version)).ToArray(), value.AllReady));
+    }
+
     private readonly string _registryPath;
     private readonly IPluginProcessLauncher _launcher;
     private readonly PluginClientOptions _options;

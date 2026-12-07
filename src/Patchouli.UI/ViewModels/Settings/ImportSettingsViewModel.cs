@@ -53,7 +53,7 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
     {
         _isConstructing = true;
         _main = main;
-        _persistedPercent = main.AppOptions.Import.MaxFailedPageRatio * 100;
+        _persistedPercent = main.DeviceSettingsOwner.PresentedSettings.Import.MaxFailedPageRatio * 100;
         MaxFailedPageRatioPercent = _persistedPercent;
         _isConstructing = false;
     }
@@ -140,7 +140,7 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
         _isSyncing = true;
         try
         {
-            _persistedPercent = _main.AppOptions.Import.MaxFailedPageRatio * 100;
+            _persistedPercent = _main.DeviceSettingsOwner.PresentedSettings.Import.MaxFailedPageRatio * 100;
             MaxFailedPageRatioPercent = _persistedPercent;
             _isDirty = false;
             Raise(nameof(MaxFailedPageRatioPercent));

@@ -109,7 +109,7 @@ public sealed class LegacyDocumentTreeRevisionMigrationTests
 
         IReadOnlyList<AppliedMigration> applied =
             await new MigrationRunner(database.ConnectionFactory, TestPaths.MigrationsDirectory).RunAsync();
-        applied.Select(migration => migration.Id).Should().Equal("060", "061");
+        applied.Select(migration => migration.Id).Should().Equal("060", "061", "062", "063", "064");
 
         await using SqliteConnection upgraded = database.ConnectionFactory.CreateConnection();
         await upgraded.OpenAsync();

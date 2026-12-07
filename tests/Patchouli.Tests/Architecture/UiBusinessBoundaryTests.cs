@@ -33,11 +33,7 @@ public sealed class UiBusinessBoundaryTests
     internal static readonly IReadOnlySet<string> StartupCompositionExceptions =
         new HashSet<string>(StringComparer.Ordinal)
         {
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.Host.Composition.HeadlessRuntimeHost",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.IAppPaths",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.PlatformAppPaths",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.Diagnostics.UnexpectedExceptions",
-            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.UI.Diagnostics.IUnexpectedExceptionSink"
+            "Patchouli.UI.Program -> Patchouli.Host!Patchouli.Host.Composition.HeadlessRuntimeHost"
         };
 
     internal const string BaselineFileName = "UiBusinessDependencyBaseline.txt";
@@ -168,28 +164,23 @@ public sealed class UiBusinessBoundaryTests
     }
 
     /// <summary>
-    /// ADR 0058 reserves the <c>Patchouli.Remote</c> assembly prefix for remote transport adapters. The Host
-    /// implements use cases and never depends on them; local desktop composition and business UI do not either,
-    /// so the in-process path cannot be routed through HTTP, serialization or remote authentication.
+    /// ADR 0058 reserves the <c>Patchouli.Remote</c> assembly prefix for remote transport adapters. Only the
+    /// Host's Library session composition may use them; the UI always calls the local Host in process and
+    /// reaches a remote Library through that Host's session, never through a transport of its own.
     /// </summary>
     [Fact]
-    public void Host_and_local_desktop_composition_do_not_reference_remote_adapters()
+    public void Ui_does_not_reference_remote_adapters()
     {
-        string[] assemblies =
-        [
-            typeof(MainWindowViewModel).Assembly.Location,
-            typeof(Host.Composition.HostServices).Assembly.Location
-        ];
+        string path = typeof(MainWindowViewModel).Assembly.Location;
 
-        string[] offenders = assemblies
-            .SelectMany(path => ReferencedAssemblyNames(File.ReadAllBytes(path))
-                .Where(IsRemoteAdapterAssembly)
-                .Select(reference => $"{Path.GetFileNameWithoutExtension(path)} -> {reference}"))
+        string[] offenders = ReferencedAssemblyNames(File.ReadAllBytes(path))
+            .Where(IsRemoteAdapterAssembly)
+            .Select(reference => $"{Path.GetFileNameWithoutExtension(path)} -> {reference}")
             .ToArray();
 
         offenders.Should().BeEmpty(
-            "the local desktop uses the in-process use-case implementation; remote adapters are an explicit " +
-            "Avalonia remote mode and need a reviewed composition exception (ADR 0058)");
+            "the UI calls the local Host in process; a remote Library is reached only through the Host's " +
+            "remote Library session (ADR 0058)");
     }
 
     [Fact]

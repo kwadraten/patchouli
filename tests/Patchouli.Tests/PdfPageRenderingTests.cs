@@ -546,7 +546,10 @@ public sealed class PdfPageRenderingTests
                 "058_create_library_tag_definitions.sql",
                 "059_pages_user_rotation.sql",
                 "060_remove_legacy_document_tree_revisions.sql",
-                "061_library_min_host_version.sql");
+                "061_library_min_host_version.sql",
+                "062_item_capture_provenance.sql",
+                "063_peer_import_receipts.sql",
+                "064_peer_import_restore_cutoff.sql");
     }
 
     private sealed class Context : IAsyncDisposable

@@ -2,8 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
+using Patchouli.Core.Capture;
 using Patchouli.Core.Ids;
-using Patchouli.Core.Library;
+using Patchouli.UseCases.Citations;
 using Patchouli.Host.CitationInterop;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Citations;
@@ -19,20 +20,19 @@ namespace Patchouli.UI.CitationInterop;
 /// minimize/restore. Cancellation closes the picker, which the handler then
 /// reports as a normal empty pick.
 /// </summary>
-public sealed class DesktopCitationBridge : ICitationDesktopBridge
+public sealed class DesktopCitationBridge : ICitationDesktopBridge, IWebCaptureTargetProvider
 {
     private readonly MainWindowViewModel _main;
-    private readonly ILibraryItemQueryService _query;
 
-    public DesktopCitationBridge(MainWindowViewModel main, ILibraryItemQueryService query)
+    public DesktopCitationBridge(MainWindowViewModel main)
     {
         _main = main;
-        _query = query;
     }
 
     public bool IsInteractiveAvailable => GetMainWindow() is not null;
 
-    public Task<CitationPickBridgeResult> PickCitationsAsync(CancellationToken cancellationToken)
+    public Task<CitationPickBridgeResult> PickCitationsAsync(ICitationUseCases citations,
+        CancellationToken cancellationToken)
     {
         Window? owner = GetMainWindow();
         if (owner is null)
@@ -43,18 +43,19 @@ public sealed class DesktopCitationBridge : ICitationDesktopBridge
         TaskCompletionSource<CitationPickBridgeResult> completion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher.UIThread.Post(() =>
-            _ = ShowPickerAsync(owner, completion, cancellationToken));
+            _ = ShowPickerAsync(owner, citations, completion, cancellationToken));
         return completion.Task;
     }
 
     private async Task ShowPickerAsync(
         Window owner,
+        ICitationUseCases citations,
         TaskCompletionSource<CitationPickBridgeResult> completion,
         CancellationToken cancellationToken)
     {
         try
         {
-            CitationPickerViewModel viewModel = new(_query);
+            CitationPickerViewModel viewModel = new(citations);
             CitationPickerWindow window = new() { DataContext = viewModel };
             using CancellationTokenRegistration registration = cancellationToken.Register(() =>
                 Dispatcher.UIThread.Post(() => window.Close()));
@@ -74,6 +75,16 @@ public sealed class DesktopCitationBridge : ICitationDesktopBridge
         return await Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<ItemId>)_main.Shell.SelectedItems
             .Select(static item => ItemId.Parse(item.ItemId))
             .ToArray());
+    }
+
+    /// <summary>
+    /// Capture target for Zotero Connector saves: the Collection selected in this device's UI.
+    /// A snapshot only; the Library Host re-validates that the Collection still exists.
+    /// </summary>
+    public async Task<CollectionId?> GetSelectedCollectionAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return await Dispatcher.UIThread.InvokeAsync(() => _main.Shell.Sidebar.SelectedCollection?.CollectionId);
     }
 
     public async Task SetClipboardTextAsync(string text, CancellationToken cancellationToken)

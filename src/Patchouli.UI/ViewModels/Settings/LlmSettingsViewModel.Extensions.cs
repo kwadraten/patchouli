@@ -1,16 +1,13 @@
 using System;
-using System.Collections.ObjectModel;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Collections.ObjectModel;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Patchouli.Core.Translation;
 using Patchouli.Extensions.Contracts;
-using Patchouli.Host.Composition;
-using Patchouli.Llm;
+using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
@@ -54,67 +51,32 @@ public sealed partial class LlmSettingsViewModel
     }
 
     /// <summary>
-    /// Rebuilds the selectable engine list from display descriptors only: bundled manifests, working
-    /// source metadata and <see cref="ExtensionEntryMetadata"/> — never a check, activation or run.
-    /// Items listed here are not validated runtime descriptors; selection and gear commands still go
-    /// through the real catalog path before anything executes.
+    /// Rebuilds the selectable engine list from bundled manifests and working source metadata.
+    /// Selection and configuration still go through the runtime catalog.
     /// </summary>
     private async Task RefreshTranslationEnginesAsync()
     {
-        HostServices services = await _main.ServicesAsync();
-        Dictionary<string, ExtensionPackageSnapshot> packages = services.TranslationExtensions.BundledPackageSnapshots
-            .ToDictionary(package => package.Id, StringComparer.Ordinal);
-        foreach (string id in services.TranslationExtensions.ListWorkingPackages())
+        IDeviceTranslationEngineSources sources = await RequireLegacyContext().ServicesAsync();
+        foreach (DeviceTranslationEngineSource source in await sources.ListTranslationEngineSourcesAsync())
         {
-            try
+            ExtensionListItem item = new(source.Id, source.Name, source.Fingerprint, Description: source.Description);
+            int index = -1;
+            for (int current = 0; current < TranslationEngineOptions.Count; current++)
             {
-                ExtensionPackageSnapshot working =
-                    await services.TranslationExtensions.Manager.ReadSourceAsync(id);
-                // A directory with no package payload is a config/state overlay, not a working
-                // source: it must not shadow the bundled snapshot's metadata.
-                if (working.Sources.Count > 0 || working.BinaryFiles.Count > 0)
+                if (TranslationEngineOptions[current].Id == source.Id)
                 {
-                    packages[id] = working;
+                    index = current;
+                    break;
                 }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // A source being edited can be temporarily unavailable; keep bundled discovery intact.
-            }
-        }
 
-        foreach (ExtensionPackageSnapshot package in packages.Values)
-        {
-            try
+            if (index < 0)
             {
-                ExtensionEntryMetadata metadata = ExtensionEntryMetadata.Parse(package);
-                if (metadata.Kind == ExtensionKind.Translation)
-                {
-                    ExtensionListItem item = new(metadata.Id, metadata.Name, package.Fingerprint,
-                        metadata.Kind, Description: metadata.Summary);
-                    int index = -1;
-                    for (int current = 0; current < TranslationEngineOptions.Count; current++)
-                    {
-                        if (TranslationEngineOptions[current].Id == metadata.Id)
-                        {
-                            index = current;
-                            break;
-                        }
-                    }
-
-                    if (index < 0)
-                    {
-                        TranslationEngineOptions.Add(item);
-                    }
-                    else
-                    {
-                        TranslationEngineOptions[index] = item;
-                    }
-                }
+                TranslationEngineOptions.Add(item);
             }
-            catch (ExtensionMetadataException)
+            else
             {
-                // Invalid packages remain available in the source editor, not in the selectable engine list.
+                TranslationEngineOptions[index] = item;
             }
         }
 
@@ -123,8 +85,8 @@ public sealed partial class LlmSettingsViewModel
 
     private async Task ConfigureTranslationEngineAsync()
     {
-        await _main.Settings.SelectSectionAsync("translation");
-        ExtensionSettingsViewModel extensions = _main.Settings.ExtensionSettings;
+        await RequireLegacyContext().Settings.SelectSectionAsync("translation");
+        ExtensionSettingsViewModel extensions = RequireLegacyContext().Settings.ExtensionSettings;
         extensions.SelectedExtension = extensions.Extensions.FirstOrDefault(item => item.Id == TranslationEngineId);
     }
 }
@@ -134,7 +96,7 @@ public sealed partial class LlmSettingsViewModel
 /// <c>ocr.multimodal</c> FSX configuration (screenshot revision): the seed is written only when
 /// the component has never been configured (revision 0 with no saved values) so explicit OCR
 /// provider/model, reasoning effort, concurrency and local-layout choices survive the settings
-/// move. Values written here use the same keys the package's attributed schema declares.
+/// move.
 /// </summary>
 internal static class OcrMultimodalLegacySeed
 {
@@ -151,7 +113,8 @@ internal static class OcrMultimodalLegacySeed
     /// returned snapshot is what the configuration form should display.
     /// </summary>
     public static async Task<ExtensionConfigSnapshot> EnsureSeededAsync(IExtensionManager manager,
-        string extensionId, ExtensionConfigSnapshot config, LlmAppSettings legacy,
+        string extensionId, ExtensionConfigSnapshot config, DeviceLlmSettings legacy,
+        Func<(string ProviderId, string Model)> resolveOcrSelection,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(manager);
@@ -161,29 +124,14 @@ internal static class OcrMultimodalLegacySeed
             return config;
         }
 
-        ExtensionConfigSnapshot seeded = new(CreateValues(legacy), config.Revision + 1);
+        ExtensionConfigSnapshot seeded = new(CreateValues(legacy, resolveOcrSelection()), config.Revision + 1);
         await manager.SaveConfigAsync(extensionId, seeded, cancellationToken);
         return seeded;
     }
 
-    internal static Dictionary<string, string> CreateValues(LlmAppSettings legacy)
+    internal static Dictionary<string, string> CreateValues(DeviceLlmSettings legacy,
+        (string ProviderId, string Model) ocrSelection)
     {
-        ArgumentNullException.ThrowIfNull(legacy);
-        (string providerId, string model) = legacy.OcrSelection;
-        string layoutModel = OcrLayoutModelIds.Normalize(legacy.OcrLayoutModel);
-        return new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            // Same {providerId, model} JSON shape ExtensionConfigFieldViewModel writes; an
-            // unresolved pair stays empty so the model field follows the provider default.
-            ["model"] = providerId.Length == 0 && model.Length == 0
-                ? ""
-                : JsonSerializer.Serialize(new { providerId, model }),
-            ["model-id"] = model,
-            ["use-local-layout"] = legacy.OcrUseLocalLayout ? "true" : "false",
-            ["layout-model"] = layoutModel,
-            ["concurrency"] = Math.Clamp(legacy.OcrConcurrency, 1, OcrPerformanceSettings.MaxConcurrency)
-                .ToString(CultureInfo.InvariantCulture),
-            ["reasoning-effort"] = OcrPerformanceSettings.NormalizeReasoning(legacy.OcrReasoningEffort)
-        };
+        return LlmSettingsViewModel.LegacyOcrSettings.CreateSeedValues(legacy, ocrSelection);
     }
 }

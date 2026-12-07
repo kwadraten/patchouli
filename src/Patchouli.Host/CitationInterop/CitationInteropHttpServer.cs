@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Patchouli.Core.CitationInterop;
+using Patchouli.Host.ZoteroConnector;
 
 namespace Patchouli.Host.CitationInterop;
 
@@ -21,8 +22,12 @@ namespace Patchouli.Host.CitationInterop;
 /// </summary>
 internal sealed class CitationInteropHttpServer : IAsyncDisposable
 {
-    private readonly CaywRequestHandler _cayw;
-    private readonly JsonRpcHandler _rpc;
+    private readonly CaywRequestHandler? _cayw;
+    private readonly JsonRpcHandler? _rpc;
+    private readonly Func<CitationInteropRequestLease?>? _requestLease;
+    private static readonly object RequestLeaseKey = new();
+    private readonly ZoteroConnectorRequestHandler? _connector;
+    private readonly bool _citationEnabled;
     private readonly Action<Exception, string>? _reportUnexpected;
     private readonly CancellationToken _shutdownToken;
     private WebApplication? _app;
@@ -31,12 +36,38 @@ internal sealed class CitationInteropHttpServer : IAsyncDisposable
         CaywRequestHandler cayw,
         JsonRpcHandler rpc,
         Action<Exception, string>? reportUnexpected = null,
-        CancellationToken shutdownToken = default)
+        CancellationToken shutdownToken = default,
+        ZoteroConnectorRequestHandler? connector = null,
+        bool citationEnabled = true)
     {
         _cayw = cayw;
         _rpc = rpc;
+        _connector = connector;
+        _citationEnabled = citationEnabled;
         _reportUnexpected = reportUnexpected;
         _shutdownToken = shutdownToken;
+    }
+
+    internal CitationInteropHttpServer(Func<CitationInteropRequestLease?> requestLease,
+        Action<Exception, string>? reportUnexpected, CancellationToken shutdownToken,
+        bool connectorEnabled, bool citationEnabled)
+    {
+        _requestLease = requestLease;
+        _reportUnexpected = reportUnexpected;
+        _shutdownToken = shutdownToken;
+        _citationEnabled = citationEnabled;
+        // Preserve Connector validation and protocol headers even during the no-session window.
+        _connector = connectorEnabled
+            ? new ZoteroConnectorRequestHandler(() => null,
+                shutdownToken: new CancellationToken(true))
+            : null;
+    }
+
+    private static CitationInteropRequestLease? RequestLease(HttpContext context)
+    {
+        return context.Items.TryGetValue(RequestLeaseKey, out object? value)
+            ? (CitationInteropRequestLease?)value
+            : null;
     }
 
     public bool IsRunning => _app is not null;
@@ -53,7 +84,13 @@ internal sealed class CitationInteropHttpServer : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Listen(IPAddress.Loopback, port);
-            options.Limits.MaxRequestBodySize = CaywCompatibility.MaxRequestBodyBytes;
+            // The transport backstop is the largest per-route bound: CAYW/JSON-RPC keep their own
+            // small limits, Connector metadata stays at its 8 MiB route bound, and an attachment
+            // streams up to the attachment bound. Setting this to the metadata bound instead
+            // would let Kestrel reject large attachments before the route could stage them.
+            options.Limits.MaxRequestBodySize = _connector is null
+                ? CaywCompatibility.MaxRequestBodyBytes
+                : ZoteroConnectorRequestHandler.MaxRequestBodyBytes;
         });
         builder.Services.AddRouting();
 
@@ -63,12 +100,48 @@ internal sealed class CitationInteropHttpServer : IAsyncDisposable
             app = builder.Build();
             app.Use(async (context, next) =>
             {
+                using CitationInteropRequestLease? lease = _requestLease?.Invoke();
+                if (lease is not null)
+                {
+                    context.Items[RequestLeaseKey] = lease;
+                }
+
+                // Connector owns its separate Host/extension-Origin policy and response headers.
+                // Do not let the legacy CAYW policy reject browser extensions before it runs.
+                if (_connector is not null && ZoteroConnectorRequestHandler.Matches(context.Request))
+                {
+                    await (lease?.Connector ?? _connector).HandleAsync(context);
+                    return;
+                }
+
                 if (!IsHostAllowed(context.Request) || !IsOriginAllowed(context.Request))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await context.Response.WriteAsync(
                         "forbidden: this endpoint only accepts loopback requests with a loopback Host/Origin.",
                         context.RequestAborted);
+                    return;
+                }
+
+                if (!_citationEnabled)
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+
+                if (_requestLease is not null && lease is null)
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    await context.Response.WriteAsync("session_unavailable: no Library session is admitted.",
+                        context.RequestAborted);
+                    return;
+                }
+
+                if (lease is { CitationsAvailable: false })
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    await context.Response.WriteAsync(
+                        "capability_unavailable: remote citation interop is not delivered.", context.RequestAborted);
                     return;
                 }
 
@@ -168,9 +241,13 @@ internal sealed class CitationInteropHttpServer : IAsyncDisposable
             // effects on the old library. The handler links this token with
             // its interactive deadline and converges cancellation to the
             // usual empty result.
-            using CancellationTokenSource linked =
-                CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _shutdownToken);
-            response = await _cayw.HandleAsync(query, linked.Token);
+            CitationInteropRequestLease? lease = RequestLease(context);
+            bool interactive =
+                !(query.TryGetValue("selected", out string? selected) && CaywCompatibility.IsFlagSet(selected)) &&
+                !(query.TryGetValue("probe", out string? probe) && CaywCompatibility.IsFlagSet(probe));
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                context.RequestAborted, _shutdownToken, interactive ? lease?.Invalidation ?? default : default);
+            response = await (lease?.Cayw ?? _cayw!).HandleAsync(query, linked.Token);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
                                                  _shutdownToken.IsCancellationRequested)
@@ -225,7 +302,7 @@ internal sealed class CitationInteropHttpServer : IAsyncDisposable
         string responseBody;
         try
         {
-            responseBody = await _rpc.HandleAsync(body, linked.Token);
+            responseBody = await (RequestLease(context)?.Rpc ?? _rpc!).HandleAsync(body, linked.Token);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
                                                  _shutdownToken.IsCancellationRequested)

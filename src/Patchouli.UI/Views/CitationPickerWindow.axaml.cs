@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Patchouli.Host.CitationInterop;
 using Patchouli.UI.ViewModels.Citations;
+using Patchouli.UseCases.Citations;
 
 namespace Patchouli.UI.Views;
 

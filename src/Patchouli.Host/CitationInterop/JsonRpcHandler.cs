@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Patchouli.Core.CitationInterop;
 using Patchouli.Core.Results;
+using Patchouli.UseCases.Citations;
 
 namespace Patchouli.Host.CitationInterop;
 
@@ -17,9 +18,9 @@ namespace Patchouli.Host.CitationInterop;
 /// </summary>
 public sealed class JsonRpcHandler
 {
-    private readonly CitationInteropService _service;
+    private readonly ICitationUseCases _service;
 
-    public JsonRpcHandler(CitationInteropService service)
+    public JsonRpcHandler(ICitationUseCases service)
     {
         _service = service;
     }

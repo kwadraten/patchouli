@@ -53,6 +53,7 @@ using Patchouli.Infrastructure.Snapshots;
 using Patchouli.Infrastructure.Update;
 using Patchouli.Infrastructure.Workflows;
 using Patchouli.Mcp;
+using Patchouli.UseCases.Citations;
 using Patchouli.Extensions.Contracts;
 using Patchouli.Ocr;
 using Patchouli.Ocr.MinerU;
@@ -75,7 +76,7 @@ using System.Collections.Generic;
 
 namespace Patchouli.Host.Composition;
 
-public sealed class HostServices
+public sealed partial class HostServices : UI.Device.IDevicePluginStore
 {
     private static readonly Action<Exception, string, string?> FallbackUnexpectedExceptionReporter =
         static (exception, boundary, operation) =>
@@ -490,6 +491,15 @@ public sealed class HostServices
     /// <summary>Settings whose effects are applied while this host is constructed.</summary>
     public PatchouliAppSettings StartupSettings { get; }
 
+    /// <summary>
+    ///     The live engine-per-scope device configuration of THIS host, read at each use: the
+    ///     observed store's authoritative Current (which already reflects in-memory, unsaved
+    ///     edits), falling back to the startup snapshot until a store is attached (headless
+    ///     sessions never attach one). Preset materialization must never read a caller's value.
+    /// </summary>
+    public OcrEnginesAppSettings OcrEngineSettings =>
+        (Volatile.Read(ref _observedSettingsStore)?.Current ?? StartupSettings).OcrEngines;
+
     /// <summary>Live LLM settings shared by OCR and translation without rebuilding the Library host.</summary>
     public LlmAppSettings LlmSettings => Volatile.Read(ref _llmSettings);
 
@@ -528,16 +538,38 @@ public sealed class HostServices
         return _httpClients.CreateClient(purpose);
     }
 
-    public McpServerHostDependencies CreateMcpServerHostDependencies()
+    public McpServerHostDependencies CreateMcpServerHostDependencies(ICitationUseCases? citations = null,
+        Patchouli.UseCases.Import.ILibraryImportUseCases? imports = null,
+        Patchouli.UseCases.Catalog.ILibraryCatalogUseCases? catalog = null,
+        Patchouli.UseCases.Browse.ILibraryBrowseUseCases? browse = null,
+        Patchouli.UseCases.ItemRead.ILibraryItemReadUseCases? itemRead = null,
+        Patchouli.UseCases.Documents.IDocumentPageReadUseCases? documentPageRead = null,
+        Patchouli.UseCases.ItemWrite.ILibraryItemWriteUseCases? itemWrite = null,
+        Patchouli.UseCases.Documents.IDocumentMapReadUseCases? documentMapRead = null,
+        Patchouli.UseCases.Documents.ITranslationReadUseCases? translationRead = null,
+        Patchouli.UseCases.Resources.IStyleReadUseCases? styleRead = null,
+        Patchouli.UseCases.Resources.ILibraryAggregateReadUseCases? libraryAggregateRead = null,
+        Patchouli.UseCases.Documents.IPageContentUseCases? pageContent = null,
+        Patchouli.UseCases.Resources.ILegacyBibReadUseCases? legacyBibRead = null)
     {
         return new McpServerHostDependencies(McpSettings, BlockingOperations,
-            new HostServicesMcpServerInstanceFactory(this));
+            new HostServicesMcpServerInstanceFactory(this, citations, imports, catalog, browse, itemRead,
+                documentPageRead, itemWrite, documentMapRead, translationRead, styleRead, libraryAggregateRead,
+                pageContent, legacyBibRead));
     }
 
     public OcrPresetCompositionService CreateOcrPresetCompositionService(MinerUAppSettings? minerUSettings = null)
     {
         return new OcrPresetCompositionService(OcrEngineRuntime, TranslationExtensions, ExtensionFiles,
             () => LlmSettings, OcrStorage, minerUSettings);
+    }
+
+    public OcrPresetCompositionService CreateOcrPresetCompositionService(
+        UI.Device.DeviceMinerUPresetPreferences settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return CreateOcrPresetCompositionService(new MinerUAppSettings(settings.BaseUrl, settings.ModelVersion,
+            settings.IsOcr, settings.EnableTable, settings.EnableFormula, settings.PollingTimeoutSeconds));
     }
 
     public void UpdateLlmSettings(LlmAppSettings settings)
@@ -572,6 +604,7 @@ public sealed class HostServices
     public ILibraryIdentityService Library => _libraryServices.Identity;
     public ILibraryRevisionService LibraryRevisions => _libraryServices.Revisions;
     public ILibraryItemQueryService LibraryItems => _libraryServices.Queries;
+    public ILocalFileLocationLookup LocalFileLocations => _libraryServices.LocalFileLocations;
     public IItemService Items => _libraryServices.Items;
     public IItemTagService Tags => _libraryServices.Tags;
     public ICollectionService Collections => _libraryServices.Collections;
@@ -679,6 +712,8 @@ public sealed class HostServices
     public ManagedFileInventoryService ManagedFileInventory { get; }
 
     public Plugins.IPluginStore PluginStore { get; }
+    public UI.Device.IDevicePluginStore DevicePluginStore => this;
+    public IDeviceUpdateChecks DeviceUpdateChecks => UpdateCoordinator;
 
     public ICliPathService CliPath { get; }
     public ISnapshotPublisher SnapshotPublisher { get; }
@@ -805,6 +840,7 @@ public sealed class HostServices
         if (_observedSettingsStore is not null)
         {
             _observedSettingsStore.SettingsCommitted -= OnSettingsCommitted;
+            _observedSettingsStore.LlmRuntimeSnapshotChanged -= OnLlmRuntimeSnapshotChanged;
         }
 
         lock (_settingsCommitGate)
@@ -813,8 +849,16 @@ public sealed class HostServices
             _metadataLookupApplyGeneration++;
         }
 
-        _observedSettingsStore = settingsStore;
+        Volatile.Write(ref _observedSettingsStore, settingsStore);
         settingsStore.SettingsCommitted += OnSettingsCommitted;
+        settingsStore.LlmRuntimeSnapshotChanged += OnLlmRuntimeSnapshotChanged;
+    }
+
+    private void OnLlmRuntimeSnapshotChanged(object? sender, LlmRuntimeSnapshotChangedEventArgs change)
+    {
+        // Credential-only change: replace the instance so cached clients re-resolve credentials.
+        // The committed values and category sequences are untouched, so this is not a settings commit.
+        UpdateLlmSettings(change.Snapshot);
     }
 
     private void OnSettingsCommitted(object? sender, AppSettingsCommittedEventArgs change)
@@ -1225,7 +1269,8 @@ public sealed class HostServices
         if (_observedSettingsStore is not null)
         {
             _observedSettingsStore.SettingsCommitted -= OnSettingsCommitted;
-            _observedSettingsStore = null;
+            _observedSettingsStore.LlmRuntimeSnapshotChanged -= OnLlmRuntimeSnapshotChanged;
+            Volatile.Write(ref _observedSettingsStore, null);
         }
 
         _lifetimeCancellation.Cancel();

@@ -6,7 +6,6 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Patchouli.UI.Controls;
 using Patchouli.Host.Composition;
-using Patchouli.Llm;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.Diagnostics;
@@ -113,7 +112,7 @@ public sealed partial class MainWindow : Window
 
     internal void OpenProtocolUri(string uri)
     {
-        if (_viewModel.AppOptions.Ui.ActivateWindowOnProtocolOpen)
+        if (_viewModel.DeviceSettingsOwner.PresentedUiPreferences.ActivateWindowOnProtocolOpen)
         {
             App.ActivateWindow(this);
         }
@@ -301,7 +300,8 @@ public sealed partial class MainWindow : Window
             Task<Core.Results.Result> skillMaintenance =
                 Task.Run(() => _viewModel.AgentSkills.UpdateUserInstallationsAsync());
             await _viewModel.RunInitialStartupAsync(false);
-            LlmModelCatalog.Shared.RefreshInBackgroundAsync(new PlatformAppPaths().Resolve().CacheDirectory)
+            HostServices.DeviceLlmCatalog
+                .RefreshModelsInBackgroundAsync(new PlatformAppPaths().Resolve().CacheDirectory)
                 .Observe("models-dev", "refresh");
             // The first-run fast path leaves no session open; starting MCP here would compose a
             // database at the default path behind the first-run page. The first-run database
@@ -348,7 +348,8 @@ public sealed partial class MainWindow : Window
                     _viewModel.DismissSettingsSearch();
                     return;
                 case Key.Enter when _viewModel.HasSettingsSearchResults &&
-                                    !(_viewModel.AppOptions.Ui.ParseVirtualLinksInSearchBar &&
+                                    !(_viewModel.DeviceSettingsOwner.PresentedUiPreferences
+                                          .ParseVirtualLinksInSearchBar &&
                                       _viewModel.ToolbarSearchQuery.TrimStart().StartsWith("patchouli://",
                                           StringComparison.OrdinalIgnoreCase)):
                     e.Handled = true;
@@ -450,8 +451,8 @@ public sealed partial class MainWindow : Window
 
     private async Task ImportDroppedPdfsAsync(IReadOnlyList<string> files)
     {
-        HostServices services = await _viewModel.ServicesAsync();
-        PdfDragDropImporter importer = new(services.FileImport, _viewModel.ModalOperations, _viewModel.Dialogs);
+        PdfDragDropImporter importer = new((await _viewModel.UseCasesAsync()).Import, _viewModel.ModalOperations,
+            _viewModel.Dialogs);
         await importer.ImportAsync(files);
     }
 

@@ -39,6 +39,15 @@ public sealed record LlmProviderReadiness(
     bool SupportsVision = true)
 {
     /// <summary>Values for one provider of a settings snapshot.</summary>
+    public static LlmProviderReadiness Evaluate(string providerId, string displayName, string protocol,
+        string defaultBaseUrl, bool requiresSubscription, bool requiresDeployment, LlmProviderAppSettings? settings,
+        bool hasCredential)
+    {
+        return Evaluate(
+            new LlmProviderCatalogEntry(providerId, displayName, protocol, defaultBaseUrl, requiresSubscription,
+                requiresDeployment), settings, hasCredential);
+    }
+
     public static LlmProviderReadiness Evaluate(LlmProviderCatalogEntry entry, LlmProviderAppSettings? settings,
         bool hasCredential)
     {

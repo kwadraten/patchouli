@@ -14,14 +14,15 @@ internal static class RuntimeHostResolver
     public static async Task<McpHttpClient> ConnectAsync(
         string? databasePathOverride,
         string? tokenOverride,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? mcpEndpointOverride = null)
     {
         Stopwatch wait = Stopwatch.StartNew();
         CliUnavailableException? lastFailure = null;
         do
         {
             (string endpoint, string? token) = await DiscoverOrLaunchAsync(
-                databasePathOverride, tokenOverride, cancellationToken);
+                databasePathOverride, tokenOverride, cancellationToken, mcpEndpointOverride);
             McpHttpClient client = new(endpoint, token);
             try
             {
@@ -44,8 +45,23 @@ internal static class RuntimeHostResolver
     public static async Task<(string Endpoint, string? Token)> DiscoverOrLaunchAsync(
         string? databasePathOverride,
         string? tokenOverride,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? mcpEndpointOverride = null)
     {
+        if (!string.IsNullOrWhiteSpace(mcpEndpointOverride))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string explicitEndpoint = mcpEndpointOverride.Trim();
+            if (!Uri.TryCreate(explicitEndpoint, UriKind.Absolute, out Uri? uri) || !uri.IsLoopback ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
+            {
+                throw new CliUsageException("MCP endpoint override must be a loopback HTTP(S) endpoint.");
+            }
+
+            return (explicitEndpoint, tokenOverride);
+        }
+
         PatchouliAppSettings settings = PatchouliAppSettings.Load();
         string databasePath = databasePathOverride ?? settings.Runtime.RuntimeDatabasePath;
         string? token = tokenOverride ?? settings.Mcp.Token;

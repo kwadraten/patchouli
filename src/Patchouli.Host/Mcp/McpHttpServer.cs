@@ -25,7 +25,8 @@ public sealed class McpHttpServer : IAsyncDisposable
     /// <summary>Loopback port used when the caller does not specify one; mirrors McpServerOptions.DefaultPort.</summary>
     public const int DefaultPort = 4536;
 
-    private readonly McpProtocolHandler _handler;
+    private readonly McpProtocolHandler? _handler;
+    private readonly Func<McpHttpRequestLease?>? _requestLease;
     private readonly McpServerSettings _settings;
     private readonly Action<Exception, string>? _unexpectedException;
     private readonly long _maxRequestBytes;
@@ -50,6 +51,16 @@ public sealed class McpHttpServer : IAsyncDisposable
         _settings = settings;
         _unexpectedException = unexpectedException;
         _maxRequestBytes = Math.Clamp(maxRequestBytes, 1, HardMaxRequestBytes);
+        Endpoint = $"http://{DisplayHost(settings.BindAddress)}:{settings.Port}/mcp";
+    }
+
+    internal McpHttpServer(McpServerSettings settings, Func<McpHttpRequestLease?> requestLease,
+        Action<Exception, string>? unexpectedException = null)
+    {
+        _requestLease = requestLease;
+        _settings = settings;
+        _unexpectedException = unexpectedException;
+        _maxRequestBytes = DefaultMaxRequestBytes;
         Endpoint = $"http://{DisplayHost(settings.BindAddress)}:{settings.Port}/mcp";
     }
 
@@ -195,9 +206,23 @@ public sealed class McpHttpServer : IAsyncDisposable
         });
         app.MapGet("/mcp", (HttpContext context, CancellationToken ct) =>
             HandleMcpSseAsync(context, _settings, app.Lifetime.ApplicationStopping, ct));
-        app.MapPost("/mcp",
-            (HttpContext context, CancellationToken ct) =>
-                HandleMcpRequestAsync(context, _handler, _settings, _sessions, _maxRequestBytes, ct));
+        app.MapPost("/mcp", async (HttpContext context, CancellationToken ct) =>
+        {
+            // Authentication precedes session admission. Keep the lease through result execution,
+            // not merely command completion: a switch cannot expose an old-generation response.
+            if (RequiresAuthentication(_settings) && !IsAuthorized(context, _settings.Token))
+            {
+                await Results.Json(new { error = McpErrorCodes.Unauthorized }, statusCode: 401).ExecuteAsync(context);
+                return;
+            }
+
+            using McpHttpRequestLease? lease = _requestLease?.Invoke();
+            McpProtocolHandler? handler = _requestLease is null ? _handler : lease?.Handler;
+            IResult result = handler is null
+                ? Results.Json(new { error = "UNAVAILABLE" }, statusCode: 503)
+                : await HandleMcpRequestAsync(context, handler, _settings, _sessions, _maxRequestBytes, ct);
+            await result.ExecuteAsync(context);
+        });
         app.MapDelete("/mcp",
             (HttpContext context, CancellationToken ct) =>
                 HandleMcpDeleteAsync(context, _settings, _sessions, ct));

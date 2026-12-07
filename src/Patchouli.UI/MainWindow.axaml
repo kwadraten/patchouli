@@ -9,6 +9,7 @@
         xmlns:lucide="using:Patchouli.Lucide.Avalonia"
         xmlns:search="using:Patchouli.Core.Search"
         xmlns:controls="using:Patchouli.UI.Controls"
+        xmlns:converters="using:Avalonia.Data.Converters"
         x:DataType="local:MainWindowViewModel"
         Width="1280" Height="820" MinWidth="1040" MinHeight="680"
         WindowStartupLocation="CenterScreen"
@@ -90,9 +91,10 @@
     <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource OutlineVariantBrush}"
             BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto" Margin="12,0">
-        <Menu Classes="toolbar" VerticalAlignment="Center" Background="Transparent">
+        <Menu x:Name="MainMenu" Classes="toolbar" VerticalAlignment="Center" Background="Transparent">
           <MenuItem Header="书库">
             <MenuItem Header="打开其他书库…" Command="{Binding OpenOtherLibraryCommand}" />
+            <MenuItem Header="连接远程书库…" Command="{Binding OpenRemoteLibraryCommand}" />
             <MenuItem Header="任务队列" Command="{Binding OpenOcrQueueCommand}" />
             <Separator />
             <MenuItem Header="侧边栏">
@@ -113,7 +115,7 @@
               <MenuItem Header="关联文件" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowFileColumn, Mode=TwoWay}" />
             </MenuItem>
           </MenuItem>
-          <MenuItem Header="同步">
+          <MenuItem Header="同步" IsEnabled="{Binding !IsRemoteSession}">
             <MenuItem Header="{Binding CheckSyncStateDescriptor.Label}" Command="{Binding CheckSyncStateDescriptor}"
                       ToolTip.Tip="{Binding CheckSyncStateDescriptor.DisabledReason}" />
             <MenuItem Header="{Binding PublishSnapshotDescriptor.Label}" Command="{Binding PublishSnapshotDescriptor}"
@@ -152,7 +154,8 @@
             <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="添加到集合" IsVisible="{Binding Sidebar.IsActiveSelected}"
-                      IsEnabled="{Binding HasCollections}" ItemsSource="{Binding CollectionContextItems}"
+                      IsEnabled="{Binding HasCollections}"
+                      ItemsSource="{Binding CollectionContextItems}"
                       x:CompileBindings="False">
               <MenuItem.ItemTemplate>
                 <DataTemplate x:DataType="local:CollectionListItemViewModel">
@@ -181,6 +184,7 @@
             <MenuItem Header="永久删除" Command="{Binding PurgeSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <MenuItem Header="永久删除（含本地文件）" Command="{Binding PurgeSelectedItemsWithLocalFilesCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <Separator />
             <MenuItem Header="{Binding ImportBiblatexBatchDescriptor.Label}"
@@ -189,11 +193,18 @@
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding CopyBiblatexDescriptor.Label}" Command="{Binding CopyBiblatexDescriptor}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="管理 CSL 样式" Command="{Binding OpenCslStyleManagerCommand}" />
+            <MenuItem Header="管理 CSL 样式" Command="{Binding OpenCslStyleManagerCommand}"
+                      IsEnabled="{Binding CanUseLocalLibrary}" />
           </MenuItem>
-          <MenuItem Header="文献加工" SubmenuOpened="OnOcrMenuOpened">
-            <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
-                      IsVisible="{Binding Shell.CanModifyLibraryItems}" />
+          <MenuItem Header="文献加工" IsSubMenuOpen="{Binding IsOcrMenuOpen, Mode=OneWayToSource}">
+            <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}">
+              <MenuItem.IsVisible>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
+                  <Binding Path="Shell.CanModifyLibraryItems" />
+                  <Binding Path="IsRemoteSession" />
+                </MultiBinding>
+              </MenuItem.IsVisible>
+            </MenuItem>
             <MenuItem Header="快速补全 OCR" Command="{Binding Shell.QuickFillOcrCommand}"
                       IsVisible="{Binding Shell.CanModifyLibraryItems}" />
             <MenuItem Header="选择 OCR 预设">
@@ -251,9 +262,16 @@
             </MenuItem>
             <Separator />
             <MenuItem Header="全文翻译" Command="{Binding StartFullTranslationCommand}"
-                      IsVisible="{Binding Shell.CanModifyLibraryItems}"
-                      ToolTip.Tip="翻译当前所选题录主文档的全部页面" />
+                      ToolTip.Tip="翻译当前所选题录主文档的全部页面">
+              <MenuItem.IsVisible>
+                <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
+                  <Binding Path="Shell.IsSearchSelectionActive" />
+                  <Binding Path="Shell.Sidebar.IsActiveSelected" />
+                </MultiBinding>
+              </MenuItem.IsVisible>
+            </MenuItem>
             <MenuItem Header="切换翻译引擎" Classes="translationEngine"
+                      IsVisible="{Binding !IsRemoteSession}"
                       ItemsSource="{Binding TranslationEngineMenuEntries}"
                       x:CompileBindings="False">
               <MenuItem.ItemTemplate>
@@ -271,13 +289,25 @@
               </MenuItem.Styles>
             </MenuItem>
             <Separator />
-            <MenuItem Header="文献加工设置" Command="{Binding OpenProcessingSettingsCommand}" />
+            <MenuItem Header="文献加工设置" Command="{Binding OpenProcessingSettingsCommand}"
+                      IsEnabled="{Binding !IsRemoteSession}" />
           </MenuItem>
-          <MenuItem Header="搜索">
+          <MenuItem Header="搜索" IsEnabled="{Binding IsSearchEnabled}">
+            <MenuItem Header="执行搜索" Command="{Binding RunToolbarSearchCommand}" />
+            <MenuItem Header="{Binding ToolbarSearchModeOptions[0].Label}" ToggleType="Radio"
+                      GroupName="MainSearchMode" IsChecked="{Binding IsToolbarBibliographicSearch, Mode=OneWay}"
+                      Command="{Binding SelectToolbarSearchModeCommand}"
+                      CommandParameter="{Binding ToolbarSearchModeOptions[0]}" />
+            <MenuItem Header="{Binding ToolbarSearchModeOptions[1].Label}" ToggleType="Radio"
+                      GroupName="MainSearchMode" IsChecked="{Binding IsToolbarFullTextSearch, Mode=OneWay}"
+                      Command="{Binding SelectToolbarSearchModeCommand}"
+                      CommandParameter="{Binding ToolbarSearchModeOptions[1]}" />
+            <Separator />
             <MenuItem Header="启用查询重写" ToggleType="CheckBox"
                       IsChecked="{Binding QueryRewriteEnabled, Mode=TwoWay}"
                       IsEnabled="{Binding HasOpenRuntimeDatabase}" />
-            <MenuItem Header="搜索重写设置…" Command="{Binding OpenSearchRewriteSettingsCommand}" />
+            <MenuItem Header="搜索重写设置…" Command="{Binding OpenSearchRewriteSettingsCommand}"
+                      IsEnabled="{Binding !IsRemoteSession}" />
             <Separator />
             <MenuItem Header="重建 FTS 索引" Command="{Binding RebuildSearchIndexCommand}" />
           </MenuItem>
@@ -308,6 +338,7 @@
           </MenuItem>
         </Menu>
         <StackPanel x:Name="ToolbarSearchPanel" Grid.Column="1" Orientation="Horizontal"
+                    IsEnabled="{Binding IsSearchEnabled}"
                     Spacing="0" VerticalAlignment="Center">
           <Menu Classes="toolbar" Height="24" Background="Transparent" FontSize="12">
             <MenuItem ToolTip.Tip="{Binding ToolbarSearchMode.Hint}">
@@ -512,14 +543,20 @@
                                        StatusText="{Binding ActivityDescription}"
                                        Foreground="{DynamicResource InverseOnSurfaceBrush}" />
         </Button>
-        <TextBlock Grid.Column="1" Text="{Binding Status}" Classes="statusBar" FontSize="12" VerticalAlignment="Center"
-                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}">
-          <Classes.error>
-            <MultiBinding Converter="{x:Static BoolConverters.Or}">
-              <Binding Path="StatusIsError" />
-            </MultiBinding>
-          </Classes.error>
-        </TextBlock>
+        <Grid Grid.Column="1" ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0" Text="{Binding Status}" Classes="statusBar" FontSize="12"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}">
+            <Classes.error>
+              <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                <Binding Path="StatusIsError" />
+              </MultiBinding>
+            </Classes.error>
+          </TextBlock>
+          <TextBlock x:Name="LibraryChangeStatusText" Grid.Column="1" Text="{Binding LibraryChangeStatus}"
+                     Classes="statusBar" FontSize="12" Margin="12,0" VerticalAlignment="Center"
+                     IsVisible="{Binding IsRemoteSession}" />
+        </Grid>
         <Button Grid.Column="2" Classes="statusBar" Padding="6,2" VerticalAlignment="Center">
           <Button.Styles>
             <Style Selector="FlyoutPresenter">

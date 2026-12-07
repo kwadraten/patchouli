@@ -22,6 +22,9 @@ internal static class LibrarySessionRuntimeRegistration
         // An async lambda (not a method group) is required: Task<T> has no variance, so the
         // concrete session is upcast by the async method's return conversion instead.
         LibrarySessionRuntime.Register(static async (request, cancellationToken) =>
-            (object)await LibrarySession.OpenAsync(request, cancellationToken));
+            request.DeviceRuntime is { } runtime
+                ? await runtime.OpenAsync(request, cancellationToken)
+                : (object)await LibrarySession.OpenAsync(request, cancellationToken));
+        LibrarySessionRuntime.RegisterDeviceRuntime(static configuration => new LibraryDeviceRuntime(configuration));
     }
 }

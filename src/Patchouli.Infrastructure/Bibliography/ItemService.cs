@@ -4,6 +4,7 @@ using System.Text.Json;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Patchouli.Core.Bibliography;
+using Patchouli.Core.Capture;
 using Patchouli.Core.Documents;
 using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
@@ -1580,26 +1581,8 @@ public sealed class ItemService : IItemService
                 }
             }
 
-            await connection.ExecuteAsync(
-                """
-                insert into items (
-                    item_id, library_id, item_type, citation_key, title, subtitle, title_short, creators_json, date,
-                    publication_title, container_title_short, collection_title, publisher, place, edition, genre,
-                    number, chapter_number, volume, version, issue, pages, language, status, note, abstract,
-                    tags_json, collections_json, custom_fields_json, created_at, updated_at, deleted_at
-                )
-                values (
-                    @ItemId, @LibraryId, @ItemType, @CitationKey, @Title, @Subtitle, @TitleShort, @CreatorsJson, @Date,
-                    @PublicationTitle, @ContainerTitleShort, @CollectionTitle, @Publisher, @Place, @Edition, @Genre,
-                    @Number, @ChapterNumber, @Volume, @Version, @Issue, @Pages, @Language, @Status, @Note, @Abstract,
-                    @TagsJson, @CollectionsJson, @CustomFieldsJson, @CreatedAt, @UpdatedAt, null
-                );
-                """,
-                ToParameters(item),
-                transaction);
-
-            await ReplaceCreatorsAsync(connection, transaction, itemId, creatorInputs, now);
-            await ReplaceDatesAsync(connection, transaction, itemId, dateInputs, now);
+            await InsertItemRowsAsync(connection, transaction, item, creatorInputs, dateInputs, request, now,
+                cancellationToken);
             DocumentInstanceId? importedDocumentId = null;
             if (primaryDocument is not null)
             {
@@ -1626,18 +1609,6 @@ public sealed class ItemService : IItemService
                             : DocumentInstanceStatus.Active,
                         Now = FormatUtc(now)
                     }, transaction, cancellationToken: cancellationToken));
-            }
-
-            HashSet<string> identifierKeys = new(StringComparer.Ordinal);
-            foreach (ItemIdentifierInput identifier in request.Identifiers ?? Array.Empty<ItemIdentifierInput>())
-            {
-                ItemIdentifierInput? normalized = NormalizeIdentifier(identifier);
-                if (normalized is null || !identifierKeys.Add($"{normalized.Scheme}\0{normalized.Value}"))
-                {
-                    continue;
-                }
-
-                await InsertIdentifierAsync(connection, transaction, itemId, normalized, now);
             }
 
             IReadOnlyCollection<CollectionId> collectionIds = [];
@@ -1682,6 +1653,252 @@ public sealed class ItemService : IItemService
         {
             return DatabaseFailure<ItemMetadata>(exception);
         }
+    }
+
+    public async Task<Result<IReadOnlyList<ItemId>>> CreateItemsAsync(
+        IReadOnlyList<CreateItemRequest> requests,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        if (requests.Count == 0)
+        {
+            return Result<IReadOnlyList<ItemId>>.Success([]);
+        }
+
+        for (int index = 0; index < requests.Count; index++)
+        {
+            Result validation = ValidateStrictCreateRequest(requests[index]);
+            if (validation.IsFailure)
+            {
+                return Result<IReadOnlyList<ItemId>>.Failure(validation.ErrorCode!, validation.ErrorMessage!,
+                    details: new ItemBatchFailureDetails(index));
+            }
+        }
+
+        Result<LibraryMetadata> libraryResult = await _libraryIdentityService.GetCurrentLibraryAsync(cancellationToken);
+        if (libraryResult.IsFailure)
+        {
+            return Result<IReadOnlyList<ItemId>>.Failure(libraryResult.ErrorCode!, libraryResult.ErrorMessage!);
+        }
+
+        try
+        {
+            DateTimeOffset now = _clock.UtcNow.ToUniversalTime();
+            LibraryId libraryId = libraryResult.Value.LibraryId;
+            (ItemMetadata Item, IReadOnlyList<ItemCreatorInput> Creators, IReadOnlyList<ItemDateInput> Dates)[]
+                prepared = requests.Select(request => CreateItemMetadata(libraryId, request, now)).ToArray();
+
+            using IDisposable writeLease = await _connectionFactory.EnterWriteAsync(cancellationToken);
+            await using SqliteConnection connection = _connectionFactory.CreateConnection();
+            await connection.OpenAsync(cancellationToken);
+            await using DbTransaction transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+            // Validate the union of target Collections once for the whole batch.
+            string[] collectionIds = requests
+                .SelectMany(static request => request.Collections ?? [])
+                .Select(static id => id.ToString())
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (collectionIds.Length > 0)
+            {
+                int found = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+                    """
+                    select count(*) from collections
+                    where library_id = @LibraryId
+                      and collection_id in (select value from json_each(@CollectionIds));
+                    """,
+                    new { LibraryId = libraryId.ToString(), CollectionIds = JsonSerializer.Serialize(collectionIds) },
+                    transaction, cancellationToken: cancellationToken));
+                if (found != collectionIds.Length)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return Result<IReadOnlyList<ItemId>>.Failure(AppErrorCodes.NotFound,
+                        "One or more target collections do not exist.");
+                }
+            }
+
+            string nowText = FormatUtc(now);
+            for (int index = 0; index < prepared.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                (ItemMetadata item, IReadOnlyList<ItemCreatorInput> creators, IReadOnlyList<ItemDateInput> dates) =
+                    prepared[index];
+                CreateItemRequest request = requests[index];
+                await InsertItemRowsAsync(connection, transaction, item, creators, dates, request, now,
+                    cancellationToken);
+
+                foreach (string collectionId in (request.Collections ?? [])
+                         .Select(static id => id.ToString()).Distinct(StringComparer.Ordinal))
+                {
+                    await connection.ExecuteAsync(new CommandDefinition(
+                        """
+                        insert or ignore into item_collections (collection_id, item_id, added_at)
+                        values (@CollectionId, @ItemId, @Now);
+                        """,
+                        new { CollectionId = collectionId, ItemId = item.ItemId.ToString(), Now = nowText },
+                        transaction, cancellationToken: cancellationToken));
+                }
+            }
+
+            ItemId[] itemIds = prepared.Select(static entry => entry.Item.ItemId).ToArray();
+            Result<LibraryChangeSet?> revision = await IncrementRevisionAsync(
+                connection, transaction,
+                LibraryChangeSet.Empty with
+                {
+                    ItemIds = itemIds,
+                    CollectionIds = collectionIds.Select(CollectionId.Parse).ToArray()
+                },
+                cancellationToken);
+            if (revision.IsFailure)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Result<IReadOnlyList<ItemId>>.Failure(revision.ErrorCode!, revision.ErrorMessage!);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            PublishRevision(revision.Value);
+            return Result<IReadOnlyList<ItemId>>.Success(itemIds);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (UnexpectedExceptionReporter.ReportCatch(exception,
+                                              "infrastructure.item-service"))
+        {
+            return DatabaseFailure<IReadOnlyList<ItemId>>(exception);
+        }
+    }
+
+    // Single-item creation and atomic capture batches share the same row-writing implementation.
+    // The caller owns the transaction, collection admission, document attachment and revision.
+    private static async Task InsertItemRowsAsync(
+        SqliteConnection connection,
+        DbTransaction transaction,
+        ItemMetadata item,
+        IReadOnlyList<ItemCreatorInput> creators,
+        IReadOnlyList<ItemDateInput> dates,
+        CreateItemRequest request,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            insert into items (
+                item_id, library_id, item_type, citation_key, title, subtitle, title_short, creators_json, date,
+                publication_title, container_title_short, collection_title, publisher, place, edition, genre,
+                number, chapter_number, volume, version, issue, pages, language, status, note, abstract,
+                tags_json, collections_json, custom_fields_json, created_at, updated_at, deleted_at
+            )
+            values (
+                @ItemId, @LibraryId, @ItemType, @CitationKey, @Title, @Subtitle, @TitleShort, @CreatorsJson, @Date,
+                @PublicationTitle, @ContainerTitleShort, @CollectionTitle, @Publisher, @Place, @Edition, @Genre,
+                @Number, @ChapterNumber, @Volume, @Version, @Issue, @Pages, @Language, @Status, @Note, @Abstract,
+                @TagsJson, @CollectionsJson, @CustomFieldsJson, @CreatedAt, @UpdatedAt, null
+            );
+            """, ToParameters(item), transaction, cancellationToken: cancellationToken));
+        await ReplaceCreatorsAsync(connection, transaction, item.ItemId, creators, now);
+        await ReplaceDatesAsync(connection, transaction, item.ItemId, dates, now);
+
+        HashSet<string> identifierKeys = new(StringComparer.Ordinal);
+        foreach (ItemIdentifierInput identifier in request.Identifiers ?? [])
+        {
+            ItemIdentifierInput? normalized = NormalizeIdentifier(identifier);
+            if (normalized is not null && identifierKeys.Add($"{normalized.Scheme}\0{normalized.Value}"))
+            {
+                await InsertIdentifierAsync(connection, transaction, item.ItemId, normalized, now);
+            }
+        }
+
+        await InsertCaptureProvenanceAsync(connection, transaction, item.ItemId, request.CaptureProvenance, now,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Batch validation: unlike the single-item path, unsupported creator/date roles and
+    /// nameless creators are rejected rather than normalized to author or dropped.
+    /// </summary>
+    private static Result ValidateStrictCreateRequest(CreateItemRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title))
+        {
+            return Result.Failure(AppErrorCodes.ValidationFailed, "Item title is required.");
+        }
+
+        Result typeValidation = CslItemTypeValidation.Validate(request.ItemType);
+        if (typeValidation.IsFailure)
+        {
+            return typeValidation;
+        }
+
+        foreach (ItemCreatorInput creator in request.Creators ?? [])
+        {
+            if (!ItemCreatorRoles.Supported.Contains(creator.Role))
+            {
+                return Result.Failure(AppErrorCodes.ValidationFailed,
+                    $"Unsupported creator role '{creator.Role}'.");
+            }
+
+            if (NormalizeCreator(creator) is null)
+            {
+                return Result.Failure(AppErrorCodes.ValidationFailed, "A creator has no name.");
+            }
+        }
+
+        foreach (ItemDateInput date in request.Dates ?? [])
+        {
+            if (!ItemDateRoles.Supported.Contains(date.Role))
+            {
+                return Result.Failure(AppErrorCodes.ValidationFailed, $"Unsupported date role '{date.Role}'.");
+            }
+        }
+
+        if (request.CaptureProvenance is { } provenance &&
+            (string.IsNullOrWhiteSpace(provenance.Source) || !IsJsonObject(provenance.PayloadJson)))
+        {
+            return Result.Failure(AppErrorCodes.ValidationFailed,
+                "Capture provenance requires a source and a JSON object payload.");
+        }
+
+        return Result.Success();
+    }
+
+    private static bool IsJsonObject(string value)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(value);
+            return document.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static Task InsertCaptureProvenanceAsync(
+        SqliteConnection connection,
+        DbTransaction transaction,
+        ItemId itemId,
+        ItemCaptureProvenance? provenance,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        return provenance is null
+            ? Task.CompletedTask
+            : connection.ExecuteAsync(new CommandDefinition(
+                """
+                insert into item_capture_provenance (item_id, source, source_uri, payload_json, created_at)
+                values (@ItemId, @Source, @SourceUri, @PayloadJson, @CreatedAt);
+                """,
+                new
+                {
+                    ItemId = itemId.ToString(),
+                    Source = provenance.Source.Trim(),
+                    SourceUri = NullIfWhiteSpace(provenance.SourceUri),
+                    provenance.PayloadJson,
+                    CreatedAt = FormatUtc(now)
+                }, transaction, cancellationToken: cancellationToken));
     }
 
     private sealed record PrimaryDocumentImport(FileAssetId FileAssetId, string? Title);
@@ -2072,14 +2289,8 @@ public sealed class ItemService : IItemService
 
     private static string DisplayCreator(ItemCreatorInput creator)
     {
-        if (!string.IsNullOrWhiteSpace(creator.Literal))
-        {
-            return creator.Literal.Trim();
-        }
-
-        return string.Join(" ", new[] { creator.Given, creator.Particles, creator.Family, creator.Suffix }
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value!.Trim()));
+        return ItemCreatorNameFormatter.Format(creator.Family, creator.Given, creator.Literal,
+            creator.Suffix, creator.Particles);
     }
 
     private static string? ReadString(JsonElement element, string propertyName)

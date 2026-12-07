@@ -8,6 +8,7 @@ using Patchouli.Core.Results;
 using Patchouli.Host.Plugins;
 using Patchouli.Mcp;
 using Patchouli.Testing;
+using Patchouli.UI.Device;
 using Xunit;
 
 namespace Patchouli.Tests;
@@ -552,6 +553,68 @@ public sealed class PluginManagedFileTests : IDisposable
         File.Exists(destination).Should().BeFalse();
         Directory.Exists(Path.GetDirectoryName(destination)).Should().BeTrue();
         Directory.EnumerateFiles(Path.GetDirectoryName(destination)!, "*.part").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("/tmp/private.onnx")]
+    [InlineData("../private.onnx")]
+    [InlineData("models/../private.onnx")]
+    [InlineData("C:/private.onnx")]
+    [InlineData("C:private.onnx")]
+    public void Device_status_never_surfaces_malicious_manifest_names(string name)
+    {
+        LoadDefinition(FilesToml(name)).IsFailure.Should().BeTrue();
+        HostPluginApi api = NewRegisteredApi(FilesToml(name));
+        Result<DevicePluginFilesStatus> status = ((UI.Device.IDevicePluginFiles)api).Status(PluginId);
+        status.IsFailure.Should().BeTrue("invalid declarations must never become DeclaredName");
+        Result<PluginManagedFilesStatus> legacy = api.TryManagedFileStatus(PluginId);
+        status.ErrorCode.Should().Be(legacy.ErrorCode);
+        status.ErrorMessage.Should().Be(legacy.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Device_files_contract_uses_real_confirmation_verification_and_only_declared_identifiers()
+    {
+        byte[] payload = "payload"u8.ToArray();
+        StubHandler handler = new((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new ByteArrayContent(payload) });
+        PluginManagedFileService service = Service(handler);
+        RecordingInteraction confirmation = new(true);
+        service.Interaction = confirmation;
+        string registry = Path.Combine(_root, "device-contract-registry");
+        RegisterPlugin(registry, FilesToml("models/layout.onnx",
+            "download_url = \"https://example.test/layout.onnx?secret=never-cross\"",
+            "bytes = 7", $"sha256 = \"{Sha256Of(payload)}\""));
+        await using HostPluginApi api = new(Path.Combine(registry, "dev-plugins.json"), managedFiles: service);
+        IDevicePluginFiles device = (UI.Device.IDevicePluginFiles)api;
+        Result<DevicePluginFilesStatus> before = device.Status(PluginId);
+        before.IsSuccess.Should().BeTrue(before.ErrorMessage);
+        before.Value.Files.Single().DeclaredName.Should().Be("models/layout.onnx");
+        handler.Calls.Should().Be(0);
+        Result<DevicePluginFilesStatus> completed = await device.EnsureAsync(PluginId);
+        completed.IsSuccess.Should().BeTrue(completed.ErrorMessage);
+        completed.Value.AllReady.Should().BeTrue();
+        confirmation.Calls.Should().Be(1);
+        handler.Calls.Should().Be(1);
+        string json = JsonSerializer.Serialize(completed.Value);
+        json.Should().NotContain(_root).And.NotContain("https://").And.NotContain("never-cross");
+        completed.Value.Files.Single().GetType().GetProperties().Select(property => property.Name)
+            .Should().BeEquivalentTo("DeclaredName", "Ready", "Mismatch", "ExpectedBytes", "Sha256", "Version");
+    }
+
+    [Fact]
+    public async Task Device_files_contract_preserves_unattached_confirmation_error_verbatim()
+    {
+        HostPluginApi api =
+            NewRegisteredApi(FilesToml("models/layout.onnx", "download_url = \"https://example.test/layout.onnx\""));
+        IDevicePluginFiles device = (UI.Device.IDevicePluginFiles)api;
+        Result<DevicePluginFilesStatus> before = device.Status(PluginId);
+        before.IsSuccess.Should().BeTrue(before.ErrorMessage);
+        Result<DevicePluginFilesStatus> ensured = await device.EnsureAsync(PluginId);
+        Result legacy = await api.EnsureManagedFilesAsync(PluginId);
+        ensured.IsFailure.Should().BeTrue();
+        ensured.ErrorCode.Should().Be(legacy.ErrorCode);
+        ensured.ErrorMessage.Should().Be(legacy.ErrorMessage);
     }
 
     // ---------- HostPluginApi: files/ surface + own-plugin methods ----------

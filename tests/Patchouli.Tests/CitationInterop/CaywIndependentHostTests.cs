@@ -7,6 +7,9 @@ using Patchouli.Core.Bibliography;
 using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Host.CitationInterop;
+using Patchouli.Host.UseCases;
+using Patchouli.UseCases;
+using Patchouli.UseCases.Citations;
 using Patchouli.Host.Composition;
 using Patchouli.UI;
 
@@ -25,6 +28,7 @@ public sealed class CaywIndependentHostTests
         public required string TempRoot { get; init; }
 
         public required HostServices Services { get; init; }
+        public required ILibraryUseCases UseCases { get; init; }
 
         public static async Task<HostFixture> CreateAsync()
         {
@@ -46,7 +50,8 @@ public sealed class CaywIndependentHostTests
                 databasePath, settings, Path.Combine(tempRoot, "appsettings.json"));
             Result<LibraryMetadata> create = await services.Library.CreateLibraryAsync("CAYW Host Test");
             create.IsSuccess.Should().BeTrue(create.ErrorMessage);
-            return new HostFixture { TempRoot = tempRoot, Services = services };
+            return new HostFixture
+                { TempRoot = tempRoot, Services = services, UseCases = new LocalLibraryUseCases(services) };
         }
 
         public ValueTask DisposeAsync()
@@ -82,12 +87,102 @@ public sealed class CaywIndependentHostTests
     }
 
     [Fact]
+    public async Task Connector_only_host_saves_through_the_session_use_case_into_the_selected_collection()
+    {
+        await using HostFixture fixture = await HostFixture.CreateAsync();
+        Result<Collection> inbox = await fixture.Services.Collections.CreateCollectionAsync("Inbox");
+        inbox.IsSuccess.Should().BeTrue(inbox.ErrorMessage);
+        SelectedCollectionBridge bridge = new(inbox.Value.CollectionId);
+        await using CitationInteropHost host = new(new LocalLibraryUseCases(fixture.Services, bridge), bridge,
+            (_, _, _) => { });
+        int port = GetFreeTcpPort();
+
+        await host.StartAsync(new CitationInteropAppSettings(false, port) { ZoteroConnectorEnabled = true });
+
+        host.IsRunning.Should().BeTrue(host.Status.Detail);
+        using HttpClient client = new(new SocketsHttpHandler { UseProxy = false });
+
+        HttpRequestMessage Post(string path, string json)
+        {
+            HttpRequestMessage message = new(HttpMethod.Post, $"http://127.0.0.1:{port}{path}")
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            };
+            message.Headers.Add("X-Zotero-Connector-API-Version", "3");
+            return message;
+        }
+
+        using HttpResponseMessage target = await client.SendAsync(Post("/connector/getSelectedCollection", "{}"));
+        target.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await target.Content.ReadAsStringAsync()).Should().Contain("Inbox");
+        using HttpResponseMessage saved = await client.SendAsync(Post("/connector/saveItems",
+            """{"sessionID":"e2e","uri":"https://example.org/a","items":[{"id":"k","itemType":"book","title":"Connector E2E"}]}"""));
+        saved.StatusCode.Should().Be(HttpStatusCode.Created);
+        using HttpResponseMessage repeated = await client.SendAsync(Post("/connector/saveItems",
+            """{"sessionID":"e2e","items":[{"id":"k","itemType":"book","title":"Connector E2E"}]}"""));
+        repeated.StatusCode.Should().Be(HttpStatusCode.Conflict, "a retried session must not write twice");
+
+        Result<IReadOnlyList<Core.Ids.ItemId>> members =
+            await fixture.Services.Collections.GetCollectionItemIdsAsync(inbox.Value.CollectionId);
+        members.Value.Should().ContainSingle();
+        (await fixture.Services.Items.GetItemAsync(members.Value[0])).Value.Title.Should().Be("Connector E2E");
+        (await client.GetAsync($"http://127.0.0.1:{port}/better-bibtex/cayw?probe=1")).StatusCode
+            .Should().Be(HttpStatusCode.NotFound, "CAYW stays disabled when only the Connector is enabled");
+    }
+
+    private sealed class SelectedCollectionBridge(Core.Ids.CollectionId selected)
+        : ICitationDesktopBridge, Patchouli.Core.Capture.IWebCaptureTargetProvider
+    {
+        private readonly UnavailableCitationDesktopBridge _inner = UnavailableCitationDesktopBridge.Instance;
+        public bool IsInteractiveAvailable => false;
+
+        public Task<CitationPickBridgeResult> PickCitationsAsync(ICitationUseCases citations,
+            CancellationToken cancellationToken)
+        {
+            return _inner.PickCitationsAsync(citations, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<Core.Ids.ItemId>> GetSelectedItemIdsAsync(
+            CancellationToken cancellationToken)
+        {
+            return _inner.GetSelectedItemIdsAsync(cancellationToken);
+        }
+
+        public Task SetClipboardTextAsync(string text, CancellationToken cancellationToken)
+        {
+            return _inner.SetClipboardTextAsync(text, cancellationToken);
+        }
+
+        public Task SelectItemsAsync(IReadOnlyList<Core.Ids.ItemId> itemIds,
+            CancellationToken cancellationToken)
+        {
+            return _inner.SelectItemsAsync(itemIds, cancellationToken);
+        }
+
+        public Task MinimizeMainWindowAsync(CancellationToken cancellationToken)
+        {
+            return _inner.MinimizeMainWindowAsync(cancellationToken);
+        }
+
+        public Task ActivateMainWindowAsync(CancellationToken cancellationToken)
+        {
+            return _inner.ActivateMainWindowAsync(cancellationToken);
+        }
+
+        public Task<Core.Ids.CollectionId?> GetSelectedCollectionAsync(
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<Core.Ids.CollectionId?>(selected);
+        }
+    }
+
+    [Fact]
     public async Task Disabled_service_binds_nothing()
     {
         await using HostFixture fixture = await HostFixture.CreateAsync();
         int port = GetFreeTcpPort();
         await using CitationInteropHost host = new(
-            fixture.Services, UnavailableCitationDesktopBridge.Instance, (_, _, _) => { });
+            fixture.UseCases, UnavailableCitationDesktopBridge.Instance, (_, _, _) => { });
 
         await host.StartAsync(new CitationInteropAppSettings(false, port));
 
@@ -110,7 +205,7 @@ public sealed class CaywIndependentHostTests
         TcpListener squatter = new(IPAddress.Loopback, port);
         squatter.Start();
         await using CitationInteropHost host = new(
-            fixture.Services, UnavailableCitationDesktopBridge.Instance, (_, _, _) => { });
+            fixture.UseCases, UnavailableCitationDesktopBridge.Instance, (_, _, _) => { });
         try
         {
             await host.StartAsync(new CitationInteropAppSettings(true, port));
@@ -150,7 +245,7 @@ public sealed class CaywIndependentHostTests
 
         int port = GetFreeTcpPort();
         CountingCitationBridge bridge = new();
-        await using CitationInteropHost host = new(fixture.Services, bridge, (_, _, _) => { });
+        await using CitationInteropHost host = new(fixture.UseCases, bridge, (_, _, _) => { });
         await host.StartAsync(new CitationInteropAppSettings(true, port));
         host.IsRunning.Should().BeTrue();
 
@@ -176,7 +271,7 @@ public sealed class CaywIndependentHostTests
         await using HostFixture fixture = await HostFixture.CreateAsync();
         int port = GetFreeTcpPort();
         CitationInteropHost host = new(
-            fixture.Services, UnavailableCitationDesktopBridge.Instance, (_, _, _) => { });
+            fixture.UseCases, UnavailableCitationDesktopBridge.Instance, (_, _, _) => { });
         await host.StartAsync(new CitationInteropAppSettings(true, port));
         host.IsRunning.Should().BeTrue();
 
@@ -223,7 +318,7 @@ public sealed class CaywIndependentHostTests
             }
         };
         int port = GetFreeTcpPort();
-        await using CitationInteropHost host = new(fixture.Services, bridge, (_, _, _) => { });
+        await using CitationInteropHost host = new(fixture.UseCases, bridge, (_, _, _) => { });
         await host.StartAsync(new CitationInteropAppSettings(true, port));
         host.IsRunning.Should().BeTrue();
 
@@ -263,7 +358,7 @@ public sealed class CaywIndependentHostTests
         // The port was released as part of the stop: a new host generation
         // binds it immediately and serves.
         CountingCitationBridge nextBridge = new();
-        await using CitationInteropHost nextHost = new(fixture.Services, nextBridge, (_, _, _) => { });
+        await using CitationInteropHost nextHost = new(fixture.UseCases, nextBridge, (_, _, _) => { });
         await nextHost.StartAsync(new CitationInteropAppSettings(true, port));
         nextHost.IsRunning.Should().BeTrue();
         LoopbackHttpResponse probe = await LoopbackHttp.SendAsync(

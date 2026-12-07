@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
@@ -12,10 +11,9 @@ using CommunityToolkit.Mvvm.Input;
 using Patchouli.Core.Agents;
 using Patchouli.Core.Downloads;
 using Patchouli.Core.Results;
-using Patchouli.Host.Agents;
 using Patchouli.Host.Composition;
 using Patchouli.Host.Downloads;
-using Patchouli.Infrastructure.Agents;
+using Patchouli.UI.Device;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels.Dialogs;
@@ -30,13 +28,12 @@ namespace Patchouli.UI.ViewModels.Settings;
 /// </summary>
 public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionViewModelBase
 {
-    private readonly MainWindowViewModel _main;
+    private readonly MainWindowViewModel? _main;
+    private readonly IDeviceAppSettingsOwner _owner;
 
-    private readonly AgentSkillService _skills;
+    private readonly IDeviceAgentSkills? _skills;
 
-    // Test seam. When null, each install creates its own proxy-aware AgentDownload client inside
-    // the download worker and disposes it when the worker ends.
-    private readonly AgentInstaller? _installer;
+    private readonly IDeviceAgentInstaller? _installer;
 
     /// <summary>Test seam: install root for the default per-operation installer (null = platform default).</summary>
     internal string? DefaultInstallRoot { get; init; }
@@ -52,13 +49,33 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     private bool _isConfirmingInstall;
     private long _editRevision;
 
-    public AgentIntegrationSettingsViewModel(MainWindowViewModel main, AgentSkillService? skills = null,
-        AgentInstaller? installer = null)
+    public AgentIntegrationSettingsViewModel(MainWindowViewModel main, IDeviceAgentSkills? skills = null,
+        IDeviceAgentInstaller? installer = null)
+        : this(main, (main ?? throw new ArgumentNullException(nameof(main))).DeviceSettingsOwner,
+            skills ?? main.AgentSkills, installer)
     {
+    }
+
+    // Compatibility for the download integration test's legacy installer injection.
+    internal AgentIntegrationSettingsViewModel(MainWindowViewModel main, object installer)
+        : this(main, null, HostServices.AdaptLegacyDeviceAgentInstaller(installer))
+    {
+    }
+
+    public AgentIntegrationSettingsViewModel(IDeviceAppSettingsOwner owner)
+        : this(null, owner, null, null)
+    {
+    }
+
+    private AgentIntegrationSettingsViewModel(MainWindowViewModel? main, IDeviceAppSettingsOwner owner,
+        IDeviceAgentSkills? skills, IDeviceAgentInstaller? installer)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
         _isConstructing = true;
         _main = main;
-        _skills = skills ?? main.AgentSkills;
-        _draft = main.AppOptions.Agents.Normalize();
+        _owner = owner;
+        _skills = skills;
+        _draft = owner.NormalizeAgentPreferences(owner.PresentedSettings.Agents);
         _installer = installer;
         foreach (AgentCatalogEntry entry in AgentCatalog.All)
         {
@@ -75,6 +92,18 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         DetectAllCommand = new AsyncCommand(DetectAllFromCommandAsync);
         CancelOperationCommand = new RelayCommand(_ => CancelActiveOperation());
         _isConstructing = false;
+    }
+
+    private MainWindowViewModel RequireLegacyContext()
+    {
+        return _main ?? throw new NotSupportedException(
+            "Agent detection, installation and skill operations require the existing device runtime context.");
+    }
+
+    private IDeviceAgentSkills RequireLegacySkills()
+    {
+        return _skills ?? throw new NotSupportedException(
+            "Agent skill operations require the existing device skill service.");
     }
 
     [ExcludeFromDerivedGeneration] public ObservableCollection<AgentIntegrationRowViewModel> Agents { get; } = new();
@@ -119,7 +148,11 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
     public override Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        RefreshSkills();
+        if (_main is not null)
+        {
+            RefreshSkills();
+        }
+
         if (_isDirty)
         {
             Status = "Agent 设置有未保存的更改，已保留当前草稿。";
@@ -127,7 +160,11 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         }
 
         SyncFromSettings();
-        _ = DetectAllAsync(false, cancellationToken);
+        if (_main is not null)
+        {
+            _ = DetectAllAsync(false, cancellationToken);
+        }
+
         return Task.CompletedTask;
     }
 
@@ -137,11 +174,10 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         try
         {
             long revision = _editRevision;
-            AgentIntegrationAppSettings draft = _draft.Normalize();
+            AgentIntegrationAppSettings draft = _owner.NormalizeAgentPreferences(_draft);
             SaveState = SettingsSaveState.Saving;
             Status = "正在保存...";
-            SettingsSaveResult saved = await _main.UpdateAppOptionsAsync(_main.AppOptions with { Agents = draft },
-                "Agents");
+            SettingsSaveResult saved = await _owner.SaveAgentPreferencesAsync(draft);
             if (!saved.IsSuccess)
             {
                 LastError = saved.ErrorMessage;
@@ -212,8 +248,8 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             return;
         }
 
-        string? normalized = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
-        _draft = _draft.WithCustomPath(row.Entry.Id, normalized);
+        _draft = _owner.WithAgentCustomPath(_draft, row.Entry.Id, path);
+        string? normalized = _draft.FindCustomPath(row.Entry.Id);
         MarkDirty();
         Status = normalized is null
             ? $"已恢复「{row.DisplayName}」的自动检测路径。"
@@ -232,9 +268,9 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         row.BeginDetection();
         try
         {
-            HostServices services = await _main.ServicesAsync();
+            IDeviceAgentRuntime runtime = (await RequireLegacyContext().ServicesAsync()).CreateDeviceAgentRuntime();
             RefreshSkills();
-            AgentDetectionResult result = await services.AgentDetection.DetectAsync(row.Entry, _draft, true, token);
+            AgentDetectionResult result = await runtime.DetectAsync(row.Entry, _draft, true, token);
             row.ApplyDetection(result);
             Status = $"「{row.DisplayName}」检测完成。";
         }
@@ -272,8 +308,8 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         ConfirmDialogResult? choice;
         try
         {
-            string targetDirectory = AgentInstaller.GetInstallDirectory(row.Entry.Id);
-            choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+            string targetDirectory = HostServices.GetDefaultAgentInstallDirectory(row.Entry.Id);
+            choice = await RequireLegacyContext().Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
                     "一键安装 OpenCode",
                     $"版本：{FormatVersion(offer.RegistryVersion)}\n" +
@@ -304,11 +340,13 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         row.BeginInstall();
         try
         {
-            HostServices hostServices = await _main.ServicesAsync();
-            int generation = _main.LibraryGeneration;
-            AgentInstallResult? installedResult = null;
-            string? failureCode = null;
-            string? failureMessage = null;
+            MainWindowViewModel main = RequireLegacyContext();
+            HostServices hostServices = await main.ServicesAsync();
+            int generation = main.LibraryGeneration;
+            IDeviceAgentRuntime runtime = hostServices.CreateDeviceAgentRuntime();
+            IDeviceAgentInstaller installer = _installer ?? hostServices.CreateDeviceAgentInstaller(DefaultInstallRoot);
+            TaskCompletionSource<DeviceAgentInstallResult> installedResult =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
             string archiveName = "agent-install";
             if (Uri.TryCreate(offer.DownloadUrl, UriKind.Absolute, out Uri? offerUri) &&
                 Path.GetFileName(offerUri.AbsolutePath) is { Length: > 0 } name)
@@ -321,47 +359,34 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
                 {
                     IDownloadProgress? rich = worker as IDownloadProgress;
                     DownloadFileProgress current = new(archiveName, "running", 0, null);
-
-                    void ReportFile(DownloadFileProgress value)
-                    {
-                        current = value;
-                        rich?.ReportFile(value);
-                    }
-
-                    ReportFile(current);
-                    Result<AgentInstallResult> inner;
-                    using HttpClient? ownedClient = _installer is null
-                        ? hostServices.CreateHttpClient(HostHttpPurpose.AgentDownload)
-                        : null;
-                    AgentInstaller installer = _installer ?? new AgentInstaller(ownedClient!, DefaultInstallRoot);
+                    rich?.ReportFile(current);
+                    Result<DeviceAgentInstallResult> inner;
                     try
                     {
                         inner = await installer.InstallAsync(offer,
-                            new SynchronousProgress<AgentInstallProgress>(value =>
+                            new SynchronousProgress<DeviceAgentInstallProgress>(value =>
                             {
-                                if (_main.IsCurrentLibraryContext(hostServices, generation))
+                                if (main.IsCurrentLibraryContext(hostServices, generation))
                                 {
                                     Dispatcher.UIThread.Post(() =>
                                     {
-                                        if (_main.IsCurrentLibraryContext(hostServices, generation))
+                                        if (main.IsCurrentLibraryContext(hostServices, generation))
                                         {
                                             row.ApplyInstallProgress(value);
                                         }
                                     });
                                 }
 
-                                ReportFile(value.Stage == AgentInstallStage.Downloading
+                                current = value.Stage == DeviceAgentInstallStage.Downloading
                                     ? new DownloadFileProgress(archiveName, "running",
                                         value.BytesReceived, value.TotalBytes)
                                     : current with
                                     {
-                                        State = value.Stage is AgentInstallStage.Extracting
-                                            or AgentInstallStage.Activating
-                                            ? "verifying"
-                                            : value.Stage == AgentInstallStage.Completed
-                                                ? "succeeded"
-                                                : "running"
-                                    });
+                                        State = value.Stage == DeviceAgentInstallStage.Completed
+                                            ? "succeeded"
+                                            : "verifying"
+                                    };
+                                rich?.ReportFile(current);
                             }), workerToken).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
@@ -372,20 +397,18 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
                     if (inner.IsSuccess)
                     {
-                        installedResult = inner.Value;
+                        installedResult.SetResult(inner.Value);
                         rich?.ReportFile(current with { State = "succeeded" });
                         return Result.Success();
                     }
 
-                    failureCode = inner.ErrorCode;
-                    failureMessage = inner.ErrorMessage;
                     rich?.ReportFile(current with { State = "failed", ErrorMessage = inner.ErrorMessage });
                     return Result.Failure(inner.ErrorCode!, inner.ErrorMessage!);
                 }, token,
                 [new DownloadFileProgress(archiveName, "queued", 0, null)], false);
-            Result outcome = await new DownloadOperationRunner(_main.Dialogs)
+            Result outcome = await new DownloadOperationRunner(main.Dialogs)
                 .RunAsync($"安装 {row.DisplayName}", hostServices.DownloadTasks, handle);
-            if (!_main.IsCurrentLibraryContext(hostServices, generation))
+            if (!main.IsCurrentLibraryContext(hostServices, generation))
             {
                 return;
             }
@@ -398,21 +421,15 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
                 return;
             }
 
-            Result<AgentInstallResult> result =
-                outcome.IsSuccess && installedResult is not null
-                    ? Result<AgentInstallResult>.Success(installedResult)
-                    : Result<AgentInstallResult>.Failure(
-                        failureCode ?? outcome.ErrorCode ?? "install_failed",
-                        failureMessage ?? outcome.ErrorMessage ?? "安装失败。");
-            if (result.IsFailure)
+            if (outcome.IsFailure)
             {
-                row.SetInstallFailure(result.ErrorMessage ?? "安装失败。");
-                Status = $"安装失败：{result.ErrorMessage}";
-                LastError = result.ErrorMessage;
+                row.SetInstallFailure(outcome.ErrorMessage ?? "安装失败。");
+                Status = $"安装失败：{outcome.ErrorMessage}";
+                LastError = outcome.ErrorMessage;
                 return;
             }
 
-            AgentInstallResult installation = result.Value;
+            DeviceAgentInstallResult installation = await installedResult.Task;
             installed = true;
             row.ApplyInstalledPath(installation.ExecutablePath);
             _draft = _draft.WithCustomPath(row.Entry.Id, installation.ExecutablePath);
@@ -424,8 +441,8 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             try
             {
                 AgentDetectionResult detection =
-                    await hostServices.AgentDetection.DetectAsync(row.Entry, _draft, true, token);
-                if (_main.IsCurrentLibraryContext(hostServices, generation))
+                    await runtime.DetectAsync(row.Entry, _draft, true, token);
+                if (main.IsCurrentLibraryContext(hostServices, generation))
                 {
                     row.ApplyDetection(detection);
                 }
@@ -475,7 +492,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
         try
         {
-            Result<AgentSkillStatus> status = _skills.GetStatus(row.Entry.Id);
+            Result<DeviceAgentSkillStatus> status = RequireLegacySkills().GetStatus(row.Entry.Id);
             row.ApplySkillStatus(status);
             if (status.IsFailure)
             {
@@ -484,7 +501,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             }
 
             bool clear = status.Value.IsInstalled;
-            ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
+            ConfirmDialogResult? choice = await RequireLegacyContext().Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
                     clear ? "清除已有 Patchouli Skill" : "注入 Patchouli Skill",
                     $"外部 Agent 用户级目录（作用于所有项目）：{status.Value.Directory}\n\n{status.Value.DiscoveryNote}\n\n" +
@@ -501,8 +518,8 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
             token.ThrowIfCancellationRequested();
             Result result = clear
-                ? await _skills.ClearAsync(row.Entry.Id, token)
-                : await _skills.InstallAsync(row.Entry.Id, token);
+                ? await RequireLegacySkills().ClearAsync(row.Entry.Id, token)
+                : await RequireLegacySkills().InstallAsync(row.Entry.Id, token);
             RefreshSkills();
             LastError = result.ErrorMessage;
             row.SkillErrorText = result.ErrorMessage;
@@ -545,7 +562,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     {
         foreach (AgentIntegrationRowViewModel row in Agents)
         {
-            row.ApplySkillStatus(_skills.GetStatus(row.Entry.Id));
+            row.ApplySkillStatus(RequireLegacySkills().GetStatus(row.Entry.Id));
         }
     }
 
@@ -570,10 +587,10 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
         try
         {
-            HostServices services = await _main.ServicesAsync();
+            IDeviceAgentRuntime runtime = (await RequireLegacyContext().ServicesAsync()).CreateDeviceAgentRuntime();
             RefreshSkills();
             IReadOnlyList<AgentDetectionResult> results =
-                await services.AgentDetection.DetectAllAsync(_draft, forceRefresh, token);
+                await runtime.DetectAllAsync(_draft, forceRefresh, token);
             foreach (AgentDetectionResult result in results)
             {
                 AgentIntegrationRowViewModel? row =
@@ -618,6 +635,11 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
     private void StartRowDetection(AgentIntegrationRowViewModel row)
     {
+        if (_main is null)
+        {
+            return;
+        }
+
         RedetectRowAsync(row, CancellationToken.None)
             .Observe(nameof(AgentIntegrationSettingsViewModel), nameof(RedetectRowAsync));
     }
@@ -662,7 +684,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         _isSyncing = true;
         try
         {
-            _draft = _main.AppOptions.Agents.Normalize();
+            _draft = _owner.NormalizeAgentPreferences(_owner.PresentedSettings.Agents);
             Enabled = _draft.Enabled;
             _selectedRow = Agents.FirstOrDefault(row =>
                 string.Equals(row.Entry.Id, _draft.SelectedAgentId, StringComparison.Ordinal));
@@ -861,7 +883,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         Raise(nameof(CanManageAgent));
     }
 
-    internal void ApplySkillStatus(Result<AgentSkillStatus> status)
+    internal void ApplySkillStatus(Result<DeviceAgentSkillStatus> status)
     {
         HasSkillStatus = status.IsSuccess;
         SkillErrorText = status.ErrorMessage;
@@ -950,15 +972,15 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         CanInstall = false;
     }
 
-    internal void ApplyInstallProgress(AgentInstallProgress progress)
+    internal void ApplyInstallProgress(DeviceAgentInstallProgress progress)
     {
         InstallProgress = Math.Clamp(progress.Fraction, 0, 1);
         InstallStageText = progress.Stage switch
         {
-            AgentInstallStage.Downloading => DescribeDownload(progress),
-            AgentInstallStage.Extracting => "正在解压安装包...",
-            AgentInstallStage.Activating => "正在完成安装...",
-            AgentInstallStage.Completed => "安装完成。",
+            DeviceAgentInstallStage.Downloading => DescribeDownload(progress),
+            DeviceAgentInstallStage.Extracting => "正在解压安装包...",
+            DeviceAgentInstallStage.Activating => "正在完成安装...",
+            DeviceAgentInstallStage.Completed => "安装完成。",
             _ => InstallStageText
         };
     }
@@ -1006,7 +1028,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         return IsOpenCode && Offer?.HasPlatformBinary == true;
     }
 
-    private static string DescribeDownload(AgentInstallProgress progress)
+    private static string DescribeDownload(DeviceAgentInstallProgress progress)
     {
         string received = FormatBytes(progress.BytesReceived);
         if (progress.TotalBytes is > 0)

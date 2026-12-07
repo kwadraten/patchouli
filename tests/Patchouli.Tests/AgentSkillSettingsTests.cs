@@ -1,5 +1,7 @@
 using FluentAssertions;
 using Patchouli.Host.Agents;
+using Patchouli.Host.Composition;
+using Patchouli.UI.Device;
 using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
@@ -24,7 +26,8 @@ public sealed class AgentSkillSettingsTests(AvaloniaSharedSessionFixture headles
             string managedSkill = locations.GetManagedDirectory("opencode", isolated.Combine("workspace"));
             Directory.CreateDirectory(managedSkill);
             await using MainWindowViewModel main = new(settingsPath: settings.Path, dialogs: dialogs);
-            using AgentIntegrationSettingsViewModel section = new(main, skills);
+            using AgentIntegrationSettingsViewModel section =
+                new(main, HostServices.CreateDeviceAgentSkills(skills));
             // This is a user-level filesystem workflow, not a real-machine executable-discovery
             // integration test. LoadAsync starts that unrelated pipeline and initializes a Host.
             await section.RefreshSkillsAsync();
@@ -85,7 +88,8 @@ public sealed class AgentSkillSettingsTests(AvaloniaSharedSessionFixture headles
             Directory.CreateDirectory(target);
             await File.WriteAllTextAsync(Path.Combine(target, "custom.txt"), "keep until confirmed");
             await using MainWindowViewModel main = new(settingsPath: settings.Path, dialogs: dialogs);
-            using AgentIntegrationSettingsViewModel section = new(main, skills);
+            using AgentIntegrationSettingsViewModel section =
+                new(main, HostServices.CreateDeviceAgentSkills(skills));
             await section.RefreshSkillsAsync();
             AgentIntegrationRowViewModel row = section.Agents.Single(agent => agent.Entry.Id == "opencode");
             row.HasSkill.Should().BeTrue("directory presence, not SKILL.md validation, defines installed state");
@@ -95,6 +99,36 @@ public sealed class AgentSkillSettingsTests(AvaloniaSharedSessionFixture headles
             await row.ToggleSkillCommand.ExecuteAsync();
             Directory.Exists(target).Should().BeFalse();
             section.IsDirty.Should().BeFalse();
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Cancelled_skill_operation_reports_cancelled_and_makes_no_filesystem_changes()
+    {
+        await headless.Session.Dispatch<bool>(async () =>
+        {
+            using TemporaryAppSettingsFile settings = new();
+            using AgentTestDirectory isolated = new();
+            SkillDialogs dialogs = new() { Choice = ConfirmDialogResult.Confirm };
+            AgentSkillService skills = new(CreateLocations(isolated));
+            string target = skills.GetStatus("opencode").Value.Directory;
+            await using MainWindowViewModel main = new(settingsPath: settings.Path, dialogs: dialogs);
+            using AgentIntegrationSettingsViewModel section =
+                new(main, HostServices.CreateDeviceAgentSkills(skills));
+            await section.RefreshSkillsAsync();
+            AgentIntegrationRowViewModel row = section.Agents.Single(agent => agent.Entry.Id == "opencode");
+
+            await section.ToggleSkillAsync(row, new CancellationToken(true));
+
+            section.Status.Should().Be("Skill 操作已取消。",
+                "cancellation propagates as OperationCanceledException and never becomes a failure result");
+            section.LastError.Should().BeNull();
+            row.SkillErrorText.Should().BeNull();
+            row.HasSkill.Should().BeFalse();
+            Directory.Exists(target).Should().BeFalse("a cancelled injection creates nothing");
+            section.HasActiveOperation.Should().BeFalse("the cancelled operation still ends its gate");
+            main.HasOpenRuntimeDatabase.Should().BeFalse("cancellation never needs a Library Host");
             return true;
         }, CancellationToken.None);
     }

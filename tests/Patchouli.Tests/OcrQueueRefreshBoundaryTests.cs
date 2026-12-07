@@ -1,3 +1,4 @@
+using Patchouli.UseCases.Ocr;
 using System.Reactive.Concurrency;
 using System.Reflection;
 using Avalonia.Headless;
@@ -54,7 +55,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
             CountingRowService rows = new();
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             TaskCompletionSource<int> applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
             queue.PropertyChanged += (_, args) =>
@@ -112,7 +113,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
             CountingRowService rows = new() { AutoRelease = true };
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             TaskCompletionSource<int> applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
             queue.ActiveTaskRows.CollectionChanged += (_, _) =>
@@ -177,7 +178,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             // apply-time generation/detach guard is then the only thing protecting the new library.
             CountingRowService rows = new() { HonourCancellation = false };
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             queue.StartObserving();
             await rows.CallStartedAsync(1).WaitAsync(OperationTimeout);
@@ -213,7 +214,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
             CountingRowService rows = new();
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             // The refresh tick is queued but not yet due: hiding before it fires must cancel the
             // scheduled work outright — no row-service read may ever start.
@@ -239,7 +240,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
             CountingRowService rows = new() { AutoRelease = true };
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             queue.StartObserving();
             queue.StopObserving();
@@ -264,7 +265,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
             CountingRowService rows = new();
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             queue.StartObserving();
             timing.AdvanceBy(Throttle.Ticks + 1);
@@ -302,7 +303,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             // the visibility epoch can then protect the re-shown page from the stale apply.
             CountingRowService rows = new() { HonourCancellation = false };
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             TaskCompletionSource<int> applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
             queue.ActiveTaskRows.CollectionChanged += (_, _) =>
@@ -348,7 +349,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
             CountingRowService rows = new();
             queue.OcrQueueRowsDecorator = rows.Wrap;
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             queue.StartObserving();
             timing.AdvanceBy(Throttle.Ticks + 1);
@@ -424,7 +425,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             QueueFixture fixture = await SetupAsync("mixed");
             TestScheduler timing = new();
             OcrQueueViewModel queue = new(fixture.Main, timing, RealUiScheduler(), Throttle);
-            queue.ObserveQueue(fixture.Scheduler);
+            queue.ObserveQueue((await fixture.Main.UseCasesAsync()).OcrQueue);
 
             // Translation/metadata rows injected the way the queue has always received them.
             TranslationRunStatus translation = new(Guid.NewGuid(), fixture.DocumentId,
@@ -464,7 +465,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
 
     private static void RaiseChanged(OcrQueueViewModel queue)
     {
-        OnQueueChangedMethod.Invoke(queue, [null, new OcrQueueChangedEventArgs(null, OcrQueueChangeKind.Updated)]);
+        OnQueueChangedMethod.Invoke(queue, [null, new QueueChangedData(null, OcrQueueChangeKind.Updated)]);
     }
 
     /// <summary>
@@ -587,7 +588,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
         public bool HonourCancellation { get; init; } = true;
         public int Calls => Volatile.Read(ref _calls);
 
-        public IOcrQueueRowService Wrap(IOcrQueueRowService inner)
+        public ILibraryOcrQueueUseCases Wrap(ILibraryOcrQueueUseCases inner)
         {
             return new Inner(this, inner);
         }
@@ -620,8 +621,8 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             }
         }
 
-        private async Task<Result<IReadOnlyList<OcrQueueRow>>> ListRowsCoreAsync(
-            IOcrQueueRowService inner, bool includeCompleted, CancellationToken cancellationToken)
+        private async Task<Result<QueueReadData>> ListRowsCoreAsync(
+            ILibraryOcrQueueUseCases inner, CancellationToken cancellationToken)
         {
             TaskCompletionSource<int> signal;
             int index;
@@ -646,7 +647,7 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
                     await Release.Task.WaitAsync(token);
                 }
 
-                return await inner.ListRowsAsync(includeCompleted, token);
+                return await inner.ReadAsync(token);
             }
             finally
             {
@@ -668,31 +669,68 @@ public sealed class OcrQueueRefreshBoundaryTests(AvaloniaSharedSessionFixture he
             }
         }
 
-        private sealed class Inner(CountingRowService owner, IOcrQueueRowService inner)
-            : IOcrQueueRowService
+        private sealed class Inner(CountingRowService owner, ILibraryOcrQueueUseCases inner) : ILibraryOcrQueueUseCases
         {
-            public Task<Result<IReadOnlyList<OcrQueueRow>>> ListRowsAsync(bool includeCompleted = false,
-                CancellationToken cancellationToken = default)
+            public event EventHandler<QueueChangedData>? Changed
             {
-                return owner.ListRowsCoreAsync(inner, includeCompleted, cancellationToken);
+                add => inner.Changed += value;
+                remove => inner.Changed -= value;
             }
 
-            public Task<Result> PauseRowAsync(OcrQueueTaskId taskId,
-                CancellationToken cancellationToken = default)
+            public Task<Result<QueueReadData>> ReadAsync(CancellationToken cancellationToken = default)
             {
-                return inner.PauseRowAsync(taskId, cancellationToken);
+                return owner.ListRowsCoreAsync(inner, cancellationToken);
             }
 
-            public Task<Result> ResumeRowAsync(OcrQueueTaskId taskId,
+            public Task<Result<IReadOnlyList<QueueTaskData>>> ListTasksAsync(
                 CancellationToken cancellationToken = default)
             {
-                return inner.ResumeRowAsync(taskId, cancellationToken);
+                return inner.ListTasksAsync(cancellationToken);
             }
 
-            public Task<Result> CancelRowAsync(OcrQueueTaskId taskId,
+            public Task<Result<QueueTaskData>> EnqueueTestPagesAsync(DocumentInstanceId documentId,
+                OcrPresetId presetId, IReadOnlyList<PageId> pageIds, string priority,
                 CancellationToken cancellationToken = default)
             {
-                return inner.CancelRowAsync(taskId, cancellationToken);
+                return inner.EnqueueTestPagesAsync(documentId, presetId, pageIds, priority, cancellationToken);
+            }
+
+            public Task<Result> StartAsync(CancellationToken cancellationToken = default)
+            {
+                return inner.StartAsync(cancellationToken);
+            }
+
+            public Task<Result> StopAsync(CancellationToken cancellationToken = default)
+            {
+                return inner.StopAsync(cancellationToken);
+            }
+
+            public Task<Result> PauseAsync(string scope, string? target = null,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.PauseAsync(scope, target, cancellationToken);
+            }
+
+            public Task<Result> ResumeAsync(string scope, string? target = null,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.ResumeAsync(scope, target, cancellationToken);
+            }
+
+            public Task<Result> CancelTaskAsync(OcrQueueTaskId taskId, CancellationToken cancellationToken = default)
+            {
+                return inner.CancelTaskAsync(taskId, cancellationToken);
+            }
+
+            public Task<Result<QueueTaskData>> RetryTaskAsync(OcrQueueTaskId taskId,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.RetryTaskAsync(taskId, cancellationToken);
+            }
+
+            public Task<Result> ClearFinishedAsync(CancellationToken cancellationToken = default)
+            {
+                return inner.ClearFinishedAsync(cancellationToken);
             }
         }
     }

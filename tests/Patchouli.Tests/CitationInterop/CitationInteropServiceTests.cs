@@ -5,6 +5,7 @@ using Patchouli.Core.Csl;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Host.CitationInterop;
+using Patchouli.UseCases.Citations;
 using Patchouli.Infrastructure.Csl;
 
 namespace Patchouli.Tests.CitationInterop;

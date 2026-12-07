@@ -276,6 +276,9 @@ internal static class CliArguments
                 case "--stdin":
                     stdin = true;
                     break;
+                case "--expected-updated-at":
+                    arguments["expected_updated_at"] = TakeValue(args, ref index, "--expected-updated-at");
+                    break;
                 case "--boxes-from":
                     boxesPath = TakeValue(args, ref index, "--boxes-from");
                     break;

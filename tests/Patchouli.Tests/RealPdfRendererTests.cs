@@ -149,7 +149,7 @@ public sealed class RealPdfRendererTests
         string workspace = File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "ViewModels",
             "Ocr", "PdfWorkspaceViewModel.cs"));
 
-        workspace.Should().Contain("PageRenders.RenderPreviewAsync");
+        workspace.Should().Contain("media.RenderPageAsync");
         workspace.Should().NotContain("RenderPageToBgraBytesAsync");
         workspace.Should().NotContain("RenderPageToPngBytesAsync");
     }

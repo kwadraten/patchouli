@@ -15,7 +15,7 @@ using Patchouli.Core.Cli;
 using Patchouli.Core.Mcp;
 using Patchouli.Core.Results;
 using Patchouli.Host.Composition;
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Core;
@@ -186,18 +186,18 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         int generation = Interlocked.Increment(ref _previewGeneration);
         try
         {
-            HostServices services = await _main.ServicesAsync();
+            IDeviceMcpPreview preview = await _main.ServicesAsync();
             bool exposeTags = _persistedSettings.ExposeLibraryTags;
             bool exposeCollections = _persistedSettings.ExposeLibraryCollections;
-            Result<McpLibraryProjection> projection = await Task.Run(() => services.Mcp
-                .GetLibraryProjectionAsync(exposeTags, exposeCollections), cancellationToken);
+            Result<string> projection = await Task.Run(
+                () => preview.GetLibraryYamlAsync(exposeTags, exposeCollections, cancellationToken), cancellationToken);
             if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _previewGeneration))
             {
                 return;
             }
 
             LibraryPreviewText = projection.IsSuccess
-                ? McpYamlCodec.Encode(projection.Value)
+                ? projection.Value
                 : $"ERROR {projection.ErrorCode}: {projection.ErrorMessage}";
         }
         catch (Exception exception)
@@ -445,8 +445,9 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         try
         {
             HostServices services = await _main.ServicesAsync();
+            IDeviceMcpPreview preview = services;
             int generation = _main.LibraryGeneration;
-            Result<McpServerSettings> persisted = await Task.Run(() => services.McpSettings.GetSettingsAsync());
+            Result<McpServerSettings> persisted = await Task.Run(() => preview.GetSettingsAsync());
             if (!_main.IsCurrentLibraryContext(services, generation))
             {
                 return;

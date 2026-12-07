@@ -1,5 +1,5 @@
 using Avalonia.Controls;
-using Patchouli.Mcp;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.Views;
@@ -14,7 +14,7 @@ public sealed partial class PluginViewWindow : Window, IPluginViewWindow
     /// <summary>XAML-loader constructor; runtime instances are created with a session.</summary>
     public PluginViewWindow()
     {
-        Session = new PluginViewSession("design-time", new McpPluginViewInfo(
+        Session = new PluginViewSession("design-time", new DevicePluginViewInfo(
             "", "设计预览", "window", "patchouli://plugin/design-time/views/x", "", ""));
         InitializeComponent();
     }

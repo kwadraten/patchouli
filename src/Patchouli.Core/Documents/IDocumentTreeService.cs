@@ -60,6 +60,13 @@ public interface IDocumentTreeService
         PageId pageId,
         CancellationToken cancellationToken = default);
 
+    Task<Result<PageEditSession>> BeginPageEditAtRevisionAsync(DocumentInstanceId documentInstanceId, PageId pageId,
+        DocumentTreeRevisionId expectedRevision, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<PageEditSession>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Revision-guarded page edits are unavailable."));
+    }
+
     Task<Result<PageEditSession>> GetPageEditAsync(PageEditSessionId sessionId,
         CancellationToken cancellationToken = default)
     {
@@ -147,6 +154,14 @@ public interface IDocumentTreeEditor
         PageEditSessionId sessionId,
         InsertLeafCommand command,
         CancellationToken cancellationToken = default);
+
+    Task<Result<IReadOnlyList<DocumentBox>>> ReplaceWorkingBoxPayloadsAsync(PageEditSessionId sessionId,
+        IReadOnlyDictionary<DocumentBoxId, DocumentBoxPayload> replacements,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Result<IReadOnlyList<DocumentBox>>.Failure(AppErrorCodes.UnsupportedOperation,
+            "Atomic page leaf replacement is unavailable."));
+    }
 
     Task<Result> UpdateLeafAsync(
         PageEditSessionId sessionId,

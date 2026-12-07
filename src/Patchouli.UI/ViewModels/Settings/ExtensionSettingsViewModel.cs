@@ -23,7 +23,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 {
     private readonly MainWindowViewModel _main;
     private IExtensionManager? _manager;
-    private HostServices? _services;
+    private ExtensionSettingsAccess? _access;
     private ExtensionPackageSnapshot? _source;
     private Task _selectionLoadTask = Task.CompletedTask;
     private bool _settingSelection;
@@ -35,6 +35,13 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     private readonly Dictionary<string, Dictionary<string, string>> _pendingSources = new(StringComparer.Ordinal);
     private bool _loadingSource;
     private CancellationTokenSource? _loadCancellation;
+
+    private sealed record ExtensionSettingsAccess(
+        TranslationExtensionCatalog Catalog,
+        ExtensionManagedFileService Files,
+        ICredentialStore Credentials,
+        IAsyncDisposable? Lifetime,
+        Func<bool> IsCurrent);
 
     public ExtensionSettingsViewModel(MainWindowViewModel main)
     {
@@ -216,7 +223,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
     partial void OnSelectedExtensionChanged(ExtensionListItem? value)
     {
-        IsSourceReadOnly = value is null || _services is null || _services.TranslationExtensions.IsBuiltIn(value.Id);
+        IsSourceReadOnly = value is null || _access is null || _access.Catalog.IsBuiltIn(value.Id);
         Raise(nameof(EditorTitle));
         Raise(nameof(IsTranslation));
         Raise(nameof(IsStableTraditionalTranslation));
@@ -248,10 +255,10 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         Status = "正在读取所选扩展描述…";
 
         IExtensionManager? manager = _manager;
-        HostServices? services = _services;
-        _selectionLoadTask = manager is null || services is null
+        ExtensionSettingsAccess? access = _access;
+        _selectionLoadTask = manager is null || access is null
             ? Task.CompletedTask
-            : LoadSelectedAsync(value, version, manager, services, _loadCancellation.Token);
+            : LoadSelectedAsync(value, version, manager, access, _loadCancellation.Token);
         _selectionLoadTask.Observe(nameof(ExtensionSettingsViewModel), "load-extension");
     }
 
@@ -272,20 +279,19 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             _loadCancellation?.Dispose();
             _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             CancellationToken token = _loadCancellation.Token;
-            HostServices services = await _main.ServicesAsync();
-            int libraryGeneration = _main.LibraryGeneration;
+            ExtensionSettingsAccess access = GetSettingsAccess();
 
             if (loadGeneration != Volatile.Read(ref _loadGeneration) || token.IsCancellationRequested ||
-                !_main.IsCurrentLibraryContext(services, libraryGeneration))
+                !access.IsCurrent())
             {
                 return;
             }
 
-            _services = services;
-            IExtensionManager manager = services.TranslationExtensions.Manager;
+            TranslationExtensionCatalog catalog = access.Catalog;
+            IExtensionManager manager = catalog.Manager;
             _manager = manager;
             Result<IReadOnlyList<ProviderCredentialMetadata>> credentials =
-                await Task.Run(() => services.Credentials.ListAsync(token), token);
+                await Task.Run(() => access.Credentials.ListAsync(token), token);
             if (loadGeneration != Volatile.Read(ref _loadGeneration) || token.IsCancellationRequested)
             {
                 return;
@@ -302,18 +308,18 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 foreach (ExtensionGenerationInfo generation in manager.List().Where(item => item.IsActive))
                 {
                     ExtensionPackageSnapshot activeSource = await ReadDisplaySourceAsync(manager,
-                        services.TranslationExtensions.BundledPackageSnapshots, generation.Id, token);
+                        catalog.BundledPackageSnapshots, generation.Id, token);
                     token.ThrowIfCancellationRequested();
 
                     discovered.Add(CreateListItem(activeSource, generation.Fingerprint, true));
                 }
 
                 HashSet<string> listed = discovered.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
-                foreach (string id in services.TranslationExtensions.ListWorkingPackages()
+                foreach (string id in catalog.ListWorkingPackages()
                              .Where(id => !listed.Contains(id)))
                 {
                     ExtensionPackageSnapshot working = await ReadDisplaySourceAsync(manager,
-                        services.TranslationExtensions.BundledPackageSnapshots, id, token);
+                        catalog.BundledPackageSnapshots, id, token);
                     token.ThrowIfCancellationRequested();
 
                     discovered.Add(CreateListItem(working, working.Fingerprint, false));
@@ -321,7 +327,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
                 // Bundled packages that were never activated are still listed so their configuration and
                 // source can be inspected and repaired (a failed activation persists the editable source).
-                foreach (ExtensionPackageSnapshot bundled in services.TranslationExtensions.BundledPackageSnapshots)
+                foreach (ExtensionPackageSnapshot bundled in catalog.BundledPackageSnapshots)
                 {
                     if (listed.Contains(bundled.Id) || discovered.Any(item => item.Id == bundled.Id))
                     {
@@ -335,7 +341,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             }, token);
 
             if (loadGeneration != Volatile.Read(ref _loadGeneration) || token.IsCancellationRequested ||
-                !_main.IsCurrentLibraryContext(services, libraryGeneration))
+                !access.IsCurrent())
             {
                 return;
             }
@@ -360,7 +366,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             }
 
             long selectionVersion = Interlocked.Increment(ref _selectionVersion);
-            _selectionLoadTask = LoadSelectedAsync(SelectedExtension, selectionVersion, manager, services, token);
+            _selectionLoadTask = LoadSelectedAsync(SelectedExtension, selectionVersion, manager, access, token);
             _selectionLoadTask.Observe(nameof(ExtensionSettingsViewModel), "load-extension");
             await _selectionLoadTask;
         }
@@ -384,12 +390,36 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         }
     }
 
+    private ExtensionSettingsAccess GetSettingsAccess()
+    {
+        if (_access is { } existing && existing.IsCurrent())
+        {
+            return existing;
+        }
+
+        ((TranslationExtensionCatalog Catalog, ExtensionManagedFileService Files, ICredentialStore Credentials, IAsyncDisposable? Lifetime) settings,
+            Func<bool> isCurrent) = _main.GetDevicePluginSettings(HostServices.CreateDeviceExtensionSettings);
+        _access = new ExtensionSettingsAccess(settings.Catalog, settings.Files, settings.Credentials,
+            settings.Lifetime, isCurrent);
+        return _access;
+    }
+
+    private TranslationExtensionCatalog LoadedCatalog()
+    {
+        if (_access is { } access && access.IsCurrent())
+        {
+            return access.Catalog;
+        }
+
+        throw new InvalidOperationException("请重新加载扩展设置。");
+    }
+
     private async Task LoadSelectedAsync(ExtensionListItem? item, long version,
-        IExtensionManager manager, HostServices services, CancellationToken cancellationToken = default)
+        IExtensionManager manager, ExtensionSettingsAccess access, CancellationToken cancellationToken = default)
     {
         try
         {
-            await LoadSelectedCoreAsync(item, version, manager, services, cancellationToken);
+            await LoadSelectedCoreAsync(item, version, manager, access, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -415,30 +445,35 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     }
 
     private async Task LoadSelectedCoreAsync(ExtensionListItem? item, long version,
-        IExtensionManager manager, HostServices services, CancellationToken cancellationToken)
+        IExtensionManager manager, ExtensionSettingsAccess access, CancellationToken cancellationToken)
     {
-        if (item is null)
+        if (item is null || !access.IsCurrent())
         {
             return;
         }
 
-        int libraryGeneration = _main.LibraryGeneration;
-        LlmAppSettings legacyOcrSettings = _main.AppOptions.Llm;
+        Device.DeviceLlmSettings legacyOcrSettings = _main.DeviceSettingsOwner.PresentedSettings.Llm;
         (ExtensionPackageSnapshot source, ExtensionConfigSnapshot config,
-            ExtensionConfigurationDescription description) = await Task.Run(async () =>
-        {
-            ExtensionPackageSnapshot loaded = await ReadDisplaySourceAsync(manager,
-                services.TranslationExtensions.BundledPackageSnapshots, item.Id, cancellationToken);
-            ExtensionConfigSnapshot configured = await manager.ReadConfigAsync(item.Id, cancellationToken);
-            configured = await OcrMultimodalLegacySeed.EnsureSeededAsync(manager, item.Id, configured,
-                legacyOcrSettings, cancellationToken);
-            ExtensionConfigurationDescription described =
-                await services.TranslationExtensions.GetConfigurationDescriptionAsync(item.Id, cancellationToken);
-            return (loaded, configured, described);
-        }, cancellationToken);
+                ExtensionConfigurationDescription description, IReadOnlyDictionary<string, string> fieldValues) =
+            await Task.Run(async () =>
+            {
+                ExtensionPackageSnapshot loaded = await ReadDisplaySourceAsync(manager,
+                    access.Catalog.BundledPackageSnapshots, item.Id, cancellationToken);
+                ExtensionConfigSnapshot configured = await manager.ReadConfigAsync(item.Id, cancellationToken);
+                configured = await OcrMultimodalLegacySeed.EnsureSeededAsync(manager, item.Id, configured,
+                    legacyOcrSettings, () => _main.DeviceSettingsOwner.LlmOcrSelection(legacyOcrSettings),
+                    cancellationToken);
+                ExtensionConfigurationDescription described =
+                    await access.Catalog.GetConfigurationDescriptionAsync(item.Id, cancellationToken);
+                // Resolve declared path defaults without touching the network or overriding custom paths.
+                IReadOnlyDictionary<string, string> values = described.HasTrustedSchema && described.Fields.Count > 0
+                    ? access.Files.ResolveDefaults(item.Id, described.Fields, configured).Values
+                    : configured.Values;
+                return (loaded, configured, described, values);
+            }, cancellationToken);
         if (version != Volatile.Read(ref _selectionVersion)
-            || !ReferenceEquals(services, _services) || !ReferenceEquals(manager, _manager)
-            || !_main.IsCurrentLibraryContext(services, libraryGeneration))
+            || !ReferenceEquals(access, _access) || !ReferenceEquals(manager, _manager)
+            || !access.IsCurrent())
         {
             return;
         }
@@ -467,16 +502,6 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         ActiveFingerprintText = manager.List().FirstOrDefault(info => info.Id == item.Id && info.IsActive)?.Fingerprint
                                 ?? "无 Active generation";
         ConfigurationRevisionText = config.Revision.ToString(CultureInfo.InvariantCulture);
-
-        IReadOnlyDictionary<string, string> fieldValues = config.Values;
-        if (descriptors.Count > 0 && services.ExtensionFiles is { } managedFiles)
-        {
-            // Managed-path defaults are metadata/path resolution only — no directory creation or
-            // network — and explicit non-empty custom paths always win.
-            fieldValues = await Task.Run(
-                () => managedFiles.ResolveDefaults(item.Id, descriptors, config).Values,
-                cancellationToken);
-        }
 
         ApplyFields(descriptors, fieldValues);
 
@@ -542,6 +567,15 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     private void ApplyFields(IReadOnlyList<ConfigFieldDescriptor> descriptors,
         IReadOnlyDictionary<string, string> values, bool keepOnlyValidValues = false)
     {
+        Device.DeviceLlmSettings llm = _main.DeviceSettingsOwner.PresentedSettings.Llm;
+        string[] providerIds = llm.Providers.Select(provider => provider.ProviderId).ToArray();
+        Dictionary<string, IReadOnlyList<string>> providerModels = llm.Providers
+            .GroupBy(provider => provider.ProviderId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key,
+                group => (IReadOnlyList<string>)group.Select(provider => provider.Model)
+                    .Where(model => !string.IsNullOrWhiteSpace(model)).Distinct(StringComparer.Ordinal)
+                    .ToArray(),
+                StringComparer.Ordinal);
         Fields.Clear();
         foreach (ConfigFieldDescriptor field in descriptors)
         {
@@ -556,15 +590,8 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 value = field.DefaultValue ?? "";
             }
 
-            Fields.Add(new ExtensionConfigFieldViewModel(field, value,
-                _main.AppOptions.Llm.Providers.Select(provider => provider.ProviderId).ToArray(),
-                _credentialReferences,
-                _main.AppOptions.Llm.Providers.GroupBy(provider => provider.ProviderId, StringComparer.Ordinal)
-                    .ToDictionary(group => group.Key,
-                        group => (IReadOnlyList<string>)group.Select(provider => provider.Model)
-                            .Where(model => !string.IsNullOrWhiteSpace(model)).Distinct(StringComparer.Ordinal)
-                            .ToArray(),
-                        StringComparer.Ordinal)));
+            Fields.Add(new ExtensionConfigFieldViewModel(field, value, providerIds, _credentialReferences,
+                providerModels));
         }
     }
 
@@ -584,7 +611,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
     private async Task CheckAndSaveSourceAsync()
     {
-        if (_manager is null || _source is null || _services is null)
+        if (_manager is null || _source is null || _access is null)
         {
             LastError = "扩展尚未加载。";
             return;
@@ -593,7 +620,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         long version = Volatile.Read(ref _selectionVersion);
         ExtensionPackageSnapshot draft = Draft();
         IExtensionManager manager = _manager;
-        HostServices services = _services;
+        TranslationExtensionCatalog catalog = LoadedCatalog();
         ExtensionCheckResult check = await Task.Run(() => manager.CheckAsync(draft));
         if (version != Volatile.Read(ref _selectionVersion))
         {
@@ -615,7 +642,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        await Task.Run(() => services.TranslationExtensions.SaveDraftAsync(draft));
+        await Task.Run(() => catalog.SaveDraftAsync(draft));
         if (version != Volatile.Read(ref _selectionVersion))
         {
             return;
@@ -644,7 +671,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         if (_manager is not null && _source is not null)
         {
             long version = Volatile.Read(ref _selectionVersion);
-            IExtensionManager manager = _manager;
+            IExtensionManager manager = LoadedCatalog().Manager;
             ExtensionPackageSnapshot draft = Draft();
             ExtensionCheckResult check = await Task.Run(() => manager.CheckAsync(draft));
             if (version != Volatile.Read(ref _selectionVersion))
@@ -673,8 +700,8 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         long version = Volatile.Read(ref _selectionVersion);
         ExtensionPackageSnapshot draft = Draft();
-        HostServices services = await _main.ServicesAsync();
-        await Task.Run(() => services.TranslationExtensions.SaveDraftAsync(draft));
+        TranslationExtensionCatalog catalog = LoadedCatalog();
+        await Task.Run(() => catalog.SaveDraftAsync(draft));
         if (version != Volatile.Read(ref _selectionVersion))
         {
             return;
@@ -694,9 +721,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         long version = Volatile.Read(ref _selectionVersion);
         ExtensionPackageSnapshot draft = Draft();
-        HostServices services = await _main.ServicesAsync();
-        IExtensionManager manager = _manager;
-        ExtensionCheckResult result = await Task.Run(() => services.TranslationExtensions.ActivateAsync(draft));
+        TranslationExtensionCatalog catalog = LoadedCatalog();
+        IExtensionManager manager = catalog.Manager;
+        ExtensionCheckResult result = await Task.Run(() => catalog.ActivateAsync(draft));
         if (result.Succeeded)
         {
             await Task.Run(() => manager.SavePackageAsync(draft));
@@ -739,7 +766,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        IExtensionManager manager = _manager;
+        IExtensionManager manager = LoadedCatalog().Manager;
         string sourceId = _source.Id;
         long selectionVersion = _selectionVersion;
         long baselineRevision = _configRevision;
@@ -786,7 +813,8 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         }
 
         ExtensionPackageSnapshot copy;
-        IExtensionManager manager = _manager;
+        TranslationExtensionCatalog catalog = LoadedCatalog();
+        IExtensionManager manager = catalog.Manager;
         string sourceId = _source.Id;
         ExtensionPackageSnapshot draft = Draft();
         long selectionVersion = _selectionVersion;
@@ -820,8 +848,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
-        ExtensionCheckResult activated = await Task.Run(() => services.TranslationExtensions.ActivateAsync(copy));
+        ExtensionCheckResult activated = await Task.Run(() => catalog.ActivateAsync(copy));
         if (selectionVersion != _selectionVersion)
         {
             return;
@@ -840,13 +867,12 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
+        TranslationExtensionCatalog catalog = LoadedCatalog();
         string id = SelectedExtension.Id;
         string text = SampleText;
-        string language = _main.AppOptions.Llm.Translation.TargetLanguage;
+        string language = _main.DeviceSettingsOwner.PresentedSettings.Llm.Translation.TargetLanguage;
         long selectionVersion = _selectionVersion;
-        TranslationPageResult result =
-            await Task.Run(() => services.TranslationExtensions.TestAsync(id, text, language));
+        TranslationPageResult result = await Task.Run(() => catalog.TestAsync(id, text, language));
         if (selectionVersion != _selectionVersion)
         {
             return;
@@ -864,9 +890,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
+        TranslationExtensionCatalog catalog = LoadedCatalog();
         long selectionVersion = _selectionVersion;
-        bool cleared = await Task.Run(() => services.TranslationExtensions.ClearDerivedStateAsync(selected.Id));
+        bool cleared = await Task.Run(() => catalog.ClearDerivedStateAsync(selected.Id));
         if (selectionVersion != _selectionVersion)
         {
             return;
@@ -882,15 +908,14 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        HostServices services = await _main.ServicesAsync();
+        TranslationExtensionCatalog catalog = LoadedCatalog();
         ExtensionConfigSnapshot config = new(Fields.ToDictionary(field => field.Descriptor.Key, field => field.Value),
             _configRevision);
         ExtensionPackageSnapshot draft = Draft();
         string text = SampleText;
-        string language = _main.AppOptions.Llm.Translation.TargetLanguage;
+        string language = _main.DeviceSettingsOwner.PresentedSettings.Llm.Translation.TargetLanguage;
         long selectionVersion = _selectionVersion;
-        TranslationPageResult result = await Task.Run(() => services.TranslationExtensions.TestDraftAsync(draft, config,
-            text, language));
+        TranslationPageResult result = await Task.Run(() => catalog.TestDraftAsync(draft, config, text, language));
         if (selectionVersion != _selectionVersion)
         {
             return;
@@ -905,7 +930,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     {
         if (_manager is not null && SelectedExtension is { } selected)
         {
-            IExtensionManager manager = _manager;
+            IExtensionManager manager = LoadedCatalog().Manager;
             await Task.Run(() => manager.PromoteLastKnownGoodAsync(selected.Id));
             Status = "已将当前运行版本确认为可用恢复版本。";
         }
@@ -915,9 +940,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     {
         if (_manager is not null && SelectedExtension is { } selected)
         {
-            HostServices services = await _main.ServicesAsync();
+            TranslationExtensionCatalog catalog = LoadedCatalog();
             long selectionVersion = _selectionVersion;
-            bool restored = await Task.Run(() => services.TranslationExtensions.RollbackAsync(selected.Id));
+            bool restored = await Task.Run(() => catalog.RollbackAsync(selected.Id));
             if (selectionVersion != _selectionVersion)
             {
                 return;
@@ -969,9 +994,29 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             _loadCancellation?.Cancel();
             _loadCancellation?.Dispose();
             _loadCancellation = null;
+            if (_access?.Lifetime is { } lifetime)
+            {
+                DisposeSettingsAsync(_selectionLoadTask, lifetime).Observe(nameof(ExtensionSettingsViewModel),
+                    "dispose-device-extension-settings");
+            }
+
+            _access = null;
+            _manager = null;
         }
 
         base.Dispose(disposing);
+    }
+
+    private static async Task DisposeSettingsAsync(Task selectionLoad, IAsyncDisposable lifetime)
+    {
+        try
+        {
+            await selectionLoad.ConfigureAwait(false);
+        }
+        finally
+        {
+            await lifetime.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private void ShowDiagnostics(ExtensionCheckResult result)

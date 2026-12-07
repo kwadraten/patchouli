@@ -123,6 +123,7 @@ public sealed record McpToolError(
             McpErrorCode.Cancelled => "CANCELLED",
             McpErrorCode.ItemInTrash => "ITEM_IN_TRASH",
             McpErrorCode.ItemMerged => "ITEM_MERGED",
+            McpErrorCode.MissingPrecondition => "MISSING_PRECONDITION",
             _ => "UNKNOWN"
         };
     }
@@ -143,6 +144,7 @@ public sealed record McpToolError(
             McpErrorCode.Cancelled => "The request was cancelled.",
             McpErrorCode.ItemInTrash => "The requested item is in trash.",
             McpErrorCode.ItemMerged => "The requested item has been merged into another item.",
+            McpErrorCode.MissingPrecondition => "Fetch the item and supply its expected_updated_at timestamp.",
             _ => "The request failed."
         };
     }

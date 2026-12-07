@@ -25,12 +25,19 @@ public static class MoveTargetNamer
     /// <param name="rootFullPath">Normalized absolute target root path.</param>
     /// <param name="sourceIdentity">Identity of the source file (size + quick hash).</param>
     /// <param name="probeTarget">Returns the identity of an existing target candidate, or null.</param>
+    /// <param name="desiredFileName">
+    /// Issue #59 M3: the safe name the file should carry in the root — used instead of the
+    /// staged source's own (opaque) name. The caller validated it; null derives it from the
+    /// source path as before.
+    /// </param>
     public static async Task<MoveTargetPlan> PlanAsync(
         string sourceFullPath,
         string rootFullPath,
         MoveCandidateIdentity sourceIdentity,
         Func<string, Task<MoveCandidateIdentity?>> probeTarget,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? desiredFileName = null,
+        bool reuseVerifiedCandidate = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceFullPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(rootFullPath);
@@ -44,7 +51,9 @@ public static class MoveTargetNamer
             return new MoveTargetPlan(sourceFullPath, false);
         }
 
-        string fileName = Path.GetFileName(sourceFullPath);
+        string fileName = string.IsNullOrWhiteSpace(desiredFileName)
+            ? Path.GetFileName(sourceFullPath)
+            : desiredFileName;
         string stem = Path.GetFileNameWithoutExtension(fileName);
         string extension = Path.GetExtension(fileName);
 
@@ -62,8 +71,9 @@ public static class MoveTargetNamer
             if (existing.SizeBytes == sourceIdentity.SizeBytes &&
                 string.Equals(existing.QuickHash, sourceIdentity.QuickHash, StringComparison.Ordinal))
             {
-                // Identical content already occupies this name; nothing to move.
-                return new MoveTargetPlan(sourceFullPath, false);
+                // Ordinary imports retain their original source. Forced-managed uploads opt in
+                // only when BOTH identities carry full-content hashes, never quick hashes.
+                return new MoveTargetPlan(reuseVerifiedCandidate ? candidate : sourceFullPath, false);
             }
             // Same name, different content: keep looking for a free deterministic name.
         }

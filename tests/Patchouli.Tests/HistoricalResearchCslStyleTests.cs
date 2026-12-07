@@ -3,6 +3,7 @@ using FluentAssertions;
 using Fsharp.Citeproc;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
+using Patchouli.Core.Bibliography;
 using Patchouli.Core.Csl;
 using Patchouli.Core.Results;
 using Patchouli.Infrastructure.Csl;
@@ -364,6 +365,44 @@ public sealed class HistoricalResearchCslStyleTests
     }
 
     [Fact]
+    public void Japanese_editor_only_books_preserve_names_in_first_and_subsequent_citations()
+    {
+        object payload = new
+        {
+            style = BuiltInCslStyles.GetContent(BuiltInCslStyles.HistoricalResearchId),
+            items = new[]
+            {
+                Item("book", "近世武家官位の研究", "ja", Literals("editor", "橋本政宣"),
+                    ("publisher-place", "東京"), ("publisher", "続群書類従完成会"), ("issued", Date(1999)))
+            },
+            citations = new[]
+            {
+                new[] { new { id = "item", locator = "10", label = "page" } },
+                new[] { new { id = "item", locator = "20", label = "page" } }
+            },
+            format = "plain-text"
+        };
+
+        FSharpResult<string, FSharpList<CiteprocError>> result =
+            Citeproc.renderJson(JsonSerializer.Serialize(payload));
+
+        result.IsError.Should().BeFalse();
+        using JsonDocument document = JsonDocument.Parse(result.ResultValue);
+        JsonElement citations = document.RootElement.GetProperty("citations");
+        citations[0].GetString().Should()
+            .Be("橋本政宣編：『近世武家官位の研究』、東京：続群書類従完成会、1999年、第10頁。");
+        citations[1].GetString().Should().Be("橋本政宣編：『近世武家官位の研究』、第20頁。");
+    }
+
+    [Fact]
+    public void Japanese_book_authors_take_precedence_over_editors()
+    {
+        Render(Item("book", "著者のいる本", "ja", Names("author", ("松方", "冬子")),
+                Literals("editor", "橋本政宣")))
+            .Should().Be("松方冬子：『著者のいる本』。");
+    }
+
+    [Fact]
     public void Japanese_multiple_contributors_use_hoka()
     {
         Render(Item("chapter", "東アジアの社会と儒教", "ja", Literals("author", "伊藤亜人"),
@@ -423,6 +462,84 @@ public sealed class HistoricalResearchCslStyleTests
             .And.Contain("Peter Brooks, Troubling Confessions")
             .And.Contain("小野五郎：『現代日本の産業政策』");
         result.Value.RenderedHtml.Should().Contain("<i>Troubling Confessions</i>");
+    }
+
+    public static IEnumerable<object[]> SupportedContributorCases()
+    {
+        foreach (string language in new[] { "zh", "ja", "en" })
+            // Holder is advertised in Core but is not accepted by the current database or citeproc engine.
+        foreach (string role in ItemCreatorRoles.Supported.Where(role => role != ItemCreatorRoles.Holder))
+        foreach (bool literal in new[] { true, false })
+        {
+            yield return [language, role, literal];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(SupportedContributorCases))]
+    public void Every_supported_role_remains_visible_without_becoming_an_author(
+        string language, string role, bool literal)
+    {
+        Dictionary<string, object?> item = Item("book", "Role Test", language,
+            literal ? Literals(role, "松方冬子") : Names(role, ("松方", "冬子")));
+        string citation = Render(item);
+        citation.Should().Contain("松方冬子").And.NotContain("冬子松方").And.NotContain("冬子 松方");
+        if (role is "container-author" or "recipient" or "original-author" or "reviewed-author" or "holder")
+        {
+            citation.Should().NotStartWith("松方冬子");
+            citation.Should().Contain(language == "en" ? "(" : "（");
+        }
+
+        Result<FsharpCiteprocRenderResponse> bibliography = new FsharpCiteprocProcessor().Render(
+            new FsharpCiteprocRenderRequest(BuiltInCslStyles.HistoricalResearchId,
+                BuiltInCslStyles.GetContent(BuiltInCslStyles.HistoricalResearchId), null,
+                CslSettings.DefaultLanguageLocaleMappings, [item]));
+        bibliography.IsSuccess.Should().BeTrue(bibliography.ErrorMessage);
+        bibliography.Value.RenderedText.Should().Contain("松方冬子");
+        bibliography.Value.RenderedHtml.Should().Contain("松方冬子");
+    }
+
+    [Theory]
+    [InlineData("periodical")]
+    [InlineData("webpage")]
+    [InlineData("thesis")]
+    public void Japanese_non_book_editor_only_records_keep_the_editor(string type)
+    {
+        Render(Item(type, "編者のいる資料", "ja", Literals("editor", "松方冬子")))
+            .Should().StartWith("松方冬子編：");
+    }
+
+    [Fact]
+    public void Chinese_conference_without_a_container_keeps_related_container_authors()
+    {
+        Render(Item("paper-conference", "会议论文", "zh", Literals("container-author", "松方冬子")))
+            .Should().Contain("松方冬子（文集作者）").And.NotStartWith("松方冬子");
+    }
+
+    [Theory]
+    [InlineData("zh", "收件人")]
+    [InlineData("ja", "受取人")]
+    [InlineData("en", "recipient")]
+    public void Correspondence_keeps_author_and_recipient_distinct(string language, string recipientLabel)
+    {
+        string citation = Render(Item("personal_communication", "Letter", language,
+            Literals("author", "松方冬子"), Literals("recipient", "橋本政宣")));
+        citation.Should().StartWith("松方冬子").And.Contain("橋本政宣").And.Contain(recipientLabel);
+    }
+
+    [Theory]
+    [InlineData("zh")]
+    [InlineData("ja")]
+    [InlineData("en")]
+    public void Multiple_secondary_roles_are_not_lost_or_duplicated(string language)
+    {
+        string citation = Render(Item("book", "Role Test", language, Literals("author", "松方冬子"),
+            Literals("host", "司会者甲"), Literals("producer", "制作者乙"),
+            Literals("director", "監督丙"), Literals("composer", "作曲者丁"), Literals("translator", "翻訳者戊")));
+        foreach (string name in new[] { "松方冬子", "司会者甲", "制作者乙", "監督丙", "作曲者丁", "翻訳者戊" })
+        {
+            citation.Split(name, StringSplitOptions.None).Should().HaveCount(2);
+        }
     }
 
     private static string Render(Dictionary<string, object?> item, string? locator = null)

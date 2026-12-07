@@ -9,6 +9,7 @@ using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Llm;
 using Patchouli.UI;
+using Patchouli.UI.Device;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Settings;
 using Patchouli.UI.Views;
@@ -340,6 +341,21 @@ public sealed class LlmSettingsViewModelTests : IDisposable
                 "cached agent clients resolve credentials again when the snapshot changes");
             services.LlmSettings.Should().Be(original);
             vm.AppOptions.Llm.Should().BeSameAs(original);
+
+            // The credential notification is not a settings commit: a later commit of another
+            // category must not republish it.
+            LlmAppSettings afterCredential = services.LlmSettings;
+            await vm.UpdateAppOptionsAsync(
+                vm.AppOptions with { Ui = vm.AppOptions.Ui with { PaletteId = "credential-no-echo" } }, "Ui");
+            services.LlmSettings.Should().BeSameAs(afterCredential,
+                "only the Llm category commit or a credential notification replaces the runtime snapshot");
+
+            // The real producer's host observes the presentation owner through the store contract;
+            // closing the MainWindow detaches it, so the owner can no longer reach the host.
+            await vm.ShutdownAsync();
+            vm.DeviceSettingsOwner.NotifyLlmCredentialsChanged();
+            services.LlmSettings.Should().BeSameAs(afterCredential,
+                "host shutdown unsubscribes the observed settings store");
         }
         finally
         {
@@ -506,8 +522,10 @@ public sealed class LlmSettingsViewModelTests : IDisposable
         LlmProviderSettingsRowViewModel row =
             section.VisibleProviders.Single(item => item.ProviderId == "openai-subscription");
         row.IsSubscription.Should().BeTrue();
-        row.AuthenticationOptions.Should().ContainSingle().Which.ProviderId.Should()
-            .Be(LlmAuthenticationModes.Subscription);
+        row.SupportsSubscription.Should().BeTrue();
+        LlmSelectionOption authentication = row.AuthenticationOptions.Should().ContainSingle().Which;
+        authentication.ProviderId.Should().Be(LlmAuthenticationModes.Subscription);
+        authentication.DisplayName.Should().Be(LlmSubscriptionCatalog.Find(row.ProviderId)!.DisplayName);
         await row.LoginSubscriptionCommand.ExecuteAsync();
         browserOpened.Should().BeTrue();
         row.Model.Should().Be("subscription-model-a");
@@ -526,7 +544,7 @@ public sealed class LlmSettingsViewModelTests : IDisposable
         File.ReadAllText(_settings.Path).Should().NotContain("subscription-access").And
             .NotContain("subscription-refresh");
 
-        service.Models = [new LlmSubscriptionModel("new-upstream-model", "New", true)];
+        service.Models = [new DeviceLlmSubscriptionModel("new-upstream-model", true)];
         await row.RefreshSubscriptionModelsCommand.ExecuteAsync();
         row.SubscriptionModels.Should().Equal("new-upstream-model");
         section.ChatModel.Should().Be("new-upstream-model");
@@ -627,17 +645,17 @@ public sealed class LlmSettingsViewModelTests : IDisposable
         }
     }
 
-    private sealed class FakeSubscriptionService(RecordingCredentialStore store) : ILlmSubscriptionService
+    private sealed class FakeSubscriptionService(RecordingCredentialStore store) : IDeviceLlmSubscription
     {
         private bool _signedIn;
         public bool DelayLogin { get; init; }
         public TaskCompletionSource LoginStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public IReadOnlyList<LlmSubscriptionModel> Models { get; set; } = [new("subscription-model-a", "A", true)];
+        public IReadOnlyList<DeviceLlmSubscriptionModel> Models { get; set; } = [new("subscription-model-a", true)];
 
-        public Task<LlmSubscriptionAccount?> GetAccountAsync(string providerId,
+        public Task<DeviceLlmSubscriptionAccount?> GetAccountAsync(string providerId,
             CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(_signedIn ? new LlmSubscriptionAccount("test@example.com", "pro") : null);
+            return Task.FromResult(_signedIn ? new DeviceLlmSubscriptionAccount("test@example.com", "pro") : null);
         }
 
         public async Task LoginAsync(string providerId, Action<Uri> openBrowser,
@@ -657,7 +675,7 @@ public sealed class LlmSettingsViewModelTests : IDisposable
             _signedIn = true;
         }
 
-        public Task<IReadOnlyList<LlmSubscriptionModel>> ListModelsAsync(string providerId,
+        public Task<IReadOnlyList<DeviceLlmSubscriptionModel>> ListModelsAsync(string providerId,
             CancellationToken cancellationToken = default)
         {
             return Task.FromResult(Models);

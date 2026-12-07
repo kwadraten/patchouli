@@ -1,3 +1,4 @@
+using Patchouli.Core.Capture;
 using Patchouli.Core.Diagnostics;
 using Patchouli.Core.Library;
 using Patchouli.Core.Mcp;
@@ -8,6 +9,9 @@ using Patchouli.Host.Import;
 using Patchouli.Host.Lifecycle;
 using Patchouli.Host.Mcp;
 using Patchouli.Host.Watching;
+using Patchouli.Host.ZoteroConnector;
+using Patchouli.Host.UseCases;
+using Patchouli.UseCases;
 using Patchouli.Infrastructure.Migrations;
 using Patchouli.UI;
 
@@ -25,25 +29,36 @@ namespace Patchouli.Host.Composition;
 /// </summary>
 public sealed class LibrarySession
     : ILibrarySession<HostServices, McpServerHost, CitationInteropHost,
-        FileSearchRootWatcherService, LibraryImportOrchestrator>
+        FileSearchRootWatcherService, LibraryImportOrchestrator>, ILibrarySessionHandle
 {
     private static readonly Action<Exception, string, string?> FallbackReport =
         static (exception, boundary, operation) =>
             System.Diagnostics.Trace.WriteLine(
                 $"Patchouli unexpected error at {boundary}/{operation}: {exception}");
 
+    private readonly LocalLibraryUseCases _useCases;
+    private readonly LibraryDeviceRuntime? _deviceRuntime;
+    internal ICitationDesktopBridge CitationBridge { get; }
     private readonly RuntimeHostLease? _lease;
     private readonly LibraryRevisionMonitor _monitor;
     private readonly Action<Exception, string, string?> _reportUnexpected;
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
 
-    private LibrarySession(HostServices services, RuntimeHostLease? lease, McpServerHost mcp,
+    private int
+        _endMode; // First close intent wins: 1 switch/abandon, 2 application shutdown (preserve durable manual drafts).
+
+    private LibrarySession(HostServices services, LocalLibraryUseCases useCases, RuntimeHostLease? lease,
+        McpServerHost mcp,
         CitationInteropHost citation, FileSearchRootWatcherService? watcher,
         LibraryImportOrchestrator? orchestrator, LibraryRevisionMonitor monitor,
-        Action<Exception, string, string?> reportUnexpected)
+        Action<Exception, string, string?> reportUnexpected, ICitationDesktopBridge bridge,
+        LibraryDeviceRuntime? deviceRuntime = null)
     {
+        _deviceRuntime = deviceRuntime;
+        CitationBridge = bridge;
         Services = services;
+        _useCases = useCases;
         _lease = lease;
         Mcp = mcp;
         CitationInterop = citation;
@@ -56,7 +71,10 @@ public sealed class LibrarySession
         Mcp.StatusChanged += OnOwnMcpStatusChanged;
     }
 
-    /// <summary>The opened composition root.</summary>
+    /// <summary>The typed contract for migrated surfaces; no implementation graph or transport.</summary>
+    public ILibraryUseCases UseCases => _useCases;
+
+    /// <summary>The opened composition root (legacy, unmigrated surfaces only).</summary>
     public HostServices Services { get; }
 
     /// <summary>The per-Library MCP server host (created by the session; start is explicit).</summary>
@@ -96,8 +114,20 @@ public sealed class LibrarySession
     /// open boundaries (lease, before/after composition) because <see cref="HostServices.CreateAsync"/>
     /// takes no token.
     /// </summary>
-    public static async Task<LibrarySession> OpenAsync(LibrarySessionOpenRequest request,
+    public static Task<LibrarySession> OpenAsync(LibrarySessionOpenRequest request,
         CancellationToken cancellationToken = default)
+    {
+        return OpenCoreAsync(request, null, cancellationToken);
+    }
+
+    internal static Task<LibrarySession> OpenForDeviceAsync(LibrarySessionOpenRequest request,
+        LibraryDeviceRuntime runtime, CancellationToken cancellationToken)
+    {
+        return OpenCoreAsync(request, runtime, cancellationToken);
+    }
+
+    private static async Task<LibrarySession> OpenCoreAsync(LibrarySessionOpenRequest request,
+        LibraryDeviceRuntime? deviceRuntime, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.CreateWatcherAndOrchestrator && request.WatcherLogger is null)
@@ -125,6 +155,7 @@ public sealed class LibrarySession
         HostServices? services = null;
         McpServerHost? mcp = null;
         CitationInteropHost? citation = null;
+        LocalLibraryUseCases? useCases = null;
         FileSearchRootWatcherService? watcher = null;
         try
         {
@@ -149,14 +180,38 @@ public sealed class LibrarySession
                     nameof(request.Infrastructure))).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
-            mcp = new McpServerHost(services.CreateMcpServerHostDependencies(), report);
             ICitationDesktopBridge bridge = request.CitationBridgeFactory is { } bridgeFactory
                 ? CastRequestField<ICitationDesktopBridge>(bridgeFactory(services),
                       $"{nameof(request.CitationBridgeFactory)} result")
                   ?? throw new ArgumentNullException(nameof(request.CitationBridgeFactory),
                       "The citation bridge factory returned null.")
                 : new UnavailableCitationDesktopBridge();
-            citation = new CitationInteropHost(services, bridge, report);
+            // The capture target is the local UI selection when the device-local bridge offers one;
+            // headless sessions capture into the Library root.
+            useCases = new LocalLibraryUseCases(services, bridge as IWebCaptureTargetProvider);
+            mcp = deviceRuntime?.Mcp ?? new McpServerHost(
+                services.CreateMcpServerHostDependencies(useCases.Citations, useCases.Import, useCases.Catalog,
+                    useCases.Browse, useCases.ItemRead, useCases.DocumentPageRead, useCases.ItemWrite,
+                    useCases.DocumentMapRead, useCases.TranslationRead, useCases.StyleRead,
+                    useCases.LibraryAggregateRead, useCases.PageContent, useCases.LegacyBibRead),
+                report);
+            if (deviceRuntime is not null)
+            {
+                citation = deviceRuntime.CitationInterop;
+            }
+            else
+            {
+                // Standalone compatibility path owns its listeners; the device path stages uploads
+                // once in LibraryDeviceRuntime, independently of the Library being served.
+                IAppPaths? appPaths = CastRequestField<IAppPaths>(request.AppPaths, nameof(request.AppPaths));
+                string stagingDirectory = Path.Combine(
+                    appPaths?.Resolve().DataDirectory ?? Path.Combine(Path.GetTempPath(), "patchouli"),
+                    "connector-uploads");
+                UploadStagingService uploads = new(stagingDirectory,
+                    ZoteroConnectorRequestHandler.MaxAttachmentBodyBytes,
+                    reportCleanupFailure: exception => report(exception, "connector-uploads", "cleanup"));
+                citation = new CitationInteropHost(useCases, bridge, report, uploads);
+            }
 
             LibraryImportOrchestrator? orchestrator = null;
             if (request.CreateWatcherAndOrchestrator)
@@ -169,15 +224,21 @@ public sealed class LibrarySession
                         nameof(request.BiblatexImportPrompt)));
             }
 
-            return new LibrarySession(services, lease, mcp, citation, watcher, orchestrator,
-                services.LibraryRevisionMonitor, report);
+            return new LibrarySession(services, useCases, lease, mcp, citation, watcher, orchestrator,
+                services.LibraryRevisionMonitor, report, bridge, deviceRuntime);
         }
         catch
         {
             // A failed or cancelled open must not leak the lease or half-started services:
             // the same teardown routine as disposal runs before the exception propagates.
-            await TeardownComponentsAsync("open-failed", report, mcp, watcher,
-                services?.LibraryRevisionMonitor, services, citation, lease).ConfigureAwait(false);
+            if (useCases is not null)
+            {
+                await useCases.StopAdmissionAndDrainAsync().ConfigureAwait(false);
+            }
+
+            await TeardownComponentsAsync("open-failed", report, deviceRuntime is null ? mcp : null, watcher,
+                    services?.LibraryRevisionMonitor, services, deviceRuntime is null ? citation : null, lease)
+                .ConfigureAwait(false);
             throw;
         }
     }
@@ -186,6 +247,11 @@ public sealed class LibrarySession
     public async Task<bool> StartMcpFromPersistedSettingsAsync(bool allowEphemeralFallback,
         CancellationToken cancellationToken = default)
     {
+        if (Mcp.IsRunning)
+        {
+            return true;
+        }
+
         await Mcp.StartAsync(cancellationToken).ConfigureAwait(false);
         if (!Mcp.IsRunning && allowEphemeralFallback)
         {
@@ -257,8 +323,26 @@ public sealed class LibrarySession
     /// step failure can skip the release; collected failures are reported afterwards
     /// through the same unexpected-exception path as the rest of the session.
     /// </summary>
+    public ValueTask ShutdownPreservingManualDraftsAsync()
+    {
+        Interlocked.CompareExchange(ref _endMode, 2, 0);
+        return BeginDisposal();
+    }
+
     public ValueTask DisposeAsync()
     {
+        Interlocked.CompareExchange(ref _endMode, 1, 0);
+        return BeginDisposal();
+    }
+
+    private ValueTask BeginDisposal()
+    {
+        return _deviceRuntime is null ? DisposeResourcesAsync() : new ValueTask(_deviceRuntime.CloseSessionAsync(this));
+    }
+
+    internal ValueTask DisposeResourcesAsync(bool preserveManualDrafts = false)
+    {
+        Interlocked.CompareExchange(ref _endMode, preserveManualDrafts ? 2 : 1, 0);
         lock (_disposeGate)
         {
             _disposeTask ??= DisposeCoreAsync();
@@ -271,8 +355,19 @@ public sealed class LibrarySession
         // Stop reacting to MCP status first: a restart mid-teardown must not re-stamp the
         // health identity while the listener is being torn down.
         Mcp.StatusChanged -= OnOwnMcpStatusChanged;
-        await TeardownComponentsAsync("dispose", _reportUnexpected, Mcp, Watcher, _monitor,
-            Services, CitationInterop, _lease).ConfigureAwait(false);
+        // Closing a Library first rejects new use-case calls and drains the real work,
+        // including callers that bypass the HTTP adapters. Services remain alive until drained.
+        try
+        {
+            await _useCases.StopAdmissionAndDrainAsync(Volatile.Read(ref _endMode) == 2).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Even a reported orphan-cleanup failure cannot strand the runtime/Library lease.
+            await TeardownComponentsAsync("dispose", _reportUnexpected, _deviceRuntime is null ? Mcp : null, Watcher,
+                _monitor,
+                Services, _deviceRuntime is null ? CitationInterop : null, _lease).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

@@ -13,7 +13,8 @@ using Patchouli.Infrastructure.Database;
 
 namespace Patchouli.Infrastructure.Documents;
 
-public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEditor, ITransactionalDocumentTreeService
+public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumentTreeEditor,
+    ITransactionalDocumentTreeService, IPageEditExpectationProvider
 {
     private const int StoredTreeValidationBatchSize = 500;
 
@@ -205,10 +206,20 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
         }, cancellationToken);
     }
 
-    public async Task<Result<PageEditSession>> BeginPageEditAsync(
-        DocumentInstanceId documentInstanceId,
-        PageId pageId,
+    public Task<Result<PageEditSession>> BeginPageEditAsync(DocumentInstanceId documentInstanceId, PageId pageId,
         CancellationToken cancellationToken = default)
+    {
+        return BeginPageEditCoreAsync(documentInstanceId, pageId, null, cancellationToken);
+    }
+
+    public Task<Result<PageEditSession>> BeginPageEditAtRevisionAsync(DocumentInstanceId documentInstanceId,
+        PageId pageId, DocumentTreeRevisionId expectedRevision, CancellationToken cancellationToken = default)
+    {
+        return BeginPageEditCoreAsync(documentInstanceId, pageId, expectedRevision, cancellationToken);
+    }
+
+    private async Task<Result<PageEditSession>> BeginPageEditCoreAsync(DocumentInstanceId documentInstanceId,
+        PageId pageId, DocumentTreeRevisionId? expectedRevision, CancellationToken cancellationToken)
     {
         return await InTransactionAsync(async (connection, transaction) =>
         {
@@ -235,6 +246,12 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
 
             DocumentTreeRevisionRow? current = await GetCurrentRevisionRowAsync(
                 connection, transaction, documentInstanceId, pageId);
+            if (expectedRevision is { } expected && current?.TreeRevisionId != expected.ToString())
+            {
+                return Result<PageEditSession>.Failure(AppErrorCodes.Conflict,
+                    "The current page revision changed. Fetch the page again before replacing box payloads.");
+            }
+
             PageEditSessionId sessionId = PageEditSessionId.New();
             DocumentTreeRevision working = NewRevision(
                 documentInstanceId,
@@ -780,89 +797,11 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
 
             DocumentTreeRevisionId currentRevisionId = DocumentTreeRevisionId.Parse(current.TreeRevisionId);
             DocumentBox[] existingBoxes = await GetBoxesAsync(connection, transaction, currentRevisionId);
-            Dictionary<DocumentBoxId, DocumentBox> boxesById = existingBoxes.ToDictionary(box => box.BoxId);
-            HashSet<DocumentBoxId> nonLeafBoxIds = existingBoxes
-                .Where(box => box.ParentBoxId is not null)
-                .Select(box => box.ParentBoxId!.Value)
-                .ToHashSet();
-            foreach ((DocumentBoxId boxId, DocumentBoxPayload payload) in replacements)
+            Result<IReadOnlyList<DocumentBox>> edited = ApplyBoxPayloadReplacements(existingBoxes, replacements);
+            if (edited.IsFailure)
             {
-                if (!boxesById.TryGetValue(boxId, out DocumentBox? box))
-                {
-                    return Result<DocumentTreeRevision>.Failure(AppErrorCodes.NotFound,
-                        $"Box '{boxId}' does not belong to the current page revision.",
-                        details: BoxContentDetails(boxId, "The box does not belong to the current page revision."));
-                }
-
-                if (box.BoxType == DocumentBoxType.LogicalPage || nonLeafBoxIds.Contains(boxId))
-                {
-                    return Result<DocumentTreeRevision>.Failure(AppErrorCodes.ValidationFailed,
-                        "Only leaf boxes accept payload replacements.",
-                        details: BoxContentDetails(boxId, "Only leaf boxes accept payload replacements."));
-                }
-
-                if (payload is null)
-                {
-                    return Result<DocumentTreeRevision>.Failure(AppErrorCodes.ValidationFailed,
-                        $"Box '{boxId}' requires a typed payload.",
-                        details: BoxContentDetails(boxId, "A typed payload is required."));
-                }
-
-                string effectiveType = box.BoxType;
-                if (!(box.SubType == DocumentBoxType.Algorithm && payload is AlgorithmBoxPayload) &&
-                    !HasExpectedPayloadType(effectiveType, payload))
-                {
-                    string message = $"Box '{boxId}' requires a {PayloadName(effectiveType)} payload.";
-                    return Result<DocumentTreeRevision>.Failure(AppErrorCodes.ValidationFailed, message,
-                        details: BoxContentDetails(boxId, message));
-                }
-
-                if (box.Payload is TableBoxPayload originalTable && payload is TableBoxPayload editedTable &&
-                    (TableContentAdapter.TryGetHtml(originalTable, out _) ||
-                     TableContentAdapter.IsHtml(originalTable)) &&
-                    !TableContentAdapter.IsHtml(editedTable))
-                {
-                    return Result<DocumentTreeRevision>.Failure(AppErrorCodes.ValidationFailed,
-                        "A table with authoritative or recoverable HTML must be saved as validated HTML.",
-                        details: BoxContentDetails(boxId,
-                            "A table with authoritative or recoverable HTML must be saved as validated HTML."));
-                }
-
-                DocumentBoxPayload replacement = (box.Payload, payload) switch
-                {
-                    (EquationBoxPayload original, EquationBoxPayload edited) => edited with
-                    {
-                        HasImage = original.HasImage
-                    },
-                    (TableBoxPayload original, TableBoxPayload edited) => TableContentAdapter.IsHtml(edited)
-                        ? edited
-                        : edited with
-                        {
-                            Html = original.Html,
-                            ContentFormat = TableContentFormat.LegacyMarkdown,
-                            ContentFormatVersion = 0
-                        },
-                    (MediaBoxPayload original, MediaBoxPayload edited) => edited with { AssetId = original.AssetId },
-                    _ => payload
-                };
-                Result payloadValidation = _markdownEngine.ValidateLeaf(effectiveType, replacement);
-                if (payloadValidation.IsFailure)
-                {
-                    return Result<DocumentTreeRevision>.Failure(payloadValidation.ErrorCode!,
-                        payloadValidation.ErrorMessage!, payloadValidation.Conflicts,
-                        BoxContentDetails(boxId, payloadValidation.ErrorMessage!));
-                }
-
-                boxesById[boxId] = box with
-                {
-                    Payload = replacement with { Annotations = box.Payload?.Annotations },
-                    // 与 UpdateLeaf 相同：旧版接续框被写入自己的文字后解除兼容状态。
-                    ContinuationState =
-                    box.ContinuationState == DocumentContinuationState.LegacyUnrecovered &&
-                    HasPayloadContent(replacement)
-                        ? null
-                        : box.ContinuationState
-                };
+                return Result<DocumentTreeRevision>.Failure(edited.ErrorCode!, edited.ErrorMessage!, edited.Conflicts,
+                    edited.Details);
             }
 
             DocumentTreeRevision working = NewRevision(
@@ -873,11 +812,8 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
                 DocumentTreeRevisionStatus.Working,
                 false,
                 null);
-            DocumentBox[] clonedBoxes = existingBoxes.Select(box =>
-            {
-                DocumentBox changed = boxesById[box.BoxId];
-                return changed with { TreeRevisionId = working.TreeRevisionId };
-            }).ToArray();
+            DocumentBox[] clonedBoxes = edited.Value.Select(box => box with { TreeRevisionId = working.TreeRevisionId })
+                .ToArray();
 
             Result validation = _validator.Validate(working, clonedBoxes);
             if (validation.IsFailure)
@@ -994,6 +930,12 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
 
             DocumentTreeRevision working = row.ToRevision();
             DocumentBox[] boxes = await GetBoxesAsync(connection, transaction, working.TreeRevisionId);
+            if (IsStaleExpectedDraft(sessionId, working, boxes))
+            {
+                return Result<DocumentTreeRevision>.Failure(PageEditConcurrencyErrors.StaleDraft,
+                    "The page draft changed after it was read. Reload before editing or saving.");
+            }
+
             DocumentTreeRevisionRow? current = await GetCurrentRevisionRowAsync(connection, transaction,
                 working.DocumentInstanceId, working.PageId);
             if (current?.TreeRevisionId != working.ParentTreeRevisionId?.ToString())
@@ -1104,6 +1046,18 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
             if (row is null)
             {
                 return Result<DocumentTreeRevision>.Failure(AppErrorCodes.NotFound, "Page edit session was not found.");
+            }
+
+            // An explicit expected-draft scope makes MCP orphan cleanup conditional; ordinary user Discard has no scope.
+            if (_draftExpectation.Value is not null)
+            {
+                DocumentBox[] currentBoxes = await GetBoxesAsync(connection, transaction,
+                    DocumentTreeRevisionId.Parse(row.TreeRevisionId));
+                if (IsStaleExpectedDraft(sessionId, row.ToRevision(), currentBoxes))
+                {
+                    return Result<DocumentTreeRevision>.Failure(PageEditConcurrencyErrors.StaleDraft,
+                        "The page draft was superseded; it was not discarded.");
+                }
             }
 
             await connection.ExecuteAsync(
@@ -1476,6 +1430,12 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
             List<DocumentBox> boxes = (await GetBoxesAsync(connection, transaction, revision.TreeRevisionId))
                 .ToList();
             DocumentBox[] originalBoxes = boxes.ToArray();
+            if (IsStaleExpectedDraft(sessionId, revision, boxes))
+            {
+                return Result<DocumentBox>.Failure(PageEditConcurrencyErrors.StaleDraft,
+                    "The page draft changed after it was read. Reload before editing or saving.");
+            }
+
             int index = boxes.FindIndex(box => box.BoxId == boxId);
             if (index < 0)
             {
@@ -1570,6 +1530,7 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
             }
 
             await ApplyWorkingBoxChangesAsync(connection, transaction, revision.TreeRevisionId, originalBoxes, boxes);
+            CaptureExpectedDraftWrite(sessionId, boxes);
             _compiledMarkdownCache?.Invalidate(revision.TreeRevisionId);
             return Result<DocumentBox>.Success(boxes[index]);
         }, cancellationToken);
@@ -1950,6 +1911,12 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
             DocumentTreeRevision revision = row.ToRevision();
             List<DocumentBox> boxes = (await GetBoxesAsync(connection, transaction, revision.TreeRevisionId)).ToList();
             DocumentBox[] originalBoxes = boxes.ToArray();
+            if (IsStaleExpectedDraft(sessionId, revision, boxes))
+            {
+                return Result<T>.Failure(PageEditConcurrencyErrors.StaleDraft,
+                    "The page draft changed after it was read. Reload before editing or saving.");
+            }
+
             if (guard is not null)
             {
                 string? guardError = await guard(connection, transaction, revision, boxes);
@@ -1962,7 +1929,8 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
             Mutation<T> mutation = mutate(revision, boxes);
             if (!mutation.IsSuccess)
             {
-                return Result<T>.Failure(AppErrorCodes.ValidationFailed, mutation.ErrorMessage!);
+                return Result<T>.Failure(mutation.ErrorCode ?? AppErrorCodes.ValidationFailed, mutation.ErrorMessage!,
+                    details: mutation.Details);
             }
 
             Result validation = _validator.Validate(revision, boxes);
@@ -1972,6 +1940,7 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
             }
 
             await ApplyWorkingBoxChangesAsync(connection, transaction, revision.TreeRevisionId, originalBoxes, boxes);
+            CaptureExpectedDraftWrite(sessionId, boxes);
 
             // Working drafts keep a stable revision id while boxes are replaced in place, so the
             // compiled-markdown cache (keyed by revision id) must drop this revision's entries.
@@ -2777,16 +2746,21 @@ public sealed class DocumentTreeService : IDocumentTreeService, IDocumentTreeEdi
         return value.ToUniversalTime().ToString("O");
     }
 
-    private sealed record Mutation<T>(bool IsSuccess, T? Value, string? ErrorMessage)
+    private sealed record Mutation<T>(
+        bool IsSuccess,
+        T? Value,
+        string? ErrorMessage,
+        string? ErrorCode = null,
+        IResultFailureDetails? Details = null)
     {
         public static Mutation<T> Success(T value)
         {
             return new Mutation<T>(true, value, null);
         }
 
-        public static Mutation<T> Failure(string message)
+        public static Mutation<T> Failure(string message, string? code = null, IResultFailureDetails? details = null)
         {
-            return new Mutation<T>(false, default, message);
+            return new Mutation<T>(false, default, message, code, details);
         }
     }
 

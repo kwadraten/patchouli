@@ -22,7 +22,7 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
     {
         _isConstructing = true;
         _main = main;
-        RememberLastDatabase = main.AppOptions.Runtime.RememberLastDatabase;
+        RememberLastDatabase = main.DeviceSettingsOwner.PresentedRuntimePreferences.RememberLastDatabase;
         _isConstructing = false;
     }
 
@@ -30,6 +30,8 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
 
     partial void OnRememberLastDatabaseChanged(bool value)
     {
+        // The next-launch label follows the toggle, including during sync loads and discards.
+        Raise(nameof(RuntimeDatabasePath));
         if (_isConstructing || _isSyncing)
         {
             return;
@@ -38,9 +40,12 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
         MarkDirty();
     }
 
-    [ExcludeFromDerivedGeneration] public string RuntimeDatabasePath => _main.RuntimeDatabasePath;
-
-    [ExcludeFromDerivedGeneration] public string DefaultSyncRootPath => _main.DefaultSyncRootPath;
+    /// <summary>The database a NEXT launch opens: the remembered choice or the device default. It is this
+    /// device's startup preference, never the current session's live path.</summary>
+    [ExcludeFromDerivedGeneration]
+    public string RuntimeDatabasePath => RememberLastDatabase
+        ? _main.NextLaunchRuntimeDatabasePath
+        : _main.DefaultRuntimeDatabasePath;
 
     public void NotifyRuntimeDatabasePathChanged()
     {
@@ -60,7 +65,7 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
             _isSyncing = true;
             try
             {
-                RememberLastDatabase = _main.AppOptions.Runtime.RememberLastDatabase;
+                RememberLastDatabase = _main.DeviceSettingsOwner.PresentedRuntimePreferences.RememberLastDatabase;
             }
             finally
             {
@@ -77,7 +82,7 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
         _isSyncing = true;
         try
         {
-            RememberLastDatabase = _main.AppOptions.Runtime.RememberLastDatabase;
+            RememberLastDatabase = _main.DeviceSettingsOwner.PresentedRuntimePreferences.RememberLastDatabase;
         }
         finally
         {
@@ -96,19 +101,16 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
     public override async Task SaveAsync()
     {
         long revision = _editRevision;
-        AppRuntimeOptions runtime = _main.AppOptions.Runtime with
-        {
-            RememberLastDatabase = RememberLastDatabase
-        };
-        if (RememberLastDatabase && !string.IsNullOrWhiteSpace(_main.RuntimeDatabasePath))
-        {
-            runtime = runtime with { RuntimeDatabasePath = Path.GetFullPath(_main.RuntimeDatabasePath) };
-        }
+        // Only a path this session successfully opened (or the previously persisted preference) may
+        // become the remembered database; a typed-but-failed open must not poison the next launch.
+        string? rememberedPath = RememberLastDatabase && !string.IsNullOrWhiteSpace(_main.NextLaunchRuntimeDatabasePath)
+            ? Path.GetFullPath(_main.NextLaunchRuntimeDatabasePath)
+            : null;
 
         SaveState = SettingsSaveState.Saving;
         SetStatus("正在保存...");
-        SettingsSaveResult saved = await _main.UpdateAppOptionsAsync(
-            _main.AppOptions with { Runtime = runtime }, "Runtime");
+        SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveStartupRuntimePreferencesAsync(
+            RememberLastDatabase, rememberedPath);
         if (saved.IsSuccess)
         {
             _isDirty = revision != _editRevision;

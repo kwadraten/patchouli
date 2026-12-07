@@ -7,6 +7,8 @@ using Patchouli.UI.ViewModels;
 using Avalonia.VisualTree;
 using Patchouli.UI.Diagnostics;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Patchouli.Core.Bibliography;
 using Avalonia.Controls.DataGridSorting;
 using Patchouli.UI.Controls;
@@ -30,41 +32,54 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
         // so keep the sorting model (header arrows) but never let it reorder the view.
         LibraryGrid.SortingAdapterFactory = new IndicatorOnlySortingAdapterFactory();
         LibraryGrid.AddHandler(PointerPressedEvent, OnDataGridPointerPressed,
-            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            RoutingStrategies.Tunnel);
         LibraryGrid.AddHandler(PointerMovedEvent, OnDataGridPointerMoved,
-            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            RoutingStrategies.Tunnel);
         LibraryGrid.AddHandler(PointerReleasedEvent, OnDataGridPointerReleased,
-            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            RoutingStrategies.Tunnel);
     }
 
-    private async void OnDataGridDoubleTapped(object? sender, TappedEventArgs e)
+    private void OnDataGridDoubleTapped(object? sender, TappedEventArgs e)
     {
-        // A double-click on a column header clears the sort; only row double-clicks open the PDF.
-        if (e.Source is Control source &&
-            source.FindAncestorOfType<DataGridColumnHeader>() is not null)
-        {
-            if (DataContext is LibraryShellViewModel shell)
-            {
-                shell.ClearColumnSort();
-                SyncColumnSortIndicators(shell);
-            }
-
-            return;
-        }
-
-        if (DataContext is LibraryShellViewModel { Sidebar.IsTrashSelected: true })
+        if (DataContext is not LibraryShellViewModel shell || e.Source is not Control source)
         {
             return;
         }
 
-        await UnexpectedExceptionBoundary.RunAsync(ViewSelectedPdfAsync, "view-selected-pdf");
+        if (source.FindAncestorOfType<DataGridColumnHeader>(true) is not null)
+        {
+            shell.ClearColumnSort();
+            SyncColumnSortIndicators(shell);
+            return;
+        }
+
+        if (!shell.Sidebar.IsActiveSelected ||
+            source.FindAncestorOfType<DataGridRow>(true)?.DataContext is not LibraryItemViewModel item)
+        {
+            return;
+        }
+
+        LibraryGrid.SelectedItem = item;
+        AsyncCommand openDocument = shell.ShowReadingCommand;
+        if (openDocument.CanExecute(null))
+        {
+            openDocument.Execute(null);
+            e.Handled = true;
+        }
+        else if (!openDocument.IsRunning && shell.EditSelectedItemCommand.CanExecute(null))
+        {
+            shell.EditSelectedItemCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 
-    private async Task ViewSelectedPdfAsync()
+    private void OnCopyRemoteItemLinkClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is LibraryShellViewModel { SelectedItem: not null } shell)
+        if (DataContext is LibraryShellViewModel { CanUseLocalLibrary: false, SelectedItem: { } item } &&
+            Guid.TryParse(item.ItemId, out Guid id) && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
-            await shell.ViewPdfForItemAsync(shell.SelectedItem);
+            _ = UnexpectedExceptionBoundary.RunAsync(() => clipboard.SetTextAsync($"patchouli://items/{id:D}.yml"),
+                "copy-remote-item-link");
         }
     }
 
@@ -123,6 +138,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
 
         _isActive = true;
         SyncSelectionFromViewModel();
+        RefreshRemoteCatalogOnActivation();
     }
 
     public void OnTabDeactivated()
@@ -185,6 +201,15 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
         _shell.SelectedItems.CollectionChanged -= OnSelectedItemsChanged;
         _shell.SelectedItems.CollectionChanged += OnSelectedItemsChanged;
         SyncSelectionFromViewModel();
+        RefreshRemoteCatalogOnActivation();
+    }
+
+    private void RefreshRemoteCatalogOnActivation()
+    {
+        if (_isAttached && _isActive && _shell is { CanUseLocalLibrary: false, IsRefreshingItems: false } shell)
+        {
+            shell.RefreshItemsAsync().Observe("library-page", "refresh-remote-catalog");
+        }
     }
 
     private void UnsubscribeFromShell()
@@ -197,7 +222,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
 
     private bool _restoringColumns;
 
-    private void OnDataGridLoaded(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private void OnDataGridLoaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not LibraryShellViewModel shell)
         {
@@ -404,7 +429,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private void OnTagDragOver(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not TagListItemViewModel tag ||
-            DataContext is not LibraryShellViewModel shell)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true })
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
@@ -434,7 +459,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private async void OnTagDrop(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not TagListItemViewModel tag ||
-            DataContext is not LibraryShellViewModel shell)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true } shell)
         {
             return;
         }
@@ -475,7 +500,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private void OnCollectionDragOver(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not CollectionListItemViewModel ||
-            DataContext is not LibraryShellViewModel)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true })
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
@@ -489,7 +514,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
     private async void OnCollectionDrop(object? sender, DragEventArgs e)
     {
         if (sender is not Border border || border.DataContext is not CollectionListItemViewModel collection ||
-            DataContext is not LibraryShellViewModel shell)
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true } shell)
         {
             return;
         }
@@ -533,7 +558,7 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
 
         // Left-click on a column header cycles the UI sort. Headers must not become row-drag
         // sources, so this branch returns before any drag bookkeeping runs.
-        if (source.FindAncestorOfType<DataGridColumnHeader>() is { } columnHeader)
+        if (source.FindAncestorOfType<DataGridColumnHeader>(true) is { } columnHeader)
         {
             if (columnHeader.OwningColumn is { } column &&
                 ColumnKey(column) is { } sortKey &&
@@ -546,27 +571,35 @@ public sealed partial class LibraryPage : UserControl, IWorkspaceTabPage
             return;
         }
 
-        DataGridRow? row = source.FindAncestorOfType<DataGridRow>();
+        DataGridRow? row = source.FindAncestorOfType<DataGridRow>(true);
         if (row?.DataContext is not LibraryItemViewModel item)
         {
             return;
         }
 
-        _dragItem = item;
-        _dragItemStartArgs = e;
-        _dragItemStartPoint = e.GetPosition(this);
-
-        // Left button selection (plain click, Ctrl, Shift) is handled by DataGrid itself.
-        // Only keep right-click selection for the context menu.
-        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed && !shell.SelectedItems.Contains(item))
+        PointerPointProperties properties = e.GetCurrentPoint(this).Properties;
+        if (properties.IsRightButtonPressed)
         {
-            shell.SelectedItem = item;
+            if (!shell.SelectedItems.Contains(item))
+            {
+                LibraryGrid.SelectedItem = item;
+            }
+
+            return;
+        }
+
+        if (shell.CanUseLocalLibrary && properties.IsLeftButtonPressed)
+        {
+            _dragItem = item;
+            _dragItemStartArgs = e;
+            _dragItemStartPoint = e.GetPosition(this);
         }
     }
 
     private async void OnDataGridPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (_dragItem is null || _dragItemStartArgs is null || DataContext is not LibraryShellViewModel shell)
+        if (_dragItem is null || _dragItemStartArgs is null ||
+            DataContext is not LibraryShellViewModel { CanUseLocalLibrary: true } shell)
         {
             return;
         }
