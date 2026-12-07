@@ -1,8 +1,8 @@
 # Translation Server capture (issue #59 M2)
 
-The original M2 adapter is now composed in local Library sessions and exposed through typed remote
-Translation invocation (checkpoint 9a). It still requires an external Translation Server: no built-in
-Translator runtime, server startup/download or proof against a real installation is supplied.
+The adapter is composed in local Library sessions and exposed through typed remote Translation
+invocation. It requires an external Translation Server: the Host supplies no built-in Translator
+runtime or server startup/download.
 
 ## Entry and ownership
 
@@ -19,7 +19,7 @@ Translator runtime, server startup/download or proof against a real installation
   are rejected. No setting or credential is administered remotely or included in Library snapshots.
 - Configuration validity alone drives TranslationInvocation. Missing/invalid configuration is false
   with an explicit configuration error; reachability is not probed for advertisement. Configuration
-  is captured at session open; reopen after editing it. No settings UI is added in checkpoint 9a.
+  is captured at session open; reopen after editing it.
 - Remote receipts authenticate the existing independent opaque selection id with HMAC-SHA256 under
   the credential digest. Constant-time verification binds lookup to one credential without exposing
   the upstream session or address. The existing bounded 64-entry map retains the originating local

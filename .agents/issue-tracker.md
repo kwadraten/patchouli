@@ -1,6 +1,8 @@
 # Issue tracker: GitHub
 
 Issues and PRDs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+Record progress, handoffs, test results and manual verification in the owning issue. Link to
+commits and tests for evidence instead of copying checkpoint logs into `.agents/`.
 
 ## Conventions
 

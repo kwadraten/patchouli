@@ -1,11 +1,9 @@
-# Remote Library interactions (checkpoints 5–9b canonical item fetch)
+# Remote Library protocol
 
-This is a bounded Catalog/change/PDF-import slice of ADR 0058. The UI calls its local Host in process.
-A local Library still executes its use cases in process without constructing a peer HTTP
-transport. A remote Library implements the same `ILibraryUseCases` and session-handle shape.
-Catalog, changes, PDF import, citations, raw capture batches and attachments are available remotely.
-Typed Translation web/search/select is available when the peer has valid device-local configuration; no remote interaction borrows local Library services.
-Device-local file lookup rejects a remote session explicitly.
+Under [ADR 0058](../adr/0058-host-library-session-local-or-remote-pass-through.md), the UI calls its
+local Host in process. A local Library executes without peer HTTP; a remote session implements
+the same `ILibraryUseCases` through the peer, never by opening a local database or borrowing local
+Library services. The narrower Agent-facing surface is defined in [the MCP protocol](mcp-protocol.md#local-and-remote-library-sessions).
 
 ## Listener and authorization
 
@@ -16,22 +14,21 @@ Access across devices uses a user-managed tunnel terminating on loopback, not a 
 network, proxy or peer administration channel.
 
 The separate `ICatalogPeerControl` is an in-process, device-only sharing seam. There is no
-HTTP administration or credential-minting endpoint. The UI can enable/stop sharing, choose
-a port, issue a 15-minute credential, copy its one-time display, and revoke it. A stop/restart
-invalidates all credentials. Sharing settings and credentials are volatile in this slice.
+HTTP administration or credential-minting endpoint. The desktop can configure sharing and issue
+short-lived credentials with a selected expiry and one-time secret display. Short-lived grants
+are volatile. A configured long-term token is device-local settings data and may be loaded again
+by the configured listener; rotation invalidates the replaced grant. Neither is a Library setting.
 
-Credentials contain 256 random bits, independent of the MCP token. The peer keeps SHA-256
-digests only and compares them in constant time; at most 256 grants are retained. Each grant
-is bound to one LibraryId and Catalog-read/change-notice/PDF-import scope, with server-side expiry and revocation
-checks on every request. The POST LibraryId must also match the current Library and grant.
+Generated short-lived credentials contain 256 random bits and are independent of the MCP token.
+Authentication compares SHA-256 digests in constant time. Each grant is bound to one LibraryId
+and an explicit `CatalogPeerScope`; the peer enforces expiry, revocation and scope on requests.
+The POST LibraryId must also match the current Library and grant. A valid credential missing
+the required scope receives HTTP 403 / `insufficient_scope`.
 The local issuance result has a consume-once secret and an independent random 128-bit
 non-secret revocation handle. Unknown, expired and already-revoked handles all yield the
 same completed result. Revocation management never needs plaintext credentials.
 
-The UI clears an issued secret on refresh, deactivation/close and teardown. Neither the
-secret nor the connection-profile credential is a JSON-serializable property. The UI status
-counts **active requests**, not idle/connected clients. An open change stream counts as an
-active request; there is no logical client registration or connected-client tracking.
+Listener status counts **active requests**, including open change streams, not idle clients.
 
 ## HTTP surface
 
@@ -52,12 +49,13 @@ revisions. Device admission and client connection generations are distinct from 
 
 ### Bounds
 
-- Request body: 64 KiB; JSON depth 16; page size 1 through `CatalogLimits.MaxPageSize` (500).
+- Catalog browse/change request body: 64 KiB; JSON depth 16; page size 1 through `CatalogLimits.MaxPageSize` (500).
 - At most 32 tag/filter entries, bounded query/filter lengths; oversized requests are rejected,
   never silently clamped.
 - Short response or individual change-stream frame: 2 MiB, enforced while serializing and reading.
-- Defaults: 60 requests per credential per minute, 240 globally per minute, four concurrent
-  short requests plus two change streams, 32 TCP connections, 30-second short-request deadline.
+- Short requests queue for one of 64 slots under a 30-second deadline; change streams have a
+  separate pool of eight slots. The listener allows up to 128 concurrent TCP connections. Upload
+  and page-owner admission have independent bounds.
 - Client: 15-second default deadline (bounded configurable range), redirects disabled, proxies
   disabled, no application retry. `localhost` is canonicalized to 127.0.0.1 rather than resolved
   through DNS. Only plain HTTP loopback roots without userinfo/query/fragment are accepted.
@@ -67,7 +65,7 @@ Authentication failures map to `session_authentication_failed`; transport failur
 responses to `session_invalid_response`; throttling to `session_rate_limited`. No-session and
 capability failures remain explicit. A terminal connection failure never becomes an empty page
 or a local fallback. Stopping a live peer produces a disconnected failure; revocation/expiry
-or restarting the peer with an old credential produces authentication failure.
+or reconnecting with an invalidated short-lived credential produces authentication failure.
 
 ## Wire hygiene versus local diagnostics
 
@@ -106,8 +104,8 @@ to unsubscribe. A stream has a bounded handshake, a five-second per-frame write 
 A full queue is terminal: unsafe queued patches are discarded, a `resync_required` notice replaces
 them, the state changes and the queue completes. Gaps/regressions, EOF, malformed frames, overflow,
 peer stop/restart or lost continuity also require resync, never silent resume. Revocation ends live
-streams as disconnected with `session_authentication_failed`. Each of two concurrent subscribers
-on a credential observes its own baseline, queue and monotonic watermarks. No revision is minted
+streams as disconnected with `session_authentication_failed`. Each subscriber observes its own
+baseline, queue and monotonic watermarks. No revision is minted
 by connecting, snapshotting or subscribing.
 
 The main window and shell consume session notices instead of subscribing to the revision service.
@@ -115,7 +113,7 @@ Resync and unknown scopes request a full refresh, not a partial patch. The foote
 subscription state. Refresh explicitly creates a new subscription/generation and takes a fresh
 register-then-snapshot baseline; there is no automatic transport reconnect or historical replay.
 
-## PDF import (checkpoint 7)
+## PDF import
 
 `Import.ImportFileAsync` imports one caller-local PDF. Local sessions execute the existing
 FileImportService in process (no HTTP); its configured local file-handling behavior is unchanged.
@@ -136,7 +134,7 @@ rejection, cancellation, disconnection and failure. Library admission is not pin
 Bounds: 64 MiB/file, two uploads globally, one active upload per credential, and 256 MiB admitted
 bytes per credential per rolling fixed one-hour window. Failed/aborted attempts consume admitted
 quota. The complete upload/import deadline is two minutes; revocation, expiry, listener stop and
-Library invalidation also cancel it. Existing request-rate and TCP limits remain in force.
+Library invalidation also cancel it. The listener's TCP limit still applies.
 
 Replay is explicit: the caller retains one GUIDv7 id and reuses it only for the same request.
 The fingerprint binds version, Library id, sanitized name, length and SHA-256. Receipts commit
@@ -163,22 +161,20 @@ That cutoff survives process/listener restart. GUIDv7 operation times **at or be
 fail explicitly with `import_operation_invalidated_by_restore`, distinct from expiry/conflict/capacity.
 Clearing receipts invalidates prior replay history: for the entire retention window, pre-restore
 ids are refused rather than treated as new imports. Clients must mint a post-restore operation id.
-A restored Library never resurrects or needs old peer receipts. MCP migrations remain outside this delivered boundary.
+A restored Library never resurrects or needs old peer receipts.
 
-## Checkpoints 8 and 9a delivery boundary
+## Citations and capture
 
 | Interaction | Remote status |
 | --- | --- |
 | Citations: search/project/picker/validate/format/produce/export/render and metadata-only bibliography preview/import | Delivered through the peer's existing CitationInteropService |
 | Connector/raw ZoteroApiItem capture batch forwarding | Delivered through the peer's existing WebCaptureService |
-| Capture attachment upload | Delivered through the exact CP7 upload endpoint, quotas, streaming verification and staging lease |
+| Capture attachment upload | Uses the same PDF upload endpoint, verification, quotas and staging lease |
 | Typed Translation web/search/select invocation | Delivered through the peer's existing TranslationCaptureService and external Translation Server; valid peer-local configuration alone enables TranslationInvocation. Opaque credential-bound HMAC receipts are one-shot, consumed before the validated HTTP attempt. No built-in Translator runtime. |
-| OCR/translation runs, plugin views, remote document/evidence/media reads and unported interactions | Unavailable; no empty success or local fallback |
 
 Citation and capture JSON RPC endpoints are `/peer/library/v1/citations` and `/peer/library/v1/capture`.
-Envelopes bind LibraryId, operation and typed payload. Requests and responses are bounded to 2 MiB,
-with at most four global short requests and two active interaction requests per credential, the
-existing request-rate/TCP limits and cancellation/deadlines. Capacity is explicit throttling.
+Envelopes bind LibraryId, operation and typed payload. Requests and responses are bounded to 2 MiB
+and share the short-request admission, cancellation and deadlines.
 Formatting, resolution, mapping and export are not reimplemented: only wire projection and generic
 safe diagnostic codes are added. Local rich diagnostics remain local. Opaque CSL extension bags
 are not transported; ordinary bibliographic text stays Library content, as on the Catalog wire.
@@ -193,22 +189,19 @@ credential and collision-resistant across credentials; neither the digest nor in
 returned. The original client session id remains in results. Attachments apply the SAME namespace
 at the actual WebCaptureService parent lookup, not merely in metadata. The existing capture TTL,
 capacity, duplicate detection, session conflicts and same-parent attachment semantics are unchanged.
-Listener restart still revokes credentials; this does not promise persistent capture sessions.
+Capture sessions are not persistent.
 Forced-managed uploads plan against full BLAKE3 identities and use the existing managed candidate,
 never the ephemeral staging source, when content is identical. Ordinary user-owned imports keep
 their previous source/quick-hash planning semantics and cost. An exact same-parent attachment
 commits no location/timestamp update and no revision; changed/recovery observations retain the
-existing shared writer. Pre-CP8 uncommitted local attachment code could leave deleted staging paths
-as auxiliary known-location hints. This boundary adds no cleanup migration: those absent paths are
-inert, must pass existing file/fingerprint verification before use, and normal reconciliation may
-mark them missing. Primary managed FileAsset locations are not changed by that historical bug.
+existing shared writer. Auxiliary known-location hints require normal file/fingerprint verification before use.
 
 For an admitted remote Library the device CAYW listener uses the LOCAL desktop bridge for picker,
 selection, clipboard and window actions, while the peer executes citation business work. Connector
 requests likewise resolve the admitted remote capture group. No peer UI or Translation Server
-configuration is administered remotely, and no MCP-tool/UI-baseline migration is part of CP8.
+configuration is administered remotely.
 
-## Typed Translation (checkpoint 9a)
+## Typed Translation
 
 `ILibraryUseCases.Translation` exposes web, search, select-web and select-search on the same bounded
 capture RPC endpoint, quotas and lifecycle as other interactions. The peer owns the optional
@@ -237,70 +230,89 @@ admission closes, then its HTTP client is disposed. Only metadata is imported th
 WebCaptureService; no built-in Translator runtime, external-server launch/download, automatic
 attachments, search pagination or fallback source is provided.
 
-## MCP add boundary (checkpoint 9b, first slice only)
+## Session capabilities and data routes
 
-Local MCP add now routes PDF AND CSL through the owning session's general Import entry, retaining
-McpAdd-versus-drag/drop policy, kind permissions, diagnostics and existing envelopes. The permission
-snapshot defaults to deny and is enforced only after read-only sniffing and before mutation.
-The existing PDF UI entry is unchanged. No supplied contract falls back to a legacy service.
+The authenticated descriptor intersects the active Library's capabilities with the credential's
+scope. Older descriptors may omit a capability; the client treats absence as false, and gated
+ports return `capability_unavailable` without probing or falling back to local services.
 
-Remote add's switch independently gates patchouli.add. Remote add supports PDF through the
-existing verified CP7 upload; caller-device files stay
-unchanged. Remote CSL upload is explicitly unavailable, not a local install or an advertised wire
-capability. No HostServices/database graph is constructed on the caller for a remote Library.
+| Capability | POST path / operation | Contract |
+| --- | --- | --- |
+| `ItemBrowse` | `/peer/library/v1/browse`, `items` | Validated item filters, at most 50 rows plus keyset continuation, ordered by updated-at descending then Item ID ascending (not Catalog's created-at order). |
+| `ItemRead` | `/peer/library/v1/item-read`, `item` | Select exactly one Item ID or internal citation key (at most 512 characters). Typed fields include lifecycle, timestamp, watermark, collections and document links. Related arrays are capped at 4096 and the whole projection at 1 MiB; no partial success. |
+| `DocumentPageRead` | `/peer/library/v1/document-page-read`, `pages` / `text` | Committed document outline, current/historical page and box evidence; same read projection without rendering or draft creation. |
+| `ItemWrite` | `/peer/library/v1/item-write`, `item` | Item ID, exact `ExpectedUpdatedAt` and replacement YAML/visibility flags. Uses the existing atomic version-checked writer. `conflict` and `missing_precondition` remain domain errors, not transport failures. |
+| `PageContent` | `/peer/library/v1/page-content` | Revision-keyed content and edit lifecycle (below). |
+| `DocumentMedia`, `Search` | `/peer/catalog/v1/media/{page-count,page-geometry,page-image}`, `/peer/catalog/v1/search/{full-text,context,evidence}` | Bounded page image responses carry BGRA32 bytes and metadata, not paths or native handles. Search returns bounded hits, context and versioned evidence. |
 
-## Item find (checkpoint 9b-find)
+The bounded `/peer/library/v1/` interaction envelope binds `libraryId`, `operation` and typed
+`payload`. After host/origin, credential, lease and applicable scope checks, JSON decoding and
+request-Library binding precede the active Library identity read. The peer validates that identity
+against the grant before calling the use case. Invalid credentials are 401, insufficient scope 403,
+malformed JSON 400, oversized body 413, absent admission 503. Revocation and Library invalidation
+cancel admitted work. Uncertain write acknowledgements are not automatically replayed.
 
-`ILibraryBrowseUseCases` delivers ONLY items/ browse/query and its six existing item filters:
-item_type, item_status, primary_document_ocr_index_status, citable, tag and collection_id. The
-path-free page carries the missing citation-key/status/updated-at/OCR fields and SQL-consistent
-domain/filtered totals from the same read snapshot. MCP JSON entry/envelope shape is unchanged.
-Query matches title/key/creators/identifiers. Ordering is updated_at DESC / item_id ASC, NOT Catalog's
-created-at order. Local discovery retains all its scopes; remote root discovery offers only items/.
+Dedicated Library routes also serve taxonomy, item lifecycle/BibLaTeX import, and OCR presets
+and queue operations under their respective authorization rules. Device settings, document
+Markdown export, and Snapshot publication/package actions do not have peer routes.
 
-The bounded `/peer/library/v1/browse` items operation reuses the common interaction machinery;
-all filters and caps are validated on the peer. It returns at most 50 items plus a keyset continuation.
-MCP emits opaque `ib2.` v2 tokens carrying updated-at/id, Library and query/filter context. Old v1
-offset tokens for migrated items/ fail INVALID_ARGUMENT with an explicit restart-without-cursor
-message; no silent reset. Other local find cursor formats are unchanged. An index-range SEARCH
-uses the existing 057 idx_items_active_browse and exact ASC-id tie predicate. No migration/index
-was added. Shared filter/search/OCR SQL is one implementation; old embedding-only offset query
-scaffolding remains compatibility debt, never a supplied-contract production path.
+Local Snapshot status/publication uses the device's configured binding; the Library status and
+publish result contain identities, state and warnings, not package or filesystem paths. Import
+review, explicit apply and package destinations belong to the device-local Sync Center. A remote
+session must reject these operations without touching the local binding or attempting transport.
 
-With fetch off, find/add retain the four sets find+add, find, add, empty. With fetch on and negotiated
-ItemRead, the sets become find+fetch+add, find+fetch, fetch+add, fetch. All eight states are explicit;
-disabled calls invoke no contract, legacy reader or extra RPC. These remote rejection envelopes omit
-meta.library_revision rather than fabricating lib:1 without an identity read; local and put/send error
-behavior is unchanged. ItemBrowse remains distinct from ItemRead.
+The OCR queue is independent of the Downloads, Translation and Metadata lanes of the desktop task
+page. Reading OCR queue rows does not start or resume work or change a Library revision. Queue
+controls act on the Library owner's scheduler and do not authorize engine configuration or expose
+model paths. The MCP/CLI-facing `runs/ocr/` resources are a separate contract.
 
-## Canonical item fetch (checkpoint 9b-fetch-items)
+## Page content and edit ownership
 
-The only remotely delivered fetch form is `items/{guid}.yml`. `/peer/library/v1/item-read` returns the
-ordered, typed path-free exchange-profile fields plus bibliographic metadata, lifecycle outcome,
-updated-at, watermark, ordered collections and document links (id/title/is_primary). This is not a
-JSON string blob. One SQL snapshot owns the fixed number of indexed item/child/membership reads.
-The internal citation-key selector is not a new MCP URI grammar. MCP keeps all existing YAML order,
-error/envelope shapes and its single exposure/permission decoration policy.
+Page content reads return one revision's boxes, compiled Markdown, source mapping/diagnostics and
+overlaps. Committed reads and history do not create an edit. The peer reuses the local editor,
+typed box payloads, per-page authority and in-transaction expected-draft checks. Mutations share
+the same validation and transaction with local callers. Commit promotes the working revision in
+place with stable box IDs; revert creates a new commit, not a backwards move of HEAD.
 
-ItemRead is independently negotiated. An older peer without it returns client-side
-capability_unavailable without an extra wire call. Existing Library-scoped credentials, request lease,
-expiry/revocation, bounded 2 MiB transport, cancellation and deadlines apply. One selector, citation
-key length at most 512, related arrays at most 4096 and a 1 MiB complete projection are bounded;
-excess returns an explicit error. Local reads construct no transport.
+Manual edits and native OCR share the same draft identity. The expected-draft check compares
+revision/document/page identity and the canonical stored box set inside the write transaction,
+including for empty drafts. An intervening OCR write rejects stale manual edits; when the manual
+edit wins, native OCR retains its own compare-and-set failure. A failed commit/discard preserves
+the prior draft and committed HEAD. The UI applies results only to the captured Library/page/draft
+generation; a superseded begin is cleaned up with its original owner.
 
-Root find discovery still lists only items/. tools/list's fetch description and URI schema explicitly
-say items/*.yml only; without the flag or with the fetch switch off the tool is not advertised.
-The obsolete .bib alias remains a local BibLaTeX export, with the same warning, and fails capability
-remotely rather than returning YAML. Decoder/date parsing/put are unchanged.
+For local edits, Library switch stops admission, drains and discards owned drafts; application
+shutdown preserves adopted working rows. The first close intent wins. Unadopted begins are cleaned
+up, and cleanup already admitted runs its atomic discard to completion despite caller cancellation.
+Preservation across shutdown does not guarantee recovery when a new Host opens the Library.
 
-## Not delivered here
+`GET /peer/library/v1/page-owner?owner=<guid>&library=<id>` opens an authenticated NDJSON owner
+stream. Its handler alone holds the Library lease through cleanup. The table binds each owner to
+the credential, Library/generation, optional client-session ID and at most one edit session. It
+never takes over the lease. Owner IDs are not reusable after sealing. The control stream has
+1 KiB client frame limits, two-second heartbeats, a ten-second client loss threshold, at most two
+owners per credential and eight globally, a 64-owner issuance budget per grant, and an absolute
+server lifetime of 120 seconds (shorter if the grant expires). Client loss detection does not
+mean the server immediately detects a black-holed transport.
 
-Other find scopes remain local-only: item/library singletons need metadata/resource reads; texts
-and full-text search need document/evidence/index reads; images need source-media reads;
-translations need progress/page reads; CSL needs style-catalog reads; runs need run-status/catalog
-reads; plugin scopes need plugin resource invocation. Remote calls fail capability_unavailable,
-not empty success/not-found/fallback, while identical local calls retain their behavior.
-Resolution-dependent cite, every fetch scope other than canonical items/*.yml, put and send
-remain local-only: document/evidence/media reads, versioned writes and processing/action
-contracts are missing. Existing local cite rendering remains on its migrated service. Unported remote
-tool calls fail explicitly even when called despite not appearing in tools/list.
+The `page-content` envelope supports revision reads, `begin`, `adopt`, manual box edits, data-only
+OCR candidate adoption, `commit`, `discard`, `revert`, and source-put/recovery operations. Edit
+commands require the original owner and session identities. The client publishes an edit only
+after baseline and adoption are acknowledged. Synchronous current/active/adopt/invalidate calls
+are cached local gates, not blocking HTTP or authorization for writes. Loss of continuity or a
+rejected operation invalidates cached hints; authoritative checks are always peer-side.
+
+| Event | Draft and lease outcome |
+| --- | --- |
+| Stream loss, grant revocation or owner expiry | Drain admitted work. Discard an unadopted begin; detach an adopted draft without deleting durable rows. |
+| Orderly client Library switch/close, peer Library invalidation or listener shutdown with a live owner | Cancel/drain, then explicitly discard through the original owning Library; do not wait for a heartbeat to start cleanup. |
+| Failed source put with a superseded draft | End ownership with `seal-owner`, not `end-owner`; preserve the winning rows (see [MCP put](mcp-protocol.md#5-put有限写入)). |
+
+The listener advertises `HostInstanceId` and `HostEpoch` to clients sending
+`X-Patchouli-Client-Session-Id`. Reconnecting with the same grant to the still-running Library
+can take over a matching detached draft by opening a fresh owner and beginning the same page.
+After a listener restart with the Library still live, `recover-draft` explicitly names the
+preserved session and can check the current committed revision. Recovery validates the current
+working draft, rejects live owners and never creates a new draft as a fallback. Old owners and
+client-session IDs cannot mutate the recovered draft. This does not promise recovery across a
+Library unload or process restart.

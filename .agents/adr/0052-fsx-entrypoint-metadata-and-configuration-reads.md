@@ -105,5 +105,5 @@ not unrelated occurrences of the old id inside source text.
   endpoints. Protocol fixtures passing do not establish Google, Microsoft or Tencent
   availability on a user's network.
 
-Actual commands, pass/fail counts and remaining gaps belong in
-[extension validation](../protocols/extension-validation.md).
+Verification entry points are in the [extension contract](../protocols/extension-contracts.md#regression-coverage);
+run results belong to [issue #8](https://github.com/kwadraten/patchouli/issues/8).

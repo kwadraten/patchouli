@@ -17,7 +17,6 @@ sidecar/**/target/
 .pi/
 
 # Local-only performance investigation (never publish machine/network details).
-/.agents/perf/patchouli-zotero-20261115.md
 /scripts/acquire-performance-corpus.fsx
 /scripts/measure-library-performance.fsx
 /scripts/diagnose-performance-library.fsx

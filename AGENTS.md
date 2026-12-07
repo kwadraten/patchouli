@@ -8,6 +8,8 @@ Issues and PRDs are tracked in GitHub Issues. See `.agents/issue-tracker.md`.
 
 This repo uses a single-context domain-doc layout under `.agents/`; agent-readable Markdown belongs there rather than in the repo root or `docs/`. See `.agents/domain.md`.
 
+Keep only durable guidance and contracts in `.agents/`. Put progress, handoffs, test-run results, and manual acceptance in the owning GitHub Issue; put reproducible behavioral assertions in tests.
+
 ### UI design
 
 Make interface usage intuitive through layout, grouping, control placement, concise labels, and visible interaction states. Minimize explanatory UI prose. Use brief tooltips or contextual feedback when needed, and prefer improving the interaction design over adding instructions that explain it.

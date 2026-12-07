@@ -163,13 +163,9 @@ Library context menu and the reading toolbar start a full-document translation. 
 
 ### Performance expectations
 
-A local benchmark with a simulated model (fixed 300 ms per batch, 16 text boxes per page,
-batch size 8) measured near-linear scaling with no request interval: concurrency 4 averaged
-**3.98x** and concurrency 8 averaged **8.01x** over concurrency 1. With a **200 ms** request
-interval, throughput capped at about **40 box/s** and concurrency 2 already saturated the
-pacer, so larger concurrency added queueing rather than throughput. The report is kept at
-`.tmp/perf/REPORT.md` (a local, non-versioned benchmark artifact); these numbers describe
-orchestration overhead, not real provider latency, rate limits or tokenisation costs.
+Concurrency helps only until another limit, such as the request pacer or provider throughput,
+becomes dominant. Historical measurements for this design are recorded in
+[issue #20](https://github.com/kwadraten/patchouli/issues/20).
 
 ### Relationship to ADR 0034
 

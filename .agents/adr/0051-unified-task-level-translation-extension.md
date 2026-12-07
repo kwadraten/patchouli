@@ -21,8 +21,7 @@ configuration, generation leases and draining, LKG and rollback, volatile runs, 
 MCP and task-queue surfaces.
 
 The ownership and failure matrix is in [Extension contracts](../protocols/extension-contracts.md).
-Acceptance evidence and its current limits are in
-[Extension validation](../protocols/extension-validation.md).
+Delivery and acceptance history belong to [issue #8](https://github.com/kwadraten/patchouli/issues/8).
 
 ## Context
 

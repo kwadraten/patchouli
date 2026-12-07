@@ -515,9 +515,15 @@ public sealed class AgentSkillServiceTests : IDisposable
             service.GetStatus("opencode").IsSuccess.Should().BeTrue();
             (await service.InstallAsync("opencode")).IsSuccess.Should().BeTrue();
             string installed = Path.Combine(realBase, "user", ".config", "opencode", "skills", "patchouli");
-            File.Exists(Path.Combine(installed, "SKILL.md")).Should().BeTrue();
-            (await service.UpdateUserInstallationsAsync()).IsSuccess.Should().BeTrue();
-            (await service.ClearAsync("opencode")).IsSuccess.Should().BeTrue();
+            string skillFile = Path.Combine(installed, "SKILL.md");
+            File.Exists(skillFile).Should().BeTrue();
+            await File.WriteAllTextAsync(skillFile, "old installed skill");
+
+            AgentSkillService upgraded = new(new AgentSkillLocations(home, State), "2");
+            (await upgraded.UpdateUserInstallationsAsync()).IsSuccess.Should().BeTrue();
+            File.ReadAllText(skillFile).Should().Contain("name: patchouli");
+            File.ReadAllText(Path.Combine(installed, ".patchouli-version")).Should().Be("2");
+            (await upgraded.ClearAsync("opencode")).IsSuccess.Should().BeTrue();
             Directory.Exists(installed).Should().BeFalse();
         }
         finally
@@ -526,13 +532,20 @@ public sealed class AgentSkillServiceTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Read_only_registration_read_tolerates_system_link_above_state_root()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Registration_read_tolerates_system_link_above_state_root(bool hasRegistrations)
     {
         string realBase = _directory.Combine("real-state-base");
         string linkedBase = _directory.Combine("state-link");
         Directory.CreateDirectory(Path.Combine(realBase, "patchouli"));
-        await File.WriteAllTextAsync(Path.Combine(realBase, "patchouli", "agent-skills.json"), "{}");
+        string registry = Path.Combine(realBase, "patchouli", "agent-skills.json");
+        if (hasRegistrations)
+        {
+            await File.WriteAllTextAsync(registry, "{}");
+        }
+
         CreateDirectoryLink(linkedBase, realBase);
         try
         {
@@ -540,7 +553,9 @@ public sealed class AgentSkillServiceTests : IDisposable
                 Path.Combine(linkedBase, "patchouli")), "1");
             // ReadRegistrations is the path Fedora Atomic hit on every startup maintenance pass.
             (await service.UpdateUserInstallationsAsync()).IsSuccess.Should().BeTrue();
+            File.Exists(registry).Should().Be(hasRegistrations);
             (await service.InstallAsync("opencode")).IsSuccess.Should().BeTrue();
+            File.Exists(registry).Should().BeTrue();
         }
         finally
         {

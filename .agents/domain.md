@@ -17,7 +17,7 @@ Before exploring, read these when they exist:
 - `.agents/CONTEXT.md` for project domain language and glossary.
 - `.agents/adr/` for architectural decision records relevant to the area being changed.
 - `.agents/issue-tracker.md` for issue-driven product work; there is no dedicated PRD document.
-- `.agents/protocols/` for normative protocol and contract specifications: `.agents/protocols/mcp-protocol.md` for MCP/CLI parameters, response schemas and regression obligations; `extension-contracts.md` and `extension-validation.md` for the FSX extension contract and its verification evidence; `ocr-normalization.md` for OCR content semantics.
+- `.agents/protocols/` for normative contracts: `mcp-protocol.md` for MCP/CLI, `remote-catalog.md` for the peer wire and edit lifecycle, `extension-contracts.md` for FSX, and `ocr-normalization.md` for OCR content semantics.
 - `.agents/palettes/` for the selectable UI color palettes (one `DESIGN.md` per palette).
 - `.agents/skills/patchouli/` is the single Agent Skill Patchouli distributes to external agents (issue #23). It is the source of truth for user-facing usage guidance, including FSX extension authoring (`references/EXTENDING.md`). Repository contracts under `.agents/` stay normative for implementation; the skill states only delivered behaviour, including the static Plugin find/fetch/send surface plus declared `[[ui.views]]` view descriptors and their desktop containers, and must not describe planned capabilities as available.
 
@@ -65,6 +65,9 @@ is independent of in-app links and external protocol activation. Foreground acti
 window, and a minimized or tray-resident window flashes the taskbar (Windows) plus the window title
 and tray tooltip. CAYW's `DesktopCitationBridge` foreground behavior is not governed by this option.
 `open_uri` forwarding follows [ADR 0029](adr/0029-ui-single-instance-and-local-activation.md).
+Desktop activation parses once before Library startup using the shared resource parser. A valid URI
+with no supported desktop destination is rejected without opening a Library or starting listeners;
+supported destinations apply only after the Library has loaded.
 
 ## Runtime host layer
 
@@ -85,7 +88,7 @@ and tray tooltip. CAYW's `DesktopCitationBridge` foreground behavior is not gove
   under `network-proxy`, and diagnostics never include the address, username or secret. Loopback
   runtime/CLI transports do not use this policy. `NetworkConnectionTestService` classifies proxy
   tunnel, TLS, DNS, connection and authentication failures without relaxing certificate validation.
-  Real-macOS acceptance remains the checklist in `manual-verification/macos-proxy.md`.
+  Platform acceptance is tracked in [#56](https://github.com/kwadraten/patchouli/issues/56).
 - **MCP lifecycle** — `Mcp/McpServerHost` owns MCP settings validation, listener start/stop/restart,
   and shutdown, surfacing status and failures through events (`McpHttpServer` and
   `McpProtocolHandler` live here).
@@ -188,13 +191,13 @@ own commits.
 ## External agent and translation runtime ownership
 
 The built-in Agent, workflow and chat runtime has been removed (ADR `0047`).
-ADR `0053` defines the in-progress target: trusted FSX packages compile to cached DLLs and execute
+ADR `0053` defines the runtime contract: trusted FSX packages compile to cached DLLs and execute
 in a per-generation collectible host `AssemblyLoadContext`. This does not restore Agent sessions
 or a durable workflow scheduler. Leases/draining and LKG remain; unload is best-effort and warns
 without blocking activation. External BCL, package DLLs and NuGet are allowed. Cold NuGet restore
 requires an installed SDK; BCL, package-local DLLs and verified compiled cache hits bypass that
 restore requirement. See [ADR 0053](adr/0053-trusted-compiled-fsx-extensions.md) and the
-[extension contract](protocols/extension-contracts.md); this is not an acceptance claim.
+[extension contract](protocols/extension-contracts.md).
 
 [ADR 0055](adr/0055-versioned-binary-built-in-extensions.md) records the implemented protocol/version transition
 for issue #8: `/4` declarations retain `/3` compatibility; built-ins ship compiled binaries
@@ -202,8 +205,8 @@ and read-only FSX/helper templates
 and replace older versions by SemVer under reserved IDs. User extensions keep independent IDs
 and source compilation. Host composition owns generic discovery, staging and activation, not
 extension algorithms; NuGet source checks surface missing-SDK guidance without making SDK a
-binary activation requirement. The ADR owns the migration contract; recorded checks and acceptance limits live in
-[extension validation](protocols/extension-validation.md). The community repository/store remain future work. Extension lists expose a template-based Add
+binary activation requirement. The ADR owns the migration contract; regression entry points live in
+the [extension contract](protocols/extension-contracts.md#regression-coverage). Extension lists expose a template-based Add
 dialog; the shared editor permits source changes only for independent user extensions.
 
 `Patchouli.Core/Agents` owns the compiled catalog (`AgentCatalog.g.cs`), detection, launch
@@ -256,9 +259,8 @@ OCR extension invocations use the OCR-specific task-level `IOcrJob`; see
 [ADR 0054](adr/0054-task-level-ocr-extension-jobs.md) and the
 [extension contract](protocols/extension-contracts.md). Host-mediated lazy inputs, typed
 candidate settlement and generation leases do not give extensions authority over canonical
-text or replace Working Revision/adoption. Explicit extension staging uses this contract;
-the default queue's actual FSX engine migration remains #43 work, not delivered merely by the
-new interface. PDF text-layer Provider and image OCR Engine remain independent choices.
+text or replace Working Revision/adoption. PDF text-layer Provider and image OCR Engine remain
+independent choices. Production OCR acceptance is tracked in [#43](https://github.com/kwadraten/patchouli/issues/43).
 
 The queue binds actual Runs to their task/attempt before model progress, carries the durable
 preset version for legacy tasks once known, and rejects foreign/stale attempt callbacks.
@@ -289,6 +291,10 @@ UI database/refresh paths have been remediated; those remain #46 scope.
 - **DerivedPropertyGenerator**: Generates notifications for static, synchronous, same-instance property dependencies.
 - **System.Reactive**: Handles time, async, collection, cross-object, and event relations.
 - **CommunityToolkit.Mvvm**: Handles mutable VM state and commands.
+
+Close-to-tray on Linux requires a confirmed `org.kde.StatusNotifierWatcher` on the session bus.
+An unavailable, failed or timed-out probe takes the ordinary close path; explicit exit and
+application/OS shutdown bypass the tray gate. Native desktop acceptance belongs to [#74](https://github.com/kwadraten/patchouli/issues/74).
 
 Execution location is independent of reactivity: the UI thread applies state changes, but never
 executes SQLite work or OCR inference. Neither an `Async` suffix nor `ConfigureAwait(false)` moves
@@ -322,11 +328,11 @@ available, unshared locations are physically deleted (never hydrated/dehydrated)
 snapshot-referenced candidates remain, and any physical deletion failure leaves the asset records
 for retry and is surfaced as a partial outcome rather than success.
 
-## Document ownership and remaining implementation gaps
+## Document ownership
 
-Completed behavior belongs in its owning document: vocabulary and UI semantics in CONTEXT, protocol details in protocols/, runtime ownership in this document, and architectural choices in ADR. Product work is tracked through GitHub Issues, not a dedicated PRD. Link to the owning document instead of repeating completed acceptance tables.
+Keep vocabulary and UI semantics in CONTEXT, protocol contracts in protocols/, runtime ownership here, and architectural choices in ADRs. Keep reproducible assertions in tests. Put plans, progress, handoffs, run results and manual acceptance in the owning GitHub Issue, not in `.agents/`. Link to the owning document instead of repeating completed acceptance tables.
 
-The shared composition layer and ADR `0024` one-host-per-Library target are implemented. A device-local lifetime lock keyed before SQLite open by the canonical database path elects exactly one Desktop or Headless owner; an atomic discovery record publishes the live process identity, Library ID and MCP endpoint, and the authenticated local lifecycle channel performs Desktop takeover. Normal UI, CLI and MCP writes therefore share the in-process revision event path. `LibraryRevisionMonitor` remains available for explicit abnormal external-write recovery, but the Desktop no longer starts its polling loop during normal operation. Full incremental cache invalidation remains V3-T7 work.
+The shared composition layer and ADR `0024` enforce one Host per Library. A device-local lifetime lock keyed before SQLite open by the canonical database path elects exactly one Desktop or Headless owner; an atomic discovery record publishes the live process identity, Library ID and MCP endpoint, and the authenticated local lifecycle channel performs Desktop takeover. Normal UI, CLI and MCP writes therefore share the in-process revision event path. `LibraryRevisionMonitor` remains available for explicit abnormal external-write recovery, but the Desktop does not start its polling loop during normal operation.
 
 ## Published process layout
 

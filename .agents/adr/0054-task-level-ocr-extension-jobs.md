@@ -4,8 +4,8 @@ Date: 2026-10-25
 
 ## Status
 
-Accepted by user direction as the contract slice of issue #43, 2026-10-25. Implementation and
-acceptance are in progress, not declared complete. This ADR mirrors ADR
+Accepted by user direction for [issue #43](https://github.com/kwadraten/patchouli/issues/43).
+This ADR mirrors ADR
 [`0051`](0051-unified-task-level-translation-extension.md) for the OCR domain and keeps ADR
 [`0053`](0053-trusted-compiled-fsx-extensions.md) execution rules (compiled FSX, collectible ALC,
 generation leases, LKG) unchanged.
@@ -156,7 +156,8 @@ directly. There is deliberately no general processing-job framework.
 `RunAsync` once, completes the job (settling unfinished work and releasing leaked image leases),
 and returns the accepted candidates plus every page's terminal settlement in request order.
 `ExtensionDomainService.RecognizeAndStageAsync` migrated to this invocation with a lazy
-render-on-read loader; the queue/executor path migrates in a later slice.
+render-on-read loader. The [extension contract](../protocols/extension-contracts.md#task-level-ocr-job)
+specifies the production queue's invocation and progress boundaries.
 
 ## Consequences
 
@@ -165,8 +166,8 @@ render-on-read loader; the queue/executor path migrates in a later slice.
   bounded inputs, classified retries and exactly-once settlement without host changes.
 - Cross-page continuations work for sequentially settled pages: a continuation head accepted on
   one page can be referenced by a later page's submission in the same job. Forward references
-  are rejected deterministically rather than deferred — concurrent settlement order is not
-  supported for continuation-producing output, and nothing in this slice claims it is.
+  are rejected deterministically rather than deferred; continuation-producing output must settle
+  in an order that makes its heads available.
 - Image memory is bounded by `MaxInFlightImages` outstanding leases, not by job size; reading is
   paid for on demand. Read calls are tracked work: an extension may drop a read's task, but the
   invocation — and the lease — cannot exit until the loader behind it has finished, so image
@@ -175,32 +176,6 @@ render-on-read loader; the queue/executor path migrates in a later slice.
   settles `Accepted` with `FailedInputCount > 0`, its `page-ocr` progress event reports
   `Failed` (`partially recognized`) rather than `Completed`, and any consumer adopting or
   reporting page outcomes must inspect `candidate.Inputs`/`FailedInputCount`.
-- `ExtensionRuntime.fs`'s OCR wrapper forwarding was migrated from the deleted per-page method
-  to `RunAsync` under integration ownership; that edit is outside this slice's ownership.
-- `Conflict` is a receipt shape plus SDK handling only: no host code path currently produces a
-  `Conflict` receipt. Producing one requires a baseline-aware settlement sink (importer-side
-  revision compare at accept time), which remains queued for the migration slice — this ADR does
-  not claim conflict handling is live.
-- Whether `ExtensionHostApi.Current` moves past `patchouli.extensions/3` for this break is left
-  to the integration wave: no shipped OCR packages exist, but a bump would invalidate every
-  bundled package's declared host api.
 - The superseded native `IRealOcrAdapter` implementations `RapidOcrOcrAdapter` and
   `NdlLiteOcrAdapter` (ADRs 0031 and 0032) were removed on 2026-11-13; their engines run only
-  through the bundled compiled packages and `NativeOcrSession`. `NdlKotenOcrAdapter` removal is
-  tracked separately.
-
-## Verification state
-
-The contract foundation was validated on Windows on 2026-10-25: normal C#/F# builds and the
-post-cleanup rebuild had zero warnings/errors; the recorded focused run passed 209 cases; the
-separate F# SDK project passed all 96 cases; Full passed 4,200 cases with eight existing
-allowlisted terminal skips and no failures; JetBrains 2026.1.4 inspection had zero errors and
-zero blocking findings. This includes the production compiled OCR generation-pinning path and
-the new lazy-input, partial-outcome, read-drain, lease-disposal and interactive thread-boundary
-regressions. See [extension validation](../protocols/extension-validation.md) for recorded run IDs.
-
-These are fixture correctness gates for the current foundation, not acceptance of all of #43.
-The default queue still needs task-level FSX engine integration and the actual engine migrations;
-baseline-aware submission conflicts, complete preset/extension-generation wiring, independent
-text-layer providers and release/packaging decisions remain unfinished. No real-model,
-performance/endurance, cross-platform or installed-application acceptance follows from these runs.
+  through the bundled compiled packages and `NativeOcrSession`.

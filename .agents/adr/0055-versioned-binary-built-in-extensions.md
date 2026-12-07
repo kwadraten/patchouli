@@ -1,6 +1,6 @@
 # ADR 0055: Versioned built-ins with read-only source templates
 
-- Status: Accepted by explicit user direction. The read-only/template UI, compatible /4 protocol, SemVer upgrade and NuGet/SDK preflight are implemented in the working tree. Recorded verification and acceptance limits are maintained in extension-validation.md.
+- Status: Accepted by explicit user direction. Verification history belongs to [issue #8](https://github.com/kwadraten/patchouli/issues/8).
 - Date: 2026-11-05
 - Product scope: [issue #8 — 插件化架构改造](https://github.com/kwadraten/patchouli/issues/8).
 
@@ -145,33 +145,7 @@ by installation/registry provenance, not a self-declared field or ID. Community 
 claim reserved built-in IDs. Store discovery, download/update UI, repository hosting, publisher
 verification and release-channel policy are later work; this change does not implement them.
 
-## Implementation sequence and gates
-
-1. **Documentation (this change):** record supersession in ADRs 0052/0053, add the `/4` target
-   contract and link it from domain/validation docs. Keep issue #8 as the product tracker and
-   distinguish planned contracts from delivered behavior. No remote issue edit is implied.
-2. **Identity and compatibility:** add strict SemVer parsing/comparison for `/4`, a shared `/3`
-   and `/4` compatibility predicate, and build-derived binary entrypoint metadata. Audit
-   `ExtensionHostApi`, `ExtensionEntryMetadata`, `ExtensionCompiler`, `ExtensionArtifact`,
-   runtime state persistence and toolchain identity. Test all readers, not only entry parsing.
-3. **Binary delivery:** change `scripts/Patchouli.ExtensionSchemas` and Infrastructure resources
-   to emit/load compiled definitions and configuration schemas alongside read-only source templates.
-   Use generic kind/factory validation and the existing lazy activation boundaries. Validate
-   both framework-dependent builds and actual self-contained publish outputs.
-4. **Upgrade and migration:** update catalog/store/restore paths to select higher SemVer
-   candidates, reserve built-in IDs and preserve configuration/old leases. Migrate legacy local
-   files once; remove historical fingerprint upgrade machinery after replacement tests pass.
-   Keep custom `/3` source packages functional and explicit LKG recovery available.
-5. **Source preflight and UI:** strengthen directive scanning and reuse
-   `ExtensionDependencies`/`NugetResolverPreflight` diagnostics. Show installation guidance and
-   retry for missing SDK; keep binary/cache/configuration paths independent. Make built-in
-   source editors read-only and hide save/apply actions while retaining settings. Add the shared
-   template/new-ID dialog to every extension list and iconize its existing toolbar actions.
-6. **Skill and acceptance:** keep local bundled FSX as the primary authoring reference, require
-   independent user IDs, document both accepted protocol revisions, then record actual results in
-   `extension-validation.md`. Do not implement the community store in this batch.
-
-Required regression coverage:
+## Required regression coverage
 
 - `/3` and `/4` source/compiled activation, restart/restore and LKG; unknown protocol rejection;
   old binaries invalidated by genuine ABI mismatch can recompile without rejecting valid `/3` source.
@@ -196,5 +170,4 @@ Required regression coverage:
 Run repository cleanup on changed C#/AXAML before tests. Public F# SDK changes require normal
 F# build, C# consumer rebuild, interop and SDK tests, and JetBrains inspection as specified in
 AGENTS.md. Use recorded `scripts/run-tests.fsx` runs and Full acceptance after integration;
-packaging verification must exercise actual publish outputs. No new-protocol acceptance is
-claimed by the earlier 40-test bundle regression run.
+packaging verification must exercise actual publish outputs.

@@ -76,5 +76,4 @@ contracts before they are described as delivered.
 Implementation and tests must establish each capability before domain documentation describes
 it as shipped. Fixture-based protocol tests do not establish real endpoint availability, and
 type checking does not prove arbitrary callbacks terminate or produce correct translations.
-Current verification evidence and remaining limits are recorded in
-[Extension validation](../protocols/extension-validation.md).
+See the [current extension contract](../protocols/extension-contracts.md) and [issue #8](https://github.com/kwadraten/patchouli/issues/8) for delivery history.

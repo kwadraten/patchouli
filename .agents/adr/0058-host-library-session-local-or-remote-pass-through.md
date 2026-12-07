@@ -3,23 +3,8 @@
 - Status: Accepted by user direction for issue #84. First written 2026-11-19; rewritten in place
   2026-11-20 because the original "the UI connects directly to a remote Host" design would have
   left MCP, CAYW and other local client surfaces without a Library in remote use.
-  Delivered on `wip/84-59-remote-library`:
-  - Compiled-dependency ratchet (`UiBusinessBoundaryTests`) tightened from 471 to 98 edges
-    (`Patchouli.Llm` = 0, `Patchouli.Infrastructure` = 0, `Patchouli.Ocr` = 0, `Patchouli.Mcp` = 0;
-    direct `<ProjectReference>` to `Infrastructure`, `Ocr`, and `Mcp` removed from
-    `Patchouli.UI.csproj`).
-  - Host-owned `LibrarySession` and `RemoteLibrarySession` pass-through covering Catalog, Changes,
-    FileImport (explicit upload + SHA-256 + deduplication/receipt replay), ItemRead, ItemWrite
-    (CAS `ExpectedUpdatedAt`), PageContent (including `HostInstanceId`/`HostEpoch`/`ClientSessionId`
-    disconnect draft preservation and reconnect takeover), DocumentMedia (page count, geometry,
-    bounded BGRA32 render), Search (bounded full-text, context, and versioned evidence without
-    storage paths), OcrPresets, OcrQueue (document enqueue and queue control), fine-grained
-    `CatalogPeerScope` handshake intersection + 403/`insufficient_scope`, and MCP local policy ∩
-    credential scope intersection.
-  - Desktop remote workflow (browse, double-click/context actions, item edit/save, PDF render &
-    search jump, OCR queue & presets, two-phase callback-free BibLaTeX preview/apply, and
-    explicit loopback MCP endpoint CLI discovery) and live cross-machine E2E harness
-    (`tests/Patchouli.Tests/RemotePeerLiveE2ETests.cs`).
+  See the [peer protocol](../protocols/remote-catalog.md) for delivered operations and issue #84
+  for delivery/acceptance history.
 - Product scope: [issue #84](https://github.com/kwadraten/patchouli/issues/84), executed together
   with the Zotero-compatible capture work of
   [issue #59](https://github.com/kwadraten/patchouli/issues/59). Compatible with ADR `0024` (one Host
@@ -88,7 +73,7 @@ Library must become switchable beneath them.
   configuration**, rather than exclusively from already stored Library presets. In a remote
   session that device is the peer, never the local Host. This product decision does not grant the
   local Host access to peer settings or change the existing validation, materialization and
-  stored-selection precedence; the corresponding UI boundary extraction remains a separate slice.
+   stored-selection precedence.
 - Local files enter a remote Library only through an explicit, bounded, cancellable, verified
   upload, distinct from importing a path the Host already owns. MCP `add` of a local path, UI
   drag-and-drop and #59 M3 Connector attachments share this one upload path in remote sessions.
@@ -186,28 +171,21 @@ Library must become switchable beneath them.
 
 ## Consequences
 
-- MCP, CAYW and the #59 Zotero Connector receiver keep working in remote use, so a local Agent,
-  editor or browser can use a remote Library. They must move onto the session contract; MCP and
-  citation interop currently consume `HostServices` directly.
+- MCP, CAYW and the #59 Zotero Connector receiver remain local entry points, so a local Agent,
+  editor or browser can use a remote Library subject to the negotiated capabilities.
 - #59 is built on the session contract from the start: Zotero-model mapping, capture writes and
   Translation Server calls run on the Library's Host, and Connector attachments share the remote
   upload path.
-- #84 is not complete until the baseline contains no business UI entries, `Patchouli.UI` no longer
-  needs project references to Infrastructure or McpServer outside the startup composition
-  location, and MCP and citation interop consume the session contract.
-- Not decided here: contract names and project layout, the wire protocol (HTTP JSON + SSE + binary
-  responses is a starting hypothesis), where plugin views run in a remote session, and the order
-  relative to the 0.6.0 Dock work (#79–#83), which keeps its own gate. Zotero Local API and
-  Word / LibreOffice integration are out of scope and need their own issues.
+- The wire is specified in the peer protocol; desktop plugin views, Dock layout, Zotero Local API
+  and Word / LibreOffice integration are not decisions made by this ADR.
 
-## Device app-settings owner (checkpoint 9c-4)
+## Device app-settings owner
 
 The owner composes the existing store: authoritative Current delegates to that sole store, while
 an explicitly named presented snapshot preserves AppOptions' legacy read view. Public device
 projections exclude secrets and peer/Library filesystem identity; full settings snapshots remain in Host
-compatibility glue. Checkpoint 9c-7 clarifies that this device's own executable overrides may cross its
-device-only configuration contract, but never a Library/session/peer contract.
-No settings page is claimed migrated by this owner checkpoint.
+compatibility glue. This device's own executable overrides may cross its device-only
+configuration contract, but never a Library/session/peer contract.
 
 RefreshPresentedFromCurrent copies the draft. Post-credential ReloadPresentedFromDisk replaces
 only the presented view: dirty edits, category revisions and pending writes survive in Current.
@@ -247,7 +225,7 @@ notification so cached clients re-resolve credentials, and unsubscribes when the
 replaced or the host shuts down. Committed Llm categories keep their existing commit-sequence path;
 a credential notification never fakes a commit, replaces Current and never rewrites configuration.
 
-## LLM configuration page boundary (checkpoint 9c-5)
+## LLM configuration page boundary
 
 The LLM page uses the device owner's typed Llm/provider/translation configuration DTOs: initial
 reads are from PresentedSettings.Llm (the legacy AppOptions source), while SaveLlmAsync merges the
@@ -261,16 +239,14 @@ passes the same LibraryGeneration callback as before; late credential saves/refr
 the same points. A completed id-based credential write is not rolled back when the UI generation
 changes; its stale UI notification/configuration save is skipped exactly as before.
 
-The split is explicit: contract for configuration; old paths for credential CRUD/subscriptions,
-extension-source discovery and navigation. No new contract for those blocked concerns was invented.
-HostServices/HostHttpPurpose remain for the existing credential resolver and proxy-aware subscription
-transport; TranslationExtensionCatalog remains for source discovery/configuration; subscription
-service/account/model/catalog/provider types remain for login, model refresh, logout and row metadata.
-Navigation still needs the existing UI settings/dialog context. Local layout model values in the new
-DTO are logical model IDs only, never installer/weight paths. OCR/agent/local-file pages are not
-migrated by this boundary.
+Configuration, credential operations and proxy-aware subscription transport are device-owned.
+Layout model values in the settings DTO are logical model IDs, never installer or weight paths.
+The translation-engine preference reads the presented ID and patches only the engine ID against
+authoritative Current. The MinerU model/timeout preference likewise patches only those two fields,
+retaining Current endpoint and flags. MinerU credential persistence is separate and precedes the
+settings save; the credential-dependent UI refresh follows a successful save.
 
-## OCR scope-configuration boundary (checkpoint 9c-6)
+## OCR scope-configuration boundary
 
 OCR settings are explicitly split. Scope selections and different-preset parallelism use the device
 owner with a caller-supplied current-Library configuration capability. Registry/default/picker metadata
@@ -285,9 +261,8 @@ the reads retain independent failures, and the menu's validating one-scope save 
 queue. A stored selection remains authoritative, including an invalid or unavailable one that must
 fail visibly. With no stored selection, the Library-owning Host resolves and materializes the
 default from its own **live** device engine configuration (including in-memory unsaved edits), not
-its startup snapshot or an engine id supplied by the client. Remote sessions advertise this lane
-as unavailable until the peer operation is delivered; the local Host never uses local engine
-settings to resolve a peer Library's preset. These contracts carry identities and names, not
+its startup snapshot or an engine id supplied by the client. The local Host never uses local
+engine settings to resolve a peer Library's preset. These contracts carry identities and names, not
 model paths, frozen preset versions or peer configuration.
 
 Unavailable stored choices remain omitted from unrelated writes. A successful mutation updates the
@@ -295,14 +270,13 @@ page's persisted baseline before queue wake; failed validation changes no select
 and does not wake the scheduler. Generation guards and parallel edits during a read are preserved.
 The scope page can be constructed with the owner, fake app-settings store and fake typed scope alone.
 
-Composition rows remain on the legacy path: component capture freezes model paths and other resolved
+For composition, component capture freezes model paths and other resolved
 configuration into an immutable preset version, saves metadata plus version pointer atomically, then
 reads back before refreshing selections. Archive retains history and refreshes afterward. No frozen
 version, composition payload, ModelPath, installer/storage root or native handle crosses the device
-configuration contract. Those operations still require a typed Library-preset composition capability
-before they can leave the existing context. Agent/local-file pages are not migrated by this boundary.
+configuration contract.
 
-## Agent configuration boundary and deliberate merge correction (checkpoint 9c-7)
+## Agent configuration boundary
 
 The entire Core AgentIntegrationAppSettings edit unit is device configuration: Enabled, selected
 catalog id and CustomPaths travel together. These executable paths belong to THIS device, not a peer;
@@ -326,12 +300,9 @@ write gate, revision and commit-notification algorithm. Null means all dirty cat
 SaveImmediately/Flush cancellation/wait logic and unfiltered behaviour remain unchanged. A filtered
 write does not cancel/replace unrelated debounce state or clear the all-fields-dirty sentinel.
 
-Detection, skill status/install/clear, downloads, confirmation UI and native agent installation stay
-on their existing runtime paths. They need explicit device runtime/skill/download capabilities before
-another migration, not a new contract invented merely to shrink the ratchet. Local-file management
-is not migrated by this checkpoint.
+Detection, skill status/install/clear, downloads and native Agent installation stay device-owned.
 
-## Local-file preference and document-export slices (checkpoint 9c-8)
+## Local-file preferences and document export
 
 Only the local-file page's RenderCache limit/PNG-quality preference unit is migrated. Initial/load
 reads, normalization and deferred writes go through the device owner. The old spinner rounding and
@@ -343,17 +314,14 @@ notification or reordered debounce is introduced. Contract-only construction/loa
 inventory scans, download probes or shell operations. Inventory/directory identity, authorization
 plans, cache usage/deletion/open and managed downloads remain on their existing paths.
 
-The approved extension to Part B adds only a document-export use case. DocumentInstanceId plus
+The document-export use case takes DocumentInstanceId plus
 Source/Translation/Bilingual returns the existing TranslationDocumentExporter payload with no second
 formatter. The local adapter owns its worker/admission/drain, validates document existence and returns
 distinct no-document/unknown-document/export-failed/no-content errors rather than an empty success.
 No edit session, working revision or native page snapshot is opened. The UI retains save dialog,
-destination and File.WriteAllText; it checks generation/document identity before writing. Only the
-export member changes in PdfWorkspace; rendering, media and all editing paths are untouched.
+destination and File.WriteAllText; it checks generation/document identity before writing.
 Local DocumentExport capability is true; peer descriptor and RemoteLibrarySession explicitly mask it
 false and return capability_unavailable without a request or local fallback. No remote transport was
 added. The false bit is omitted on the version-1 wire to preserve strict older descriptor readers.
 
-The next coherent unit is content reads PLUS the complete edit lifecycle, not a read facade with
-HostServices writes. Its scope, ordering/atomicity and tests are documented in
-[the source assessment](../pdf-workspace-capability-assessment.md).
+Page content reads and edits use a single Library-owned capability; see [page edit ownership](../protocols/remote-catalog.md#page-content-and-edit-ownership).

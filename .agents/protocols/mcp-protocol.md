@@ -1,101 +1,33 @@
 # MCP / CLI 资源协议
 
-## CP23 device MinerU preference save (not a new MCP/peer capability)
+## Local and remote Library sessions
 
-- Device settings owner exposes presented model/timeout reads, the SAME native ToConfiguration projection for a caller-supplied token, and a field-only model/timeout save. No token is added to settings or transported to a Library peer; existing credential operations stay in MainWindow.
-- **Deliberate stale-presented correction:** the old save rebuilt the whole MinerU record from PRESENTED settings and could overwrite a newer Current BaseUrl/IsOcr/EnableTable/EnableFormula edit after the UI captured its model choice. The save now patches ONLY ModelVersion/PollingTimeoutSeconds into Current at call time. This preserves concurrent device endpoint/flag edits; all other settings stay unchanged. A held-save regression also pins a newer Current edit during persistence surviving the final presented refresh.
-- Existing model validation/error text and token-persist → settings-save → credential UI/report ordering remain. Persistence uses the same category/store/CaptureCurrent → SaveImmediately → commit → presented-refresh path, with unchanged failure/dirty/cancellation behaviour. No new Library capability, protocol operation, synchronization/materialization rule or drain lifecycle.
+The local Host owns MCP/CLI in both modes. With a remote Library it uses only delivered session
+contracts, with no local database/service fallback. Effective access is the intersection of local
+tool/domain policy and the authenticated peer grant and capabilities. UI use cases delivered by the
+[peer protocol](remote-catalog.md) do not by themselves expose additional MCP tools or resources.
 
-## CP21 desktop virtual-address activation (not a new MCP/peer capability)
-
-- Desktop activation resolves one pre-session device parse through the SAME authoritative McpResourceUris parser. The neutral DTO carries only kind, item/document ids, one-based page, historical revision/box selectors and plugin id/path; MainWindow retains all navigation policy. Prefix/control rejection and legacy IsValid acceptance/messages remain unchanged. One parsed DTO crosses startup/hydration; no second parse after the await.
-- **Deliberate side-effect correction:** a grammar-valid URI with no supported desktop page (including unsupported plugin view depths) previously could start/hydrate a Library and its listeners only to report an error. It now rejects BEFORE Library acquisition, hydration or listener startup, with the EXACT existing `此 VFS 资源没有对应页面：{originalUri}` text. Invalid desktop activation keeps `无法解析文献虚拟链接。`; direct navigation keeps the authoritative parser's existing error. Supported routes still await full startup/hydration before navigation.
-- This adds no Library capability, RPC, MCP tool/resource delivery or drain lifecycle. One-based→zero-based conversion, historical selectors, translation-tab selection and plugin-view-path policy stay in MainWindow; tab/load generation guards are unchanged.
-
-## CP18 current delivery — local obsolete Bib fetch
-
-- Only obsolete `items/{guid}.bib` fetch moves to session-owned `LegacyBibRead`; the SAME ExportItemForAgentAsync exporter is reused, not YAML, a second exporter or a UI-export substitute. Lifecycle/metadata preflight, keyword visibility, exact BibLaTeX bytes, line ranges/truncation and obsolete warning/error envelope remain. The URI still accepts GUID keys only; unknown valid GUID is NotFound, malformed text key keeps the existing URI error.
-- Read-only trace: item/lifecycle/metadata hydration issues SELECTs; mapper is pure; BiblatexHelperClient.WriteAsync sends JSON through stdin and reads stdout; Rust write_bibliography builds/joins strings and returns JSON. That 'write' is serialization, NOT a filesystem/Library write. No import, edit session, realignment, media/render or revision call is on this path.
-- Existing export failures are preserved, not repaired on read. Empty stored citation key keeps its existing helper failure and MCP internal-error envelope; the item metadata stays unchanged. General items keep the existing MCP-specific @misc projection rather than the UI mapper's forbidden-general outcome.
-- Remote descriptor/client `LegacyBibRead` is FALSE. Command/protocol/unavailable port fail capability_unavailable BEFORE catalog/descriptor/ANY attempted transport, including error formatting. No peer route, new tool or write capability is added. Other fetch scopes remain on current paths; images/crops still need image/render reads, plugins need plugin-resource reads, run status needs corresponding run-read contracts.
-
-## CP17 source-page box put through PageContent
-
-- Canonical current `texts/{document}/page-N.xml` source put keeps the existing1–100 box batch + `source_revision` payload, decoder order/errors, MCP envelopes and one-revision rewrite semantics (including same-content rewrite). Local/negotiated remote PageContent now resolves the page and executes expected-revision begin → ONE atomic source-leaf batch → normal commit, using the SAME Core session/draft and existing MutateAsync/MutateWorkingAsync in-transaction expected-draft guard. No sequential leaf RPC loop, new SQL writer or second edit pipeline.
-- The existing decoder and payload replacement validation are factored ONCE and reused by the legacy reference and delivered mutation. All entries validate before any write. Begin's expected committed revision is checked INSIDE the existing Core begin transaction; a pre-owned UI draft cannot be overwritten.
-- **OCR/cleanup policy:** failed put conditionally discards ONLY its unchanged draft using the SAME expected-draft scope INSIDE the original discard transaction. If a native writer superseded it—even after the original put failure but before cleanup—cleanup returns distinct callable `page_edit_superseded_draft`, preserves durable rows and seals ownership. MCP maps stale/superseded draft to REVISION_CONFLICT5 with explicit preserved/not-abandoned detail. Remote closure is `seal-owner`, NEVER the force-discard switch path. Ordinary user Discard remains unconditional. Successful put promotes its own draft and advances exactly one Library revision with stable box ids.
-- **Deliberate lifecycle correction:** source-page puts against trashed/merged-away item documents previously could succeed because page membership was checked without item lifecycle. They now fail explicitly with existing ItemInTrash/ItemMerged codes and exact texts, without box/revision writes. One shared ItemWriteLifecycleGuard is factored from item metadata writes and reused at source write admission; no duplicate lifecycle rule. A merged-away item's content belongs to its survivor; a trashed item is pending deletion, so silently editing either was unsafe. Active items and unknown document/page branches retain their existing behavior.
-- Put advertising now independently describes negotiated item metadata and/or PageContent source-page box batches. Item-only descriptions/expected_updated_at behavior remain unchanged. Missing PageContent negotiation returns the capability-only code8/lib:0 envelope locally with zero command/protocol/port transport attempts. Translation, map, style, Library aggregate and other put scopes remain on their existing LOCAL paths, not implied by PageContent.
-
-## CP16 local CSL resource and Library aggregate fetch
-
-- Local `StyleRead` wraps the SAME existing style-store metadata and verbatim CSL content read. It does not Ensure/install/enable styles, render bibliography, open an edit or touch media. MCP retains the existing `csl_style` XML body/envelope; the typed result also retains the existing style metadata. No new metadata fields are invented in fetch.
-- Local `LibraryAggregateRead` wraps the SAME existing Library projection. Canonical YAML/obsolete TOON encoding, tags/collections exposure omissions, range/truncation and existing failures stay in the existing MCP formatter. No schema/query repair or new aggregate output is introduced.
-- Peer descriptor and client advertise BOTH flags false. Style/aggregate calls return capability_unavailable before catalog/descriptor/legacy fallback/ANY attempted transport at command, protocol and unavailable-port layers. No remote route or tool claim is added.
-- Reads are session-owned workers with admission/drain; no writes, edit sessions, renderer/media access or Library revision changes. All other scopes and put/send keep their paths. Images/crops still need image/render reads; plugins need plugin-resource reads; run status needs run-read contracts; obsolete Bib needs bibliography-read delivery.
-
-## CP15 local read-only map and translation fetch
-
-- Local session groups `DocumentMapRead` and `TranslationRead` wrap the existing document-map YAML and translation status/XML/Markdown projections. Canonical translation page XML and obsolete `.md` retain the SAME MCP formatter, fields, ordering, range/truncation, status and error envelopes. No second extractor, edit session, renderer or media read is introduced. Reads do not change rows or Library revisions.
-- A document translation directory is STILL NOT fetchable: `fetch translations/{doc}/` returns the SAME INVALID_ARGUMENT `Scopes cannot be fetched; use find to browse a scope.` Do not invent a status envelope. Existing document status is exposed through the typed TranslationRead port; find remains on its current path.
-- **Deliberate stale-source correction:** production fetch no longer invokes persisted translation realignment. A stale canonical XML fetch returns the existing REVISION_CONFLICT5 shape (`The page translations changed while reading the XML translation.`); obsolete Markdown fetch uses the existing NOT_FOUND/no-translation shape. The status port reports `stale`. No header/translation boxes/revision are changed. The translation WORKFLOW path still performs realignment through its existing transaction; both modes share one loading/formatting implementation. Non-stale no/partial/completed translations remain byte-compatible.
-- Remote delivery is explicitly FALSE for BOTH groups in peer descriptor and client. Map/translation document/page requests fail with stable capability_unavailable BEFORE catalog, descriptor, legacy fallback or ANY transport attempt, including error-envelope serialization. Ports are unavailable locally with zero I/O. CP15 adds no peer route, negotiation evidence or remote MCP tool claim.
-- CP14 PageContent/manual-lifecycle delivery remains as approved; it does NOT imply MCP page put/send or native OCR/render/export delivery. See [CP14 policy](../remote-page-content-edit-capability.md). CP15 does not change any put/send or other fetch scope.
-
-## CP13 authenticated peer data capabilities (historical; CP14/CP15 supersede later groups)
-
-This explicitly supersedes the CP11/CP12 remote-false and Local-only ItemWrite clamp below; their local projection, strict caller token and error contracts remain unchanged.
-
-- Existing `POST /peer/library/v1/item-read` is retained: one item by ItemId OR citation key, same local read projection and lifecycle states.
-- New `POST /peer/library/v1/document-page-read`, operations `pages` and `text`, delegates to the existing document-page read port; committed current/historical revisions and box membership are transported. MCP applies ranges through its SAME existing XML/envelope formatter, including partial nested-box ancestor semantics.
-- New `POST /peer/library/v1/item-write`, operation `item`, transports ItemId, exact string ExpectedUpdatedAt and replacement YAML/visibility-preservation flags to the existing single-item writer. No second CAS/validator/SQL pipeline. Shared credential/Library binding, revocation cancellation and 2MiB request/response admission apply.
-- `ItemRead`, `DocumentPageRead`, `ItemWrite` are independently negotiated. Omitted flags mean false and reject locally with capability_unavailable and ZERO attempted requests, including error-envelope serialization. Native DocumentExport/PageContent editing remain false remotely.
-- Remote put advertising/delivery requires authenticated negotiation evidence, not a record claiming true. That evidence interface is internal to UseCases, friended ONLY to Remote, implemented only by sealed RemoteLibrarySession after a validated authenticated descriptor. Tests/local sessions/synthetic wrappers cannot implement it by convenience. Four honesty states are local supported, local absent, genuine remote negotiated, synthetic remote misleading bit; only the first and third expose put.
-- Fetch advertises iff at least one delivered read scope is negotiated; descriptions enumerate only items and/or texts accordingly. Put advertises iff actual ItemWrite negotiation is present and supports ONLY canonical item YAML. Other fetch/put domains, cite and send stay hidden/unavailable remotely where not delivered.
-- Read token stays `extensions.patchouli.updated_at`, UTC exact O with seven fractional digits and +00:00. Wire safe domain codes `conflict` and `missing_precondition` map to exact MCP REVISION_CONFLICT5 and MISSING_PRECONDITION14, never generic transport failure. The peer sends codes only, not exception messages/paths.
-- Security admission order for interaction POSTs: host/origin/credential/lease → bounded JSON + cheap credential/request-Library binding → ONE active Library identity read → same actual-Library grant validation and DomainError mapping → local data port. Forged/revoked/expired requests remain401; malformed400; oversized413; absent/drained lease503. All stop before identity/data work except wrong ACTUAL Library401, which necessarily costs ONE authorization identity read and zero data calls. Non-interaction route precedence is unchanged. No automatic replay/retry is added for an uncertain/revoked write acknowledgment; the existing transaction commits all metadata plus one revision or nothing.
-
-
-
-## ADR 0058 checkpoint 9b: add migration
-
-`patchouli.add` now consumes the session's delivered Import use case. Its MCP tool switch,
-per-kind domain permissions, error mapping and v3 envelope remain authoritative in MCP.
-The general `AddFileAsync` entry is alongside the unchanged PDF UI `ImportFileAsync`; both
-execute the same owning Host pipeline in process locally. No supplied contract ever falls back
-to a legacy service. Legacy constructor support remains only for embeddings that supply no contract.
-
-| Add kind/session | Delivery |
+| Tool | Remote surface (requires the listed capabilities) |
 | --- | --- |
-| Local PDF | Migrated; host-local path and existing McpAdd placement/diagnostics preserved |
-| Local CSL | Migrated; same style URI, status/body/issues and revision envelope as the old path |
-| Remote PDF | Migrated; caller-device local source streams through the existing CP7 upload route; source unchanged |
-| Remote CSL | Explicit UNAVAILABLE; there is no delivered CSL upload route and no local fallback |
+| `find` | Root discovery and `items/` browse/query (`ItemBrowse`). |
+| `fetch` | Canonical `items/{guid}.yml` (`ItemRead`); canonical text document outlines, committed page XML and versioned box evidence (`DocumentPageRead`). |
+| `put` | Canonical item YAML (`ItemWrite`); current source-page XML **box batches** (`PageContent`). |
+| `add` | PDF upload (`FileImport`); no remote CSL install. The caller-device file is unchanged. |
+| `cite`, `send` | Unavailable through remote MCP. Desktop citation rendering/processing use cases do not imply MCP reference resolution or action dispatch. |
 
-The request carries a small origin (McpAdd versus drag-drop) and the caller's computed allowed-kind
-snapshot. Missing/empty snapshots deny. The use case only enforces that snapshot through the existing
-after-sniff/before-mutation authorization hook: it never widens a grant. Origin chooses the existing
-Host handling setting, not arbitrary caller configuration. Local MCP and drag-drop retain their
-independent movement policies and diagnostics. Core FileImportResult is reused as immutable domain
-outcome data: kind, reuse/move, canonical item/text/style URIs, counts, statuses, issues, error and
-optional document id/peer receipt. It contains no recovery, host-path or native-handle field.
+Tool switches remain independent. `tools/list` lists only the negotiated read/write families in
+the fetch/put descriptions and schemas, and omits those tools when none are available. The
+remote `add` description is PDF-only; actual upload additionally requires `FileImport`. An omitted
+capability is false. A synthetic remote session's claimed flag is not authenticated negotiation
+evidence. Calls to unavailable scopes fail explicitly rather than returning empty success or
+falling back to local services. Explicit capability denials for item/text fetch, map/translation,
+CSL/aggregate/legacy Bib fetch and item/source puts do not query the peer to populate error metadata.
 
-A remote MCP handler is constructed only from DTO/use-case contracts, never a local HostServices
-or database graph. Remote add descriptions are PDF-only. The subsequent items/ find slice adds a
-second independently switched tool as specified below. Unported tool calls fail explicitly.
+`add` applies its PDF/CSL permission snapshot after read-only sniffing and before mutation;
+missing/empty permissions deny. Local MCP add and drag/drop keep their own placement rules, and
+the shared import result contains no host paths or native handles.
 
-| Other MCP tool | Remaining boundary |
-| --- | --- |
-| cite | Existing local migrated renderer retained; remote MCP reference/evidence resolution needs a dedicated read capability |
-| find | items/ browse/query migrated below; every other local scope retained, remote scopes explicitly unavailable |
-| fetch | Canonical items/{guid}.yml delivered below; all other scopes and obsolete .bib remain local-only |
-| put | CP12 local canonical item YAML write delivered with required expected_updated_at; remote ItemWrite=false. All other local put scopes retain their current paths pending their own write capabilities |
-| send | Local-only pending processing-run/action dispatch, receipts and run-control capabilities |
-
-No fetch/put/send migration is implied by remote add, nor does the PDF FileImport capability
-advertise remote CSL upload.
-
-## ADR 0058 checkpoint 9b-find: items/ only
+## Item browse and keyset cursors
 
 A dedicated path-free `ILibraryBrowseUseCases` group, NOT Catalog, owns items/ browse and substring
 query across title, citation key, creators and identifiers. It carries citation key, status, updated-at
@@ -131,31 +63,12 @@ request slots, deadlines and 2 MiB envelope bound. The peer validates every filt
 unknown keys/malformed values/out-of-range caps, and never clamps. Local calls construct no transport.
 `ItemBrowse` advertises this group only, not resource/evidence/full-text reads.
 
-| Local-only find scopes | Missing remote capability |
-| --- | --- |
-| items/{id}.yml and library.yml singletons | Resource/metadata projection read |
-| texts/ directories, document/page/map/evidence singletons, full-text query | Document-tree/versioned-evidence/indexed-search read |
-| images/ directories and image singletons | Document/page/source-media read |
-| translations/ directories and pages | Translation progress/page read |
-| csl-styles/ | Style catalog/resource read |
-| runs/ and run status/control singletons | Run catalog/status/control descriptors |
-| plugin/ | Plugin discovery/resource invocation |
+Remote `find` does not expose full-text search, singleton resource lookups, or the text, image,
+translation, style, run or plugin scopes. It returns `UNAVAILABLE` / `capability_unavailable`
+for unsupported scopes, not an empty result. Some already-known URIs can independently be read
+with `fetch`, as listed above.
 
-| Therefore a remote caller cannot | Result |
-| --- | --- |
-| Use these scopes or singleton URIs through find | Explicit UNAVAILABLE / capability_unavailable, never empty success/not-found/fallback |
-| Search full text or inspect page/evidence/image/translation/run/plugin resources | No delivered find read contract |
-| Treat updated-at find as Catalog's created-at page | Different contracts/order; regression test pins the divergence |
-| Use other fetch scopes, put/send or resolution-dependent cite as a shortcut | Still local-only; canonical items/*.yml fetch is the separate slice below |
-
-Find/add retain their independent switches. With fetch off, the four advertised sets are find+add,
-find, add, empty. With delivered ItemRead and fetch on, insert fetch into each set (find+fetch+add,
-find+fetch, fetch+add, fetch). All eight states are tested: disabled tools invoke no supplied contract,
-legacy reader or extra peer request. A remote disabled find/fetch/add rejection omits
-meta.library_revision: no Library snapshot was read, so it must not fabricate lib:1 as an identity.
-Local rejection behavior and put/send are unchanged. Domain/exposure denial likewise precedes item reads.
-
-## ADR 0058 checkpoint 9b-fetch-items: canonical item YAML only
+## Canonical item YAML projection
 
 `ILibraryItemReadUseCases` reads one item from an owning-Library snapshot. The use-case assembly
 references only Core. Its immutable result contains typed bibliographic metadata, explicit
@@ -165,29 +78,14 @@ It is not a pre-serialized JSON string and contains no resolved filesystem path 
 
 The existing Infrastructure encoder's field builder is extracted as internal Project; legacy Encode
 and the delivered projection share it, including field order and the existing creator/date fallback.
-Decode, CslDateParts and put are not changed. MCP alone applies its existing tag/collection exposure
+MCP alone applies its existing tag/collection exposure
 and VFS fetch permissions through one shared decoration helper, then calls the generic YAML encoder.
 Collections retain binary-name/id order; document links retain primary/created/id order.
 The SQL reader uses a fixed number of indexed, parameterized reads in one transaction, never N+1.
 Both actual id/key query plans are tested as SEARCH; no migration or new index is added.
 
-| Fetch scope | Local | Remote |
-| --- | --- | --- |
-| items/{guid}.yml | Delivered item-read projection; same YAML, envelopes, ranges and lifecycle errors | Delivered |
-| obsolete items/{guid}.bib | Existing BibLaTeX export and obsoleted warning unchanged | capability_unavailable; never a YAML substitute |
-| texts/pages/maps/evidence, images, translations, styles, runs, plugins, library singleton, full-text query | Existing local path unchanged | capability_unavailable; never empty/not-found/local fallback |
-
-The peer route is `/peer/library/v1/item-read`, operation item, with the existing credential/Library
-scoping, admitted lease, expiry/revocation, cancellation/deadline and bounded transport. Negotiated
-ItemRead=false (including older peers missing it) rejects on the client without an extra RPC.
-Selectors accept exactly one nonempty id or an internal citation key (max 512 characters); the MCP
-URI grammar remains GUID-only. Related arrays are capped at 4096 and the complete projection at
-1 MiB inside the existing 2 MiB wire bound; excess is explicit item_read_too_large, never partial success.
-
-Remote find root discovery still lists only items/. Fetch is not advertised separately per resource;
-callers discover the items/*.yml-only restriction in tools/list's fetch description and URI schema,
-and the negotiated ItemRead descriptor. Tools/list hides fetch without ItemRead or when its switch
-is off. No put/send migration or UI migration is part of this checkpoint.
+The MCP URI grammar remains GUID-only. The peer's internal selector and wire bounds are specified
+in [the peer protocol](remote-catalog.md#session-capabilities-and-data-routes).
 
 ## Native resource profile and 0.4.0 migration
 
@@ -617,20 +515,37 @@ BEHAVIOUR
 
 `pages` range 的 START/END 是包含端点的一基物理 PDF 页码，与 `page-{page-index}.xml` 使用同一编号；`boxes` range 按页面 XML 中的显示顺序定位完整 box 节点；不得在 API 边界使用零基页码。
 
+- Canonical text reads use committed current or explicitly selected historical revisions. Local
+  and remote use the same MCP range/formatting rules, including ancestor context for a partial
+  nested-box range. A read must not create an edit session or invoke PDF rendering.
+- Local document maps, CSL styles, Library aggregate YAML/legacy TOON and obsolete
+  `items/{guid}.bib` are read-only projections. BibLaTeX serialization preserves its warning and
+  errors (including an empty stored citation key), never repairs metadata or substitutes YAML.
+- Translation directories are browsable, not fetchable. Fetching translation content never
+  persists realignment: a stale source yields `REVISION_CONFLICT` for canonical XML or
+  `NOT_FOUND` for legacy Markdown; the typed translation status reports `stale`. Only the
+  translation workflow may realign persisted translations.
+
 ## 5 `put`（有限写入）
 
-### CP12：条目乐观并发（破坏性变更，未发布）
+### 条目乐观并发
 
-本地会话的 canonical `items/{id}.yml` put 必须携带调用方提供的 `expected_updated_at`。
+本地和已协商 `ItemWrite` 的远程会话中，canonical `items/{id}.yml` put 必须携带调用方提供的 `expected_updated_at`。
 先 fetch item，读取 YAML 的 `extensions.patchouli.updated_at`（UTC、精确 `O` 格式、七位小数和 `+00:00`），原样传回：
 `patchouli.put {"uri":"items/<id>.yml","content":"...","expected_updated_at":"<fetch emitted timestamp>"}`；
 CLI 对应 `put <URI> --from <PATH> --expected-updated-at '<fetch emitted timestamp>'`。
 该字段是 Patchouli extension 的只读版本元数据，不属于 CSL profile，不是 CSL 的 `version`。
-这是此前 item-fetch 字节兼容性的显式 supersession：仅在 `extensions.patchouli` 增加 `updated_at`，其他内容/顺序/字段不变；旧代理缺失参数现在返回 **MISSING_PRECONDITION（14）**，格式不精确也返回该错误，均不写入。
+缺失参数或格式不精确均返回 **MISSING_PRECONDITION（14）**，不写入。
 有效但过期的令牌原样交给现有 `UpdateItemRequest.ExpectedUpdatedAt`，由原条目更新事务返回 **REVISION_CONFLICT（5）**，而不是验证失败或 NOT_FOUND。
-同内容 put 仍执行原有重写并推进一次 Library revision；本 checkpoint 不引入 no-op 优化。
-远程 `ItemWrite=false`，在任何 catalog/descriptor/transport 访问前以 `capability_unavailable` 拒绝；其他 put 域保持原路径。
-MCP 没有扩展 `min_host_version` 式的宿主版本门禁；调用方必须按运行时工具 Schema 使用新参数。本变更已先记入 Unreleased changelog，尚未提升应用版本。
+同内容 put 仍会重写并推进一次 Library revision。远程未协商 `ItemWrite` 时，以 `capability_unavailable` 拒绝，不发送请求。
+
+### 源文页 box 写入与清理
+
+本地和已协商 `PageContent` 的远程会话复用同一个页面编辑管线：在 begin 事务内检查
+`source_revision`，校验全部输入后执行一次原子的源文叶子 box 批量修改，再提交工作修订。
+活动的 UI 草稿不能被覆盖；回收站或已合并条目所属文献拒绝写入。成功保留 box ID，推进一次
+Library revision（即使内容相同）。失败清理只能丢弃仍与预期相符的草稿，检查在原丢弃事务内执行。
+若 OCR 等写入已替换草稿，返回 `page_edit_superseded_draft` / `REVISION_CONFLICT`（5），明确保留草稿并结束所有权；远程使用 `seal-owner`，不执行强制丢弃。未协商 `PageContent` 时不发送请求。
 
 
 ```text

@@ -16,11 +16,6 @@ boundary requirement. The target should compile once, cache the resulting DLL, a
 the host while preserving host-owned version checks and atomic data commits. The host provides
 resources rather than approving extension permissions.
 
-Existing exploratory evidence is in `.tmp/ext-spike/run-1/results/`; those are
-preliminary experiments with limited smoke/build scope, not acceptance results. Subsequent
-SDK-absence evidence and production-path results are tracked in
-[extension-validation](../protocols/extension-validation.md).
-
 ## Decision
 
 - Compile FSX packages and cache compiled DLLs for host execution in a per-generation collectible
@@ -54,10 +49,5 @@ validation, and host contract checks remain required before activation. F# compi
 SDK tests, and compiled-extension integration are correctness checks; high-count endurance and
 performance loops use a separate explicit runner entry point rather than normal Full acceptance.
 
-## Verification state
-
-Implementation and acceptance are ongoing. Do not describe this ADR as proven or the new runtime as
-fully validated until the relevant compiler, SDK, integration, and lifecycle checks have run. The
-pre-existing `.tmp/ext-spike/run-1/results/` experiments are exploratory evidence only
-and must be cited with their limited smoke/build scope when used; they do not establish NuGet SDK
-support or production unload behavior.
+Verification entry points are in the [extension contract](../protocols/extension-contracts.md#regression-coverage).
+Delivery and acceptance are tracked in [issue #8](https://github.com/kwadraten/patchouli/issues/8).

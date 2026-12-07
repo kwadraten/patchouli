@@ -59,5 +59,4 @@ dynamic content-format plugin registry remain outside this change.
 Implementation evidence must distinguish unit/contract tests, headless UI interaction,
 and real desktop acceptance. Compilation alone does not establish the complete editing
 workflow.
-Current verification evidence is recorded in
-[Extension validation](../protocols/extension-validation.md).
+Historical validation is retained in [issue #8](https://github.com/kwadraten/patchouli/issues/8).

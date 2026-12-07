@@ -107,6 +107,26 @@ public sealed class DesktopInstanceActivationTests(AvaloniaSharedSessionFixture 
     }
 
     [Fact]
+    public async Task Explicit_exit_closes_without_waiting_for_the_tray_probe()
+    {
+        HeadlessUnitTestSession session = headless.Session;
+        await session.Dispatch(() =>
+        {
+            TaskCompletionSource<bool> probe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            MainWindow window = new(new MainWindowViewModel(), true, () => probe.Task);
+            bool closed = false;
+            window.Closed += (_, _) => closed = true;
+
+            window.Show();
+            window.RequestExit();
+
+            closed.Should().BeTrue();
+            probe.Task.IsCompleted.Should().BeFalse();
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Closing_before_probe_settles_waits_then_hides_when_host_exists()
     {
         HeadlessUnitTestSession session = headless.Session;

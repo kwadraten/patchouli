@@ -1,10 +1,8 @@
 # Extension contracts
 
-This is the implementation contract for the trusted compiled-FSX extension redesign in
-[ADR 0053](../adr/0053-trusted-compiled-fsx-extensions.md). It describes the intended contract;
-implementation and acceptance are in progress, not declared complete. Earlier operational
-evidence remains in [Extension validation](extension-validation.md), and does not establish
-acceptance of this redesign.
+This is the implementation contract for the trusted compiled-FSX runtime in
+[ADR 0053](../adr/0053-trusted-compiled-fsx-extensions.md). Historical delivery and acceptance
+belong to [issue #8](https://github.com/kwadraten/patchouli/issues/8) and the owning feature issues.
 Author-facing guidance (SDK usage, nullability rules, examples) lives in the distributed skill's
 [EXTENDING reference](../skills/patchouli/references/EXTENDING.md); keep it consistent with this contract.
 
@@ -13,8 +11,7 @@ Author-facing guidance (SDK usage, nullability rules, examples) lives in the dis
 [ADR 0055](../adr/0055-versioned-binary-built-in-extensions.md) defines the next revision
 for [issue #8](https://github.com/kwadraten/patchouli/issues/8). It takes precedence over
 editable-built-in/source-preservation statements below. `/4` compatibility, version selection
-and source preflight are integrated; actual verification and remaining acceptance limits are
-recorded in the validation document.
+and source preflight share the regression coverage below.
 
 - New declarations use `patchouli.extensions/4`; the new host accepts both `/3` and `/4`
   through the same domain interfaces. Parsing, compilation, cached artifacts, restoration
@@ -44,9 +41,9 @@ recorded in the validation document.
   string contents are not directives. Configuration reads do not start compilers or SDK probes.
 - All extension lists expose icon-only Add/toolbar actions; Add selects an existing same-kind
   template and a new ID, creates an independent source draft and opens its editor without activation.
-- Skill examples use installed read-only built-in sources to implement an independent extension. Community
-  repository/store support is future work; origin/ID/version/protocol/artifact metadata should
-  permit it without implementing store discovery or update UI in this batch.
+- Skill examples use installed read-only built-in sources to implement an independent extension.
+  Community installation uses the shared package version policy; explicit author edits and recovery
+  remain separate from the store's install operation.
 
 Implementation order, legacy migration details and required acceptance cases are in ADR 0055.
 
@@ -61,6 +58,18 @@ Implementation order, legacy migration details and required acceptance cases are
 | Metadata | Identifier lookup and candidate content | Read-only proposal, expected-version check, atomic metadata/identifier application | Concurrent edits conflict; invalid identifiers cannot leave partial metadata |
 | OCR | Whole-task input order, cross-input and cross-page batching, concurrency, request-level retry, recognition and normalization to MinerU content semantics | Page/input identity and frozen baselines, lazy bounded input materialization, per-page exactly-once candidate settlement and receipts, Working Revision/adoption, progress and cancellation | Foreign inputs or pages, stale revisions, invalid geometry or payloads, and duplicate settlements are rejected; a page settles exactly once; unfinished inputs settle as Failed/Cancelled; candidates never write document trees directly |
 | Retrieval | Explicit reranking of host-supplied search candidates | Search evidence and candidate limits, lease/config snapshot, candidate identity and finite-score validation | Results cannot introduce or duplicate units; this SDK capability does not enable retrieval automatically or imply default vector/hybrid search |
+
+## Regression coverage
+
+- `BuiltInExtensionUpgradeTests` and `ExtensionManagerLifecycleTests`: version selection,
+  mixed historical digest labels, Active/LKG fallback, and unchanged active leases on failure.
+- `ExtensionCompilerTests` and `BuiltInExtensionArtifactTests`: production compilation and
+  artifact identity; verified binaries bypass SDK restore, while cold NuGet restores require an SDK.
+- `TranslationJobContractTests`, `TranslationJobWorkflowTests`, and `BuiltInOcrExtensionsTests`:
+  production job wiring, page settlement and bundled execution. Fixture results do not establish
+  real provider, model-weight or installed-package acceptance.
+- Use `scripts/run-tests.fsx` for recorded regression runs and the separate
+  `tests/Patchouli.Extensions.Tests/Patchouli.Extensions.Tests.fsproj` for compiled SDK checks.
 
 ## Authoring
 

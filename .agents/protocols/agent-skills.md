@@ -66,6 +66,11 @@ This does not change its managed workspace mapping. Existing user files at the f
   its capability/data boundaries are independent of Skill delivery.
 - Status inspection does not create directories. User and managed files are device-local and are
   not Library snapshot content.
+- Symlinks and reparse points at or below a scope's trusted root are rejected even when they
+  point back inside it. OS-owned links above that root (for example Fedora Atomic's `/home`)
+  are allowed only when real-path resolution preserves the same relative suffix under the
+  resolved trusted root. A missing registration file is valid and a status/maintenance read
+  does not create it. Native acceptance belongs to [#73](https://github.com/kwadraten/patchouli/issues/73).
 
 The Skill exposes the delivered static Plugin find/fetch/send surface plus declared `[[ui.views]]`
 view descriptors and their desktop WebView containers; it does not promote planned managed files,
