@@ -52,6 +52,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     private sealed record WorkspacePage(PageId PageId, int UserRotation = 0);
 
     private int _renderGeneration;
+    private CancellationTokenSource? _pageTurnCancellation;
     private AsyncOperationLifetime _operations = new();
 
     internal IDisposable? EnterOperation()
@@ -221,9 +222,10 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         Register(System.Reactive.Disposables.Disposable.Create(() =>
             ChapterEditor.PropertyChanged -= OnChapterEditorPropertyChanged));
         ReadingImages = new CurrentPageImageSource(() => Image);
-        PreviousPageCommand = new AsyncCommand(PreviousPageAsync, () => PageIndex > 0);
+        PreviousPageCommand = new AsyncCommand(PreviousPageAsync, () => PageIndex > 0, allowConcurrentExecutions: true);
         NextPageCommand =
-            new AsyncCommand(NextPageAsync, () => PageCount > 0 && PageIndex < PageCount - 1);
+            new AsyncCommand(NextPageAsync, () => PageCount > 0 && PageIndex < PageCount - 1,
+                allowConcurrentExecutions: true);
         ReloadCommand = new AsyncCommand(ReloadAsync);
         ZoomInCommand = new AsyncCommand(() =>
         {
@@ -2406,6 +2408,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             Clear();
             _prefetchSubject.Dispose();
             _bookReadingSubject.Dispose();
+            CancelPendingPageTurn();
             _workspaceCancellation.Cancel();
             _workspaceCancellation.Dispose();
             _bookReadingInitialWindowPending = false;
@@ -2481,7 +2484,29 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             _lastNavigationDirection =
                 targetIndex > PageIndex ? 1 : targetIndex < PageIndex ? -1 : _lastNavigationDirection;
             PageIndex = targetIndex;
-            await RenderCurrentPageAsync();
+            _prefetchSubject.OnNext(default);
+            CancellationToken renderToken = ResetPageTurnCancellation();
+            int debounceMs =
+                UiPreferences.NormalizePageTurnDebounceMs(
+                    _main.DeviceSettingsOwner.PresentedUiPreferences.PageTurnDebounceMs);
+            if (debounceMs > 0)
+            {
+                try
+                {
+                    await Task.Delay(debounceMs, renderToken);
+                }
+                catch (OperationCanceledException) when (renderToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+
+            if (renderToken.IsCancellationRequested || PageIndex != targetIndex)
+            {
+                return;
+            }
+
+            await RenderCurrentPageAsync(renderToken);
             if (keepEditing && PageIndex == targetIndex && SourceValidationState == SourceValidationStatus.Current)
             {
                 await EnterEditModeAsync();
@@ -2565,7 +2590,42 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         Zoom = Math.Clamp(value, MinZoom, MaxZoom);
     }
 
-    private async Task RenderCurrentPageAsync()
+    private void CancelPendingPageTurn()
+    {
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _pageTurnCancellation, null);
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            previous.Dispose();
+        }
+    }
+
+    private CancellationToken ResetPageTurnCancellation()
+    {
+        CancelPendingPageTurn();
+        if (_workspaceCancellation.IsCancellationRequested)
+        {
+            return _workspaceCancellation.Token;
+        }
+
+        CancellationTokenSource next = CancellationTokenSource.CreateLinkedTokenSource(_workspaceCancellation.Token);
+        CancellationTokenSource? raced = Interlocked.Exchange(ref _pageTurnCancellation, next);
+        raced?.Dispose();
+        return next.Token;
+    }
+
+    private async Task RenderCurrentPageAsync(CancellationToken? pageToken = null)
     {
         using IDisposable? operation = EnterOperation();
         if (operation is null)
@@ -2578,7 +2638,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
         // a failed or slow render never flashes a blank page.
         int generation = ++_renderGeneration;
         int libraryGeneration = _main.LibraryGeneration;
-        CancellationToken token = _workspaceCancellation.Token;
+        CancellationToken token = pageToken ?? ResetPageTurnCancellation();
         _prefetchSubject.OnNext(default);
         IsBusy = true;
         BeginSourceValidation();
@@ -2746,6 +2806,9 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
             {
                 SchedulePrefetch(media, documentInstanceId);
             }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {

@@ -28,6 +28,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
     private string _persistedFontFamily;
     private double _persistedFontSize;
     private string _persistedCompareMode;
+    private int _persistedPageTurnDebounceMs;
     private IReadOnlyList<string>? _readingFontFamilies;
     private bool _isDirty;
     private bool _isConstructing;
@@ -57,6 +58,8 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         ReadingFontSize = _persistedFontSize;
         _persistedCompareMode = UiPreferences.NormalizeReadingCompareMode(ui.ReadingCompareMode);
         SelectedReadingCompareMode = CompareModeToLabel(_persistedCompareMode);
+        _persistedPageTurnDebounceMs = UiPreferences.NormalizePageTurnDebounceMs(ui.PageTurnDebounceMs);
+        PageTurnDebounceMs = _persistedPageTurnDebounceMs;
         _isConstructing = false;
     }
 
@@ -195,6 +198,28 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         MarkDirty("有未保存的更改");
     }
 
+    /// <summary>PDF page-turn debounce threshold in milliseconds (0 disables debouncing).</summary>
+    [ObservableProperty]
+    public partial int PageTurnDebounceMs { get; set; } = UiPreferences.DefaultPageTurnDebounceMs;
+
+    partial void OnPageTurnDebounceMsChanged(int value)
+    {
+        if (_isConstructing || _isSyncing)
+        {
+            return;
+        }
+
+        int clamped = UiPreferences.NormalizePageTurnDebounceMs(value);
+        if (value != clamped)
+        {
+            PageTurnDebounceMs = clamped;
+            return;
+        }
+
+        UpdateDirtyState();
+        MarkDirty("有未保存的更改");
+    }
+
     public override bool SupportsEditing => true;
 
     [ExcludeFromDerivedGeneration] public override bool IsDirty => _isDirty;
@@ -222,6 +247,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         string fontFamily = SelectedReadingFontFamily;
         double fontSize = ReadingFontSize;
         string compareMode = LabelToCompareMode(SelectedReadingCompareMode);
+        int debounceMs = UiPreferences.NormalizePageTurnDebounceMs(PageTurnDebounceMs);
 
         bool paletteChanged = paletteId != _persistedPaletteId;
         bool modeChanged = themeMode != _persistedThemeMode;
@@ -277,6 +303,22 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             _persistedCompareMode = compareMode;
         }
 
+        if (debounceMs != _persistedPageTurnDebounceMs)
+        {
+            bool debounceSaved = await _main.SavePageTurnDebounceImmediatelyAsync(debounceMs);
+            if (!debounceSaved)
+            {
+                LastError = "无法保存外观设置。";
+                SaveState = SettingsSaveState.Failed;
+                Status = "保存失败";
+                Raise(nameof(IsDirty));
+                Raise(nameof(CanSave));
+                return;
+            }
+
+            _persistedPageTurnDebounceMs = debounceMs;
+        }
+
         UpdateDirtyState();
         LastError = null;
         SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
@@ -312,12 +354,15 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             ReadingFontSize = _persistedFontSize;
             _persistedCompareMode = UiPreferences.NormalizeReadingCompareMode(ui.ReadingCompareMode);
             SelectedReadingCompareMode = CompareModeToLabel(_persistedCompareMode);
+            _persistedPageTurnDebounceMs = UiPreferences.NormalizePageTurnDebounceMs(ui.PageTurnDebounceMs);
+            PageTurnDebounceMs = _persistedPageTurnDebounceMs;
             _isDirty = false;
             Raise(nameof(SelectedPalette));
             Raise(nameof(SelectedThemeMode));
             Raise(nameof(SelectedReadingFontFamily));
             Raise(nameof(ReadingFontSize));
             Raise(nameof(SelectedReadingCompareMode));
+            Raise(nameof(PageTurnDebounceMs));
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
         }
@@ -335,7 +380,8 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             !string.Equals(SelectedReadingFontFamily, _persistedFontFamily, StringComparison.Ordinal);
         bool sizeDirty = ReadingFontSize != _persistedFontSize;
         bool compareModeDirty = LabelToCompareMode(SelectedReadingCompareMode) != _persistedCompareMode;
-        _isDirty = paletteDirty || modeDirty || fontDirty || sizeDirty || compareModeDirty;
+        bool debounceDirty = PageTurnDebounceMs != _persistedPageTurnDebounceMs;
+        _isDirty = paletteDirty || modeDirty || fontDirty || sizeDirty || compareModeDirty || debounceDirty;
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
     }

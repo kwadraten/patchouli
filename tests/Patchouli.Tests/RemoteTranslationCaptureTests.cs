@@ -325,14 +325,14 @@ public sealed class RemoteTranslationCaptureTests
     }
 
     [Fact]
-    public async Task Two_inflight_translation_requests_enforce_existing_per_credential_capacity()
+    public async Task Concurrent_translation_requests_are_not_rejected_by_peer_rate_limit()
     {
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously),
             release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int requests = 0;
         await using FakeTranslationServer upstream = await FakeTranslationServer.StartAsync(async context =>
         {
-            if (Interlocked.Increment(ref requests) == 2)
+            if (Interlocked.Increment(ref requests) == 3)
             {
                 entered.TrySetResult();
             }
@@ -347,10 +347,10 @@ public sealed class RemoteTranslationCaptureTests
         await using RemoteLibrarySession remote = await peer.ConnectAsync();
         Task<Result<TranslationCaptureResult>> first = remote.Translation.SearchAsync("first");
         Task<Result<TranslationCaptureResult>> second = remote.Translation.SearchAsync("second");
+        Task<Result<TranslationCaptureResult>> third = remote.Translation.SearchAsync("third");
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            (await remote.Translation.SearchAsync("third")).ErrorCode.Should().Be(SessionErrorCodes.RateLimited);
         }
         finally
         {
@@ -359,7 +359,8 @@ public sealed class RemoteTranslationCaptureTests
 
         (await first).IsSuccess.Should().BeTrue();
         (await second).IsSuccess.Should().BeTrue();
-        upstream.Requests.Should().HaveCount(2);
+        (await third).IsSuccess.Should().BeTrue();
+        upstream.Requests.Should().HaveCount(3);
     }
 
     [Fact]

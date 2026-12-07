@@ -48,209 +48,196 @@ public sealed partial class CatalogPeerHost
             return;
         }
 
-        if (!_credentials.AdmitInteraction(grant))
+        using MemoryStream body = new();
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) != 0)
         {
-            await ErrorAsync(context, 429, SessionErrorCodes.RateLimited);
+            if (body.Length + count > PeerInteractionProtocol.MaxRequestBytes)
+            {
+                await ErrorAsync(context, 413, WebCaptureErrorCodes.RequestTooLarge);
+                return;
+            }
+
+            await body.WriteAsync(buffer.AsMemory(0, count), context.RequestAborted);
+        }
+
+        PeerInteractionRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<PeerInteractionRequest>(
+                body.GetBuffer().AsSpan(0, (int)body.Length), CatalogPeerProtocol.Json);
+        }
+        catch (JsonException)
+        {
+            await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
             return;
         }
 
+        if (request is null || request.Operation is not { Length: > 0 and <= 32 } ||
+            !_credentials.Validate(grant, request.LibraryId) || !lease.IsCurrent)
+        {
+            await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+            return;
+        }
+
+        if (required == CatalogPeerScope.None)
+        {
+            required = context.Request.Path.Value switch
+            {
+                PeerInteractionProtocol.CitationsPath => request.Operation is "preview" or "import-entry"
+                    ? CatalogPeerScope.BibliographyImport
+                    : CatalogPeerScope.Read,
+                PeerInteractionProtocol.CapturePath =>
+                    request.Operation.StartsWith("translation-", StringComparison.Ordinal)
+                        ? CatalogPeerScope.TranslationInvocation
+                        : CatalogPeerScope.WebCapture,
+                _ => throw new InvalidOperationException("Unknown peer interaction path.")
+            };
+            if (!await RequireScopeAsync(context, grant, required))
+            {
+                return;
+            }
+        }
+
+        Result<LibraryCatalogIdentity> identity =
+            await lease.UseCases.Catalog.GetIdentityAsync(context.RequestAborted);
+        if (identity.IsFailure)
+        {
+            await DomainErrorAsync(context, identity.ErrorCode);
+            return;
+        }
+
+        // Preserve the outer route's actual-Library grant validation, not just request-record equality.
+        if (!_credentials.Validate(grant, identity.Value.LibraryId) ||
+            identity.Value.LibraryId != request.LibraryId)
+        {
+            await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+            return;
+        }
+
+        using CancellationTokenSource invalidation =
+            CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lease.Invalidation,
+                grant.Invalidated.Token);
+        TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero)
+        {
+            await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+            return;
+        }
+
+        invalidation.CancelAfter(remaining);
         try
         {
-            using MemoryStream body = new();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) != 0)
+            if (context.Request.Path == PeerPageContentProtocol.Path)
             {
-                if (body.Length + count > PeerInteractionProtocol.MaxRequestBytes)
+                await PageContentInteractionAsync(context, grant, lease, request, invalidation.Token);
+            }
+            else if (context.Request.Path == PeerInteractionProtocol.DocumentPageReadPath ||
+                     context.Request.Path == PeerInteractionProtocol.ItemWritePath)
+            {
+                await DataInteractionAsync(context, lease.UseCases, request, invalidation.Token);
+            }
+            else if (context.Request.Path == PeerInteractionProtocol.ItemReadPath)
+            {
+                LibraryItemReadRequest read =
+                    Decode<LibraryItemReadRequest>(request.Payload);
+                Result valid = LibraryItemReadValidation.Validate(read);
+                if (request.Operation != "item" || valid.IsFailure)
                 {
-                    await ErrorAsync(context, 413, WebCaptureErrorCodes.RequestTooLarge);
+                    await ErrorAsync(context, 400, AppErrorCodes.ValidationFailed);
                     return;
                 }
 
-                await body.WriteAsync(buffer.AsMemory(0, count), context.RequestAborted);
-            }
-
-            PeerInteractionRequest? request;
-            try
-            {
-                request = JsonSerializer.Deserialize<PeerInteractionRequest>(
-                    body.GetBuffer().AsSpan(0, (int)body.Length), CatalogPeerProtocol.Json);
-            }
-            catch (JsonException)
-            {
-                await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
-                return;
-            }
-
-            if (request is null || request.Operation is not { Length: > 0 and <= 32 } ||
-                !_credentials.Validate(grant, request.LibraryId) || !lease.IsCurrent)
-            {
-                await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
-                return;
-            }
-
-            if (required == CatalogPeerScope.None)
-            {
-                required = context.Request.Path.Value switch
+                if (!lease.UseCases.Capabilities.ItemRead)
                 {
-                    PeerInteractionProtocol.CitationsPath => request.Operation is "preview" or "import-entry"
-                        ? CatalogPeerScope.BibliographyImport
-                        : CatalogPeerScope.Read,
-                    PeerInteractionProtocol.CapturePath =>
-                        request.Operation.StartsWith("translation-", StringComparison.Ordinal)
-                            ? CatalogPeerScope.TranslationInvocation
-                            : CatalogPeerScope.WebCapture,
-                    _ => throw new InvalidOperationException("Unknown peer interaction path.")
-                };
-                if (!await RequireScopeAsync(context, grant, required))
-                {
+                    await ErrorAsync(context, 400, SessionErrorCodes.CapabilityUnavailable);
                     return;
                 }
-            }
 
-            Result<LibraryCatalogIdentity> identity =
-                await lease.UseCases.Catalog.GetIdentityAsync(context.RequestAborted);
-            if (identity.IsFailure)
-            {
-                await DomainErrorAsync(context, identity.ErrorCode);
-                return;
+                await InteractionReply(context, await lease.UseCases.ItemRead.ReadAsync(read, invalidation.Token));
             }
-
-            // Preserve the outer route's actual-Library grant validation, not just request-record equality.
-            if (!_credentials.Validate(grant, identity.Value.LibraryId) ||
-                identity.Value.LibraryId != request.LibraryId)
+            else if (context.Request.Path == PeerInteractionProtocol.BrowsePath)
             {
-                await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
-                return;
-            }
-
-            using CancellationTokenSource invalidation =
-                CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lease.Invalidation,
-                    grant.Invalidated.Token);
-            TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
-            if (remaining <= TimeSpan.Zero)
-            {
-                await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
-                return;
-            }
-
-            invalidation.CancelAfter(remaining);
-            try
-            {
-                if (context.Request.Path == PeerPageContentProtocol.Path)
+                LibraryBrowseRequest browse =
+                    Decode<LibraryBrowseRequest>(request.Payload);
+                Result valid = LibraryBrowseValidation.Validate(browse);
+                if (request.Operation != "items" || valid.IsFailure)
                 {
-                    await PageContentInteractionAsync(context, grant, lease, request, invalidation.Token);
+                    await ErrorAsync(context, 400, AppErrorCodes.ValidationFailed);
+                    return;
                 }
-                else if (context.Request.Path == PeerInteractionProtocol.DocumentPageReadPath ||
-                         context.Request.Path == PeerInteractionProtocol.ItemWritePath)
-                {
-                    await DataInteractionAsync(context, lease.UseCases, request, invalidation.Token);
-                }
-                else if (context.Request.Path == PeerInteractionProtocol.ItemReadPath)
-                {
-                    LibraryItemReadRequest read =
-                        Decode<LibraryItemReadRequest>(request.Payload);
-                    Result valid = LibraryItemReadValidation.Validate(read);
-                    if (request.Operation != "item" || valid.IsFailure)
-                    {
-                        await ErrorAsync(context, 400, AppErrorCodes.ValidationFailed);
-                        return;
-                    }
 
-                    if (!lease.UseCases.Capabilities.ItemRead)
-                    {
-                        await ErrorAsync(context, 400, SessionErrorCodes.CapabilityUnavailable);
-                        return;
-                    }
-
-                    await InteractionReply(context, await lease.UseCases.ItemRead.ReadAsync(read, invalidation.Token));
-                }
-                else if (context.Request.Path == PeerInteractionProtocol.BrowsePath)
+                await InteractionReply(context,
+                    await lease.UseCases.Browse.BrowseAsync(browse, invalidation.Token));
+            }
+            else if (context.Request.Path == PeerInteractionProtocol.CitationsPath)
+            {
+                await CiteAsync(context, lease.UseCases.Citations, request, invalidation.Token);
+            }
+            else
+            {
+                if (request.Operation.StartsWith("translation-", StringComparison.Ordinal))
                 {
-                    LibraryBrowseRequest browse =
-                        Decode<LibraryBrowseRequest>(request.Payload);
-                    Result valid = LibraryBrowseValidation.Validate(browse);
-                    if (request.Operation != "items" || valid.IsFailure)
+                    await TranslateAsync(context, lease.UseCases.Translation, request, grant, invalidation.Token);
+                }
+                else if (request.Operation == "target")
+                {
+                    WebCaptureTargetSelection target = Decode<WebCaptureTargetSelection>(request.Payload);
+                    if (target.LibraryId != request.LibraryId)
                     {
-                        await ErrorAsync(context, 400, AppErrorCodes.ValidationFailed);
+                        await ErrorAsync(context, 400, WebCaptureErrorCodes.TargetNotFound);
                         return;
                     }
 
                     await InteractionReply(context,
-                        await lease.UseCases.Browse.BrowseAsync(browse, invalidation.Token));
+                        await lease.UseCases.Capture.ResolveTargetAsync(target, invalidation.Token));
                 }
-                else if (context.Request.Path == PeerInteractionProtocol.CitationsPath)
+                else if (request.Operation == "save")
                 {
-                    await CiteAsync(context, lease.UseCases.Citations, request, invalidation.Token);
+                    WebCaptureBatch batch = Decode<WebCaptureBatch>(request.Payload);
+                    if (batch.Target is null || batch.Target.LibraryId != request.LibraryId)
+                    {
+                        await ErrorAsync(context, 400, WebCaptureErrorCodes.TargetNotFound);
+                        return;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(batch.SessionId) || batch.SessionId.Length > 128)
+                    {
+                        await ErrorAsync(context, 400, WebCaptureErrorCodes.SessionIdNotProvided);
+                        return;
+                    }
+
+                    Result<WebCaptureBatchResult> result = await lease.UseCases.Capture.SaveBatchAsync(
+                        batch with { SessionId = CaptureSession(grant, batch.SessionId) }, invalidation.Token);
+                    await InteractionReply(context, result.IsSuccess
+                        ? Result<WebCaptureBatchResult>.Success(result.Value with
+                        {
+                            SessionId = batch.SessionId,
+                            Items = result.Value.Items.Select(item => item with
+                            {
+                                Warnings = item.Warnings.Select(warning =>
+                                    warning with { Message = "capture_mapping_warning" }).ToArray()
+                            }).ToArray()
+                        })
+                        : result);
                 }
                 else
                 {
-                    if (request.Operation.StartsWith("translation-", StringComparison.Ordinal))
-                    {
-                        await TranslateAsync(context, lease.UseCases.Translation, request, grant, invalidation.Token);
-                    }
-                    else if (request.Operation == "target")
-                    {
-                        WebCaptureTargetSelection target = Decode<WebCaptureTargetSelection>(request.Payload);
-                        if (target.LibraryId != request.LibraryId)
-                        {
-                            await ErrorAsync(context, 400, WebCaptureErrorCodes.TargetNotFound);
-                            return;
-                        }
-
-                        await InteractionReply(context,
-                            await lease.UseCases.Capture.ResolveTargetAsync(target, invalidation.Token));
-                    }
-                    else if (request.Operation == "save")
-                    {
-                        WebCaptureBatch batch = Decode<WebCaptureBatch>(request.Payload);
-                        if (batch.Target is null || batch.Target.LibraryId != request.LibraryId)
-                        {
-                            await ErrorAsync(context, 400, WebCaptureErrorCodes.TargetNotFound);
-                            return;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(batch.SessionId) || batch.SessionId.Length > 128)
-                        {
-                            await ErrorAsync(context, 400, WebCaptureErrorCodes.SessionIdNotProvided);
-                            return;
-                        }
-
-                        Result<WebCaptureBatchResult> result = await lease.UseCases.Capture.SaveBatchAsync(
-                            batch with { SessionId = CaptureSession(grant, batch.SessionId) }, invalidation.Token);
-                        await InteractionReply(context, result.IsSuccess
-                            ? Result<WebCaptureBatchResult>.Success(result.Value with
-                            {
-                                SessionId = batch.SessionId,
-                                Items = result.Value.Items.Select(item => item with
-                                {
-                                    Warnings = item.Warnings.Select(warning =>
-                                        warning with { Message = "capture_mapping_warning" }).ToArray()
-                                }).ToArray()
-                            })
-                            : result);
-                    }
-                    else
-                    {
-                        await ErrorAsync(context, 400, SessionErrorCodes.CapabilityUnavailable);
-                    }
+                    await ErrorAsync(context, 400, SessionErrorCodes.CapabilityUnavailable);
                 }
             }
-            catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
-            {
-                bool authorized = _credentials.Validate(grant, request.LibraryId);
-                await ErrorAsync(context, authorized ? 503 : 401,
-                    authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
-            }
-            catch (Exception exception) when (exception is JsonException or ArgumentException
-                                                  or InvalidOperationException or NullReferenceException)
-            {
-                await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
-            }
         }
-        finally
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
         {
-            _credentials.EndInteraction(grant);
+            bool authorized = _credentials.Validate(grant, request.LibraryId);
+            await ErrorAsync(context, authorized ? 503 : 401,
+                authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException
+                                              or InvalidOperationException or NullReferenceException)
+        {
+            await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
         }
     }
 

@@ -435,25 +435,6 @@ public sealed class RemoteCitationCaptureTests
         transports.Should().Be(0);
     }
 
-    [Fact]
-    public void Interaction_capacity_is_per_credential_and_released_without_eviction()
-    {
-        CatalogPeerCredentials credentials = new(TimeProvider.System, 60);
-        CatalogPeerCredentialGrant first = credentials.Issue(LibraryId.New(), TimeSpan.FromHours(1));
-        CatalogPeerCredentialGrant second = credentials.Issue(LibraryId.New(), TimeSpan.FromHours(1));
-        CatalogPeerCredentials.Grant a = credentials.Authenticate(first.TakeSecret()!)!;
-        CatalogPeerCredentials.Grant b = credentials.Authenticate(second.TakeSecret()!)!;
-        credentials.AdmitInteraction(a).Should().BeTrue();
-        credentials.AdmitInteraction(a).Should().BeTrue();
-        credentials.AdmitInteraction(a).Should().BeFalse();
-        credentials.AdmitInteraction(b).Should().BeTrue();
-        credentials.EndInteraction(a);
-        credentials.AdmitInteraction(a).Should().BeTrue();
-        credentials.EndInteraction(a);
-        credentials.EndInteraction(a);
-        credentials.EndInteraction(b);
-    }
-
     private static WebCaptureBatch Batch(string id,
         WebCaptureItemFormat format = WebCaptureItemFormat.ZoteroConnectorItem)
     {

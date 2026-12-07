@@ -19,7 +19,7 @@ public enum CatalogPeerScope
     All = Read | ItemWrite | PageEdit | FileImport | BibliographyImport | WebCapture | TranslationInvocation
 }
 
-internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPerMinute)
+internal sealed class CatalogPeerCredentials(TimeProvider clock)
 {
     private readonly object _gate = new();
     private readonly List<Grant> _grants = [];
@@ -179,21 +179,6 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
         }
     }
 
-    internal bool Admit(Grant grant)
-    {
-        lock (_gate)
-        {
-            DateTimeOffset now = clock.GetUtcNow();
-            if (now - grant.Window >= TimeSpan.FromMinutes(1))
-            {
-                grant.Window = now;
-                grant.Requests = 0;
-            }
-
-            return ++grant.Requests <= requestsPerMinute;
-        }
-    }
-
     internal CatalogPeerRevokeResult Revoke(string handle)
     {
         Grant[] revoked;
@@ -266,28 +251,6 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
         }
     }
 
-    internal bool AdmitInteraction(Grant grant)
-    {
-        lock (_gate)
-        {
-            if (grant.Interactions >= 2)
-            {
-                return false;
-            }
-
-            grant.Interactions++;
-            return true;
-        }
-    }
-
-    internal void EndInteraction(Grant grant)
-    {
-        lock (_gate)
-        {
-            grant.Interactions--;
-        }
-    }
-
     internal sealed class Grant(
         string handle,
         byte[] digest,
@@ -315,11 +278,8 @@ internal sealed class CatalogPeerCredentials(TimeProvider clock, int requestsPer
         }
 
         internal bool Revoked { get; set; }
-        internal DateTimeOffset Window { get; set; } = window;
-        internal int Requests { get; set; }
         internal DateTimeOffset UploadWindow { get; set; } = window;
         internal long UploadBytes { get; set; }
         internal bool UploadActive { get; set; }
-        internal int Interactions { get; set; }
     }
 }

@@ -52,101 +52,88 @@ public sealed partial class CatalogPeerHost
             limit.MaxRequestBodySize = PeerInteractionProtocol.MaxRequestBytes;
         }
 
-        if (!_credentials.AdmitInteraction(grant))
+        using ILibraryRequestLease? lease = _requests.TryAcquire();
+        if (lease is null || lease.UseCases is not { Kind: LibrarySessionKind.Local, Capabilities.Catalog: true } ||
+            !lease.IsCurrent)
         {
-            await ErrorAsync(context, StatusCodes.Status429TooManyRequests, SessionErrorCodes.RateLimited);
+            await ErrorAsync(context, StatusCodes.Status503ServiceUnavailable, SessionErrorCodes.Unavailable);
             return;
         }
 
+        TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero)
+        {
+            await ErrorAsync(context, StatusCodes.Status401Unauthorized, CatalogPeerProtocol.Unauthorized);
+            return;
+        }
+
+        using CancellationTokenSource invalidation = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted, lease.Invalidation, grant.Invalidated.Token);
+        if (remaining < TimeSpan.FromSeconds(30))
+        {
+            invalidation.CancelAfter(remaining);
+        }
+
+        CancellationToken token = invalidation.Token;
         try
         {
-            using ILibraryRequestLease? lease = _requests.TryAcquire();
-            if (lease is null || lease.UseCases is not { Kind: LibrarySessionKind.Local, Capabilities.Catalog: true } ||
-                !lease.IsCurrent)
+            PeerInteractionRequest? request = await JsonSerializer.DeserializeAsync<PeerInteractionRequest>(
+                context.Request.Body, CatalogPeerProtocol.Json, token);
+            if (request is null || request.Operation != path[PeerLifecycleProtocol.PathPrefix.Length..] ||
+                request.Payload.ValueKind != JsonValueKind.Object)
             {
-                await ErrorAsync(context, StatusCodes.Status503ServiceUnavailable, SessionErrorCodes.Unavailable);
+                await ErrorAsync(context, StatusCodes.Status400BadRequest, CatalogPeerProtocol.InvalidRequest);
                 return;
             }
 
-            TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
-            if (remaining <= TimeSpan.Zero)
+            if (!_credentials.Validate(grant, request.LibraryId))
             {
                 await ErrorAsync(context, StatusCodes.Status401Unauthorized, CatalogPeerProtocol.Unauthorized);
                 return;
             }
 
-            using CancellationTokenSource invalidation = CancellationTokenSource.CreateLinkedTokenSource(
-                context.RequestAborted, lease.Invalidation, grant.Invalidated.Token);
-            if (remaining < TimeSpan.FromSeconds(30))
+            Result<LibraryCatalogIdentity> identity = await lease.UseCases.Catalog.GetIdentityAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (!lease.IsCurrent)
             {
-                invalidation.CancelAfter(remaining);
+                await ErrorAsync(context, StatusCodes.Status503ServiceUnavailable, SessionErrorCodes.Unavailable);
+                return;
             }
 
-            CancellationToken token = invalidation.Token;
-            try
+            if (identity.IsFailure)
             {
-                PeerInteractionRequest? request = await JsonSerializer.DeserializeAsync<PeerInteractionRequest>(
-                    context.Request.Body, CatalogPeerProtocol.Json, token);
-                if (request is null || request.Operation != path[PeerLifecycleProtocol.PathPrefix.Length..] ||
-                    request.Payload.ValueKind != JsonValueKind.Object)
-                {
-                    await ErrorAsync(context, StatusCodes.Status400BadRequest, CatalogPeerProtocol.InvalidRequest);
-                    return;
-                }
-
-                if (!_credentials.Validate(grant, request.LibraryId))
-                {
-                    await ErrorAsync(context, StatusCodes.Status401Unauthorized, CatalogPeerProtocol.Unauthorized);
-                    return;
-                }
-
-                Result<LibraryCatalogIdentity> identity = await lease.UseCases.Catalog.GetIdentityAsync(token);
-                token.ThrowIfCancellationRequested();
-                if (!lease.IsCurrent)
-                {
-                    await ErrorAsync(context, StatusCodes.Status503ServiceUnavailable, SessionErrorCodes.Unavailable);
-                    return;
-                }
-
-                if (identity.IsFailure)
-                {
-                    await DomainErrorAsync(context, identity.ErrorCode);
-                    return;
-                }
-
-                if (identity.Value.LibraryId != request.LibraryId || !_credentials.Validate(grant, request.LibraryId))
-                {
-                    await ErrorAsync(context, StatusCodes.Status401Unauthorized, CatalogPeerProtocol.Unauthorized);
-                    return;
-                }
-
-                ILibraryItemLifecycleUseCases lifecycle = lease.UseCases is ILibraryItemLifecycleProvider provider
-                    ? provider.ItemLifecycle
-                    : UnavailableLibraryItemLifecycle.Instance;
-                await DispatchLifecycleAsync(context, lifecycle, path, request.Payload, token);
+                await DomainErrorAsync(context, identity.ErrorCode);
+                return;
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested &&
-                                                     !context.RequestAborted.IsCancellationRequested)
+
+            if (identity.Value.LibraryId != request.LibraryId || !_credentials.Validate(grant, request.LibraryId))
             {
-                if (context.Response.HasStarted)
-                {
-                    context.Abort();
-                    return;
-                }
+                await ErrorAsync(context, StatusCodes.Status401Unauthorized, CatalogPeerProtocol.Unauthorized);
+                return;
+            }
 
-                bool authorized = _credentials.Validate(grant, grant.Library);
-                await ErrorAsync(context,
-                    authorized ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized,
-                    authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
-            }
-            catch (JsonException)
-            {
-                await ErrorAsync(context, StatusCodes.Status400BadRequest, CatalogPeerProtocol.InvalidRequest);
-            }
+            ILibraryItemLifecycleUseCases lifecycle = lease.UseCases is ILibraryItemLifecycleProvider provider
+                ? provider.ItemLifecycle
+                : UnavailableLibraryItemLifecycle.Instance;
+            await DispatchLifecycleAsync(context, lifecycle, path, request.Payload, token);
         }
-        finally
+        catch (OperationCanceledException) when (token.IsCancellationRequested &&
+                                                 !context.RequestAborted.IsCancellationRequested)
         {
-            _credentials.EndInteraction(grant);
+            if (context.Response.HasStarted)
+            {
+                context.Abort();
+                return;
+            }
+
+            bool authorized = _credentials.Validate(grant, grant.Library);
+            await ErrorAsync(context,
+                authorized ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized,
+                authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
+        }
+        catch (JsonException)
+        {
+            await ErrorAsync(context, StatusCodes.Status400BadRequest, CatalogPeerProtocol.InvalidRequest);
         }
     }
 

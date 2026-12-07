@@ -35,9 +35,13 @@ public sealed record UiPreferences(
     Dictionary<string, string>? SearchPageModes = null,
     bool ParseVirtualLinksInSearchBar = true,
     bool ExpandFullTextSearchResults = true,
-    bool ActivateWindowOnProtocolOpen = true)
+    bool ActivateWindowOnProtocolOpen = true,
+    int PageTurnDebounceMs = UiPreferences.DefaultPageTurnDebounceMs)
 {
     public const double DefaultReadingFontSize = 14;
+    public const int DefaultPageTurnDebounceMs = 80;
+    public const int MinPageTurnDebounceMs = 0;
+    public const int MaxPageTurnDebounceMs = 1000;
 
     public const string ThemeModeSystem = "system";
     public const string ThemeModeLight = "light";
@@ -68,6 +72,11 @@ public sealed record UiPreferences(
         }
 
         return ThemeModeSystem;
+    }
+
+    public static int NormalizePageTurnDebounceMs(int value)
+    {
+        return Math.Clamp(value, MinPageTurnDebounceMs, MaxPageTurnDebounceMs);
     }
 
     public static UiPreferences Default()

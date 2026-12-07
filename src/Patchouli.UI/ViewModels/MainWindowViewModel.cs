@@ -1717,7 +1717,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await _libraryLifecycleGate.WaitAsync();
         try
         {
-            if (_shutdownTask is null && HasOpenRuntimeDatabase && !IsRemoteSession &&
+            if (_shutdownTask is null && HasOpenRuntimeDatabase && !IsRemoteSession && !IsFirstRunVisible &&
                 ReadRemotePeerSettings(_settings)["Enabled"]?.GetValue<bool>() == true)
             {
                 await RemoteLibrary.Sharing.StartConfiguredSharingAsync();
@@ -2912,6 +2912,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IsFirstRunVisible = false;
         await Shell.RefreshItemsAsync();
         await RefreshQueryRewriteEnabledAsync();
+        StartConfiguredCatalogPeerAsync().Observe("catalog-peer", "start-configured-sharing");
     }
 
     private FirstRunViewModel CreateFirstRunViewModel()
@@ -3142,6 +3143,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         Report("对照翻译布局设置已保存。");
+        return true;
+    }
+
+    /// <summary>Persists the PDF rapid page-turn debounce threshold in milliseconds (0 disables debouncing).</summary>
+    public async Task<bool> SavePageTurnDebounceImmediatelyAsync(int debounceMs)
+    {
+        int normalized = UiPreferences.NormalizePageTurnDebounceMs(debounceMs);
+        SettingsSaveResult saved = await UpdateAppOptionsAsync(
+            _settings with { Ui = _settings.Ui with { PageTurnDebounceMs = normalized } }, "Ui");
+        if (!saved.IsSuccess)
+        {
+            ReportError(saved.ErrorMessage ?? "无法保存翻页防抖设置。");
+            return false;
+        }
+
+        Report("翻页防抖设置已保存。");
         return true;
     }
 

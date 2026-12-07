@@ -23,15 +23,19 @@ public sealed class AsyncCommand : IAsyncRelayCommand, INotifyPropertyChanged
         IUnexpectedExceptionSink? unexpectedExceptions = null,
         [CallerArgumentExpression(nameof(run))]
         string? operation = null,
-        IHostActivityTracker? activityTracker = null)
+        IHostActivityTracker? activityTracker = null,
+        bool allowConcurrentExecutions = false)
     {
         _operation = string.IsNullOrWhiteSpace(operation) ? "unknown-command" : operation;
         _unexpectedExceptions = unexpectedExceptions ?? UnexpectedExceptions.Sink;
         _activityTracker = activityTracker ?? ConstructionActivityTracker.Value;
         _run = cancellationToken => ExecuteWithActivityAsync(_ => run(), cancellationToken);
+        AsyncRelayCommandOptions options = allowConcurrentExecutions
+            ? AsyncRelayCommandOptions.AllowConcurrentExecutions
+            : AsyncRelayCommandOptions.None;
         _inner = canExecute is null
-            ? new AsyncRelayCommand(ExecuteFromCommandBoundaryWithoutCancellationAsync)
-            : new AsyncRelayCommand(ExecuteFromCommandBoundaryWithoutCancellationAsync, canExecute);
+            ? new AsyncRelayCommand(ExecuteFromCommandBoundaryWithoutCancellationAsync, options)
+            : new AsyncRelayCommand(ExecuteFromCommandBoundaryWithoutCancellationAsync, canExecute, options);
         _inner.PropertyChanged += OnInnerPropertyChanged;
     }
 
@@ -41,15 +45,19 @@ public sealed class AsyncCommand : IAsyncRelayCommand, INotifyPropertyChanged
         IUnexpectedExceptionSink? unexpectedExceptions = null,
         [CallerArgumentExpression(nameof(run))]
         string? operation = null,
-        IHostActivityTracker? activityTracker = null)
+        IHostActivityTracker? activityTracker = null,
+        bool allowConcurrentExecutions = false)
     {
         _operation = string.IsNullOrWhiteSpace(operation) ? "unknown-command" : operation;
         _unexpectedExceptions = unexpectedExceptions ?? UnexpectedExceptions.Sink;
         _activityTracker = activityTracker ?? ConstructionActivityTracker.Value;
         _run = cancellationToken => ExecuteWithActivityAsync(run, cancellationToken);
+        AsyncRelayCommandOptions options = allowConcurrentExecutions
+            ? AsyncRelayCommandOptions.AllowConcurrentExecutions
+            : AsyncRelayCommandOptions.None;
         _inner = canExecute is null
-            ? new AsyncRelayCommand(ExecuteFromCommandBoundaryAsync)
-            : new AsyncRelayCommand(ExecuteFromCommandBoundaryAsync, canExecute);
+            ? new AsyncRelayCommand(ExecuteFromCommandBoundaryAsync, options)
+            : new AsyncRelayCommand(ExecuteFromCommandBoundaryAsync, canExecute, options);
         _inner.PropertyChanged += OnInnerPropertyChanged;
     }
 

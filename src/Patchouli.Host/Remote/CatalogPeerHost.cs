@@ -21,13 +21,10 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
     private readonly Action<Exception, string, string?> _report;
     private readonly CatalogPeerCredentials _credentials;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
-    private readonly SemaphoreSlim _slots = new(16, 16);
-    private readonly SemaphoreSlim _streamSlots = new(2, 2);
+    private readonly SemaphoreSlim _slots = new(64, 64);
+    private readonly SemaphoreSlim _streamSlots = new(8, 8);
     private CancellationTokenSource _streamShutdown = new();
-    private readonly object _rateGate = new();
     private readonly TimeProvider _clock;
-    private DateTimeOffset _window;
-    private int _globalRequests;
     private WebApplication? _app;
     private bool _disposed;
     public string? Endpoint { get; private set; }
@@ -41,15 +38,14 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
     public bool PersistentReadOnly => _credentials.PersistentReadOnly;
 
     public CatalogPeerHost(ILibraryRequestSource requests, Action<Exception, string, string?> report,
-        TimeProvider? clock = null, int requestsPerMinute = 60,
+        TimeProvider? clock = null, int requestsPerMinute = 0,
         string? uploadDirectory = null, long maxUploadBytes = PeerPdfUploadProtocol.MaxBytes)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(requestsPerMinute, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(requestsPerMinute, 240);
+        _ = requestsPerMinute;
         _requests = requests;
         _report = report;
         _clock = clock ?? TimeProvider.System;
-        _credentials = new CatalogPeerCredentials(_clock, requestsPerMinute);
+        _credentials = new CatalogPeerCredentials(_clock);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxUploadBytes, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxUploadBytes, PeerPdfUploadProtocol.MaxBytes);
         _maxUploadBytes = maxUploadBytes;
@@ -83,7 +79,7 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
                 options.Listen(IPAddress.Loopback, port);
                 options.Limits.MaxRequestBodySize = CatalogPeerProtocol.MaxRequestBytes;
                 options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
-                options.Limits.MaxConcurrentConnections = 32;
+                options.Limits.MaxConcurrentConnections = 128;
                 options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
             });
             WebApplication app = builder.Build();
@@ -241,25 +237,6 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
         using CancellationTokenRegistration abort = deadline.Token.Register(context.Abort);
         try
         {
-            bool allowed;
-            lock (_rateGate)
-            {
-                DateTimeOffset now = _clock.GetUtcNow();
-                if (now - _window >= TimeSpan.FromMinutes(1))
-                {
-                    _window = now;
-                    _globalRequests = 0;
-                }
-
-                allowed = ++_globalRequests <= 240;
-            }
-
-            if (!allowed)
-            {
-                await ErrorAsync(context, 429, SessionErrorCodes.RateLimited);
-                return;
-            }
-
             if (context.Request.Host.Host is not ("127.0.0.1" or "localhost") ||
                 context.Request.Headers.Origin.Count != 0)
             {
@@ -280,10 +257,17 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
             SemaphoreSlim slots = pageOwner ? _pageOwnerSlots :
                 uploading ? _uploadSlots :
                 streaming ? _streamSlots : _slots;
-            if (!_credentials.Admit(grant) || !await slots.WaitAsync(0, context.RequestAborted))
+            if (pageOwner)
             {
-                await ErrorAsync(context, 429, SessionErrorCodes.RateLimited);
-                return;
+                if (!await slots.WaitAsync(0, context.RequestAborted))
+                {
+                    await ErrorAsync(context, 429, SessionErrorCodes.RateLimited);
+                    return;
+                }
+            }
+            else
+            {
+                await slots.WaitAsync(context.RequestAborted);
             }
 
             Interlocked.Increment(ref _activeRequests);
@@ -493,87 +477,74 @@ public sealed partial class CatalogPeerHost : IAsyncDisposable, ICatalogPeerCont
             return;
         }
 
-        if (!_credentials.AdmitInteraction(grant))
+        TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero)
         {
-            await ErrorAsync(context, 429, SessionErrorCodes.RateLimited);
+            await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
             return;
         }
 
+        using CancellationTokenSource invalidation = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted, lease.Invalidation, grant.Invalidated.Token);
+        invalidation.CancelAfter(remaining);
+        CancellationToken token = invalidation.Token;
         try
         {
-            TimeSpan remaining = grant.Expires - _clock.GetUtcNow();
-            if (remaining <= TimeSpan.Zero)
+            // HandleAsync sets the Kestrel body limit before the first read, including chunked requests.
+            PeerInteractionRequest? request = await JsonSerializer.DeserializeAsync<PeerInteractionRequest>(
+                context.Request.Body, CatalogPeerProtocol.Json, token);
+            if (request is null || request.Operation is not { Length: > 0 and <= 32 } ||
+                request.Payload.ValueKind != JsonValueKind.Object)
+            {
+                await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
+                return;
+            }
+
+            if (!_credentials.Validate(grant, request.LibraryId))
             {
                 await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
                 return;
             }
 
-            using CancellationTokenSource invalidation = CancellationTokenSource.CreateLinkedTokenSource(
-                context.RequestAborted, lease.Invalidation, grant.Invalidated.Token);
-            invalidation.CancelAfter(remaining);
-            CancellationToken token = invalidation.Token;
-            try
+            ILibraryUseCases useCases = lease.UseCases;
+            Result<LibraryCatalogIdentity> identity = await useCases.Catalog.GetIdentityAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (!lease.IsCurrent)
             {
-                // HandleAsync sets the Kestrel body limit before the first read, including chunked requests.
-                PeerInteractionRequest? request = await JsonSerializer.DeserializeAsync<PeerInteractionRequest>(
-                    context.Request.Body, CatalogPeerProtocol.Json, token);
-                if (request is null || request.Operation is not { Length: > 0 and <= 32 } ||
-                    request.Payload.ValueKind != JsonValueKind.Object)
-                {
-                    await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
-                    return;
-                }
-
-                if (!_credentials.Validate(grant, request.LibraryId))
-                {
-                    await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
-                    return;
-                }
-
-                ILibraryUseCases useCases = lease.UseCases;
-                Result<LibraryCatalogIdentity> identity = await useCases.Catalog.GetIdentityAsync(token);
-                token.ThrowIfCancellationRequested();
-                if (!lease.IsCurrent)
-                {
-                    await ErrorAsync(context, 503, SessionErrorCodes.Unavailable);
-                    return;
-                }
-
-                if (identity.IsFailure)
-                {
-                    await DomainErrorAsync(context, identity.ErrorCode);
-                    return;
-                }
-
-                if (identity.Value.LibraryId != request.LibraryId || !_credentials.Validate(grant, request.LibraryId))
-                {
-                    await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
-                    return;
-                }
-
-                await OcrInteractionAsync(context, useCases, request, grant, token);
+                await ErrorAsync(context, 503, SessionErrorCodes.Unavailable);
+                return;
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested &&
-                                                     !context.RequestAborted.IsCancellationRequested)
+
+            if (identity.IsFailure)
             {
-                if (context.Response.HasStarted)
-                {
-                    context.Abort();
-                    return;
-                }
+                await DomainErrorAsync(context, identity.ErrorCode);
+                return;
+            }
 
-                bool authorized = _credentials.Validate(grant, grant.Library);
-                await ErrorAsync(context, authorized ? 503 : 401,
-                    authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
-            }
-            catch (JsonException)
+            if (identity.Value.LibraryId != request.LibraryId || !_credentials.Validate(grant, request.LibraryId))
             {
-                await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
+                await ErrorAsync(context, 401, CatalogPeerProtocol.Unauthorized);
+                return;
             }
+
+            await OcrInteractionAsync(context, useCases, request, grant, token);
         }
-        finally
+        catch (OperationCanceledException) when (token.IsCancellationRequested &&
+                                                 !context.RequestAborted.IsCancellationRequested)
         {
-            _credentials.EndInteraction(grant);
+            if (context.Response.HasStarted)
+            {
+                context.Abort();
+                return;
+            }
+
+            bool authorized = _credentials.Validate(grant, grant.Library);
+            await ErrorAsync(context, authorized ? 503 : 401,
+                authorized ? SessionErrorCodes.Unavailable : CatalogPeerProtocol.Unauthorized);
+        }
+        catch (JsonException)
+        {
+            await ErrorAsync(context, 400, CatalogPeerProtocol.InvalidRequest);
         }
     }
 

@@ -254,13 +254,18 @@ public sealed class RemoteCatalogSessionTests
     }
 
     [Fact]
-    public async Task Peer_rate_bounds_and_transport_disconnect_are_not_empty_successes()
+    public async Task Peer_allows_rapid_burst_requests_and_transport_disconnect_is_not_empty_success()
     {
-        await using Peer peer = await Peer.CreateAsync(rate: 2);
-        await using RemoteLibrarySession remote = await peer.ConnectAsync(); // first admitted request
-        (await remote.Catalog.BrowseItemsAsync(new LibraryCatalogBrowseRequest(1))).IsSuccess.Should().BeTrue();
-        (await remote.Catalog.BrowseItemsAsync(new LibraryCatalogBrowseRequest(1))).ErrorCode.Should()
-            .Be(SessionErrorCodes.RateLimited);
+        await using Peer peer = await Peer.CreateAsync();
+        await using RemoteLibrarySession remote = await peer.ConnectAsync();
+        List<Task<Result<LibraryCatalogPage>>> burstTasks = new(20);
+        for (int index = 0; index < 20; index++)
+        {
+            burstTasks.Add(remote.Catalog.BrowseItemsAsync(new LibraryCatalogBrowseRequest(1)));
+        }
+
+        Result<LibraryCatalogPage>[] burst = await Task.WhenAll(burstTasks);
+        burst.Should().OnlyContain(result => result.IsSuccess);
         long connection = remote.ConnectionGeneration;
         await peer.Server.StopAsync();
         (await remote.Catalog.GetIdentityAsync()).ErrorCode.Should().Be(SessionErrorCodes.Disconnected);

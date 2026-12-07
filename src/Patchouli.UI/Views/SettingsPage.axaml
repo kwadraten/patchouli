@@ -162,6 +162,11 @@
                               SelectedItem="{Binding SelectedReadingCompareMode}"
                               MinWidth="160" HorizontalAlignment="Left" />
                   </controls:SettingRow>
+                  <controls:SettingRow Label="翻页防抖（毫秒）">
+                    <NumericUpDown Value="{Binding PageTurnDebounceMs}" Minimum="0" Maximum="1000"
+                                   Increment="20" FormatString="0" Width="120" HorizontalAlignment="Left"
+                                   ToolTip.Tip="快速连续翻页时等待该时长后再加载目标页；设为 0 表示不防抖。" />
+                  </controls:SettingRow>
                 </StackPanel>
               </controls:SettingsCard>
             </StackPanel>

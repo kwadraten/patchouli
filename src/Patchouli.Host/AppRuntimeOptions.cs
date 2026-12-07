@@ -502,7 +502,9 @@ public sealed record PatchouliAppSettings(
                     ReadStringStringDict(ui, "SearchPageModes", defaults.Ui.SearchPageModes),
                     ReadBool(ui, "ParseVirtualLinksInSearchBar", defaults.Ui.ParseVirtualLinksInSearchBar),
                     ReadBool(ui, "ExpandFullTextSearchResults", defaults.Ui.ExpandFullTextSearchResults),
-                    ReadBool(ui, "ActivateWindowOnProtocolOpen", defaults.Ui.ActivateWindowOnProtocolOpen)))
+                    ReadBool(ui, "ActivateWindowOnProtocolOpen", defaults.Ui.ActivateWindowOnProtocolOpen),
+                    UiPreferences.NormalizePageTurnDebounceMs(
+                        ReadInt(ui, "PageTurnDebounceMs", defaults.Ui.PageTurnDebounceMs))))
             {
                 MetadataLookup = MetadataLookupAppSettings.MergeWithDefaults(ReadMetadataSources(metadataLookup)),
                 FileScanning = new FileScanningAppSettings(
@@ -734,7 +736,8 @@ public sealed record PatchouliAppSettings(
                 Ui.SearchPageModes,
                 Ui.ParseVirtualLinksInSearchBar,
                 Ui.ExpandFullTextSearchResults,
-                Ui.ActivateWindowOnProtocolOpen
+                Ui.ActivateWindowOnProtocolOpen,
+                PageTurnDebounceMs = UiPreferences.NormalizePageTurnDebounceMs(Ui.PageTurnDebounceMs)
             });
             if (Sync.IsSettingEnabled(LibrarySettingKeys.MetadataLookup))
             {
@@ -952,7 +955,8 @@ public sealed record PatchouliAppSettings(
                     Ui.SearchPageModes,
                     Ui.ParseVirtualLinksInSearchBar,
                     Ui.ExpandFullTextSearchResults,
-                    Ui.ActivateWindowOnProtocolOpen
+                    Ui.ActivateWindowOnProtocolOpen,
+                    PageTurnDebounceMs = UiPreferences.NormalizePageTurnDebounceMs(Ui.PageTurnDebounceMs)
                 });
             }
 
