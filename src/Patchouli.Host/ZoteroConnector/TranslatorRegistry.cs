@@ -128,7 +128,7 @@ internal sealed class TranslatorRegistry(string dataDirectory)
             return new TranslatorSnapshot(TranslatorState.Empty);
         }
 
-        using FileStream stream = File.OpenRead(_path);
+        using FileStream stream = new(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         return new TranslatorSnapshot(JsonSerializer.Deserialize<TranslatorState>(stream)
                                       ?? throw new InvalidDataException("Invalid translator registry."));
     }
@@ -139,8 +139,11 @@ internal sealed class TranslatorRegistry(string dataDirectory)
         string temporary = _path + "." + Guid.NewGuid().ToString("N");
         try
         {
-            TranslatorSnapshot next = new(change(Current.State));
             Directory.CreateDirectory(dataDirectory);
+            // Desktop and headless hosts share the registry. Lock a stable sibling across the atomic replacement.
+            await using FileStream writer = new(_path + ".lock", FileMode.OpenOrCreate, FileAccess.Write,
+                FileShare.None);
+            TranslatorSnapshot next = new(change(Read().State));
             await using (FileStream stream = File.Create(temporary))
             {
                 await JsonSerializer.SerializeAsync(stream, next.State, cancellationToken: token).ConfigureAwait(false);

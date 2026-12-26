@@ -53,6 +53,25 @@ public sealed class TranslatorStoreTests
     }
 
     [Fact]
+    public async Task Refresh_preserves_installs_and_removals_made_by_another_host()
+    {
+        await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
+        using TranslatorFeed feed = new();
+        TranslatorStore desktop = new(new TranslatorRegistry(context.SearchRoot), feed.CreateClient);
+        TranslatorStore headless = new(new TranslatorRegistry(context.SearchRoot), feed.CreateClient);
+        IReadOnlyList<TranslatorListing> entries = await desktop.RefreshAsync(default);
+        await desktop.InstallAsync(entries.Single(entry => entry.FileName == "Refer.js"), default);
+        headless.Installed.Should().ContainSingle();
+        await desktop.InstallAsync(entries.Single(entry => entry.FileName == "CNKI.js"), default);
+        await headless.RefreshAsync(default);
+        headless.Installed.Should().HaveCount(2);
+        await desktop.RemoveAsync("CNKI.js", default);
+        await headless.RefreshAsync(default);
+        new TranslatorRegistry(context.SearchRoot).Current.State.Scripts.Should().ContainSingle()
+            .Which.Listing.FileName.Should().Be("Refer.js");
+    }
+
+    [Fact]
     public async Task Explicitly_installed_dependency_survives_parent_removal()
     {
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
