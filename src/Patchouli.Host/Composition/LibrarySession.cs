@@ -212,7 +212,9 @@ public sealed class LibrarySession
                     reportCleanupFailure: exception => report(exception, "connector-uploads", "cleanup"));
                 citation = new CitationInteropHost(useCases, bridge, report, uploads)
                 {
-                    Translators = new TranslatorRegistry((appPaths ?? new PlatformAppPaths()).Resolve().DataDirectory)
+                    Translators = new TranslatorStore(
+                        new TranslatorRegistry((appPaths ?? new PlatformAppPaths()).Resolve().DataDirectory),
+                        () => services.CreateHttpClient(HostHttpPurpose.PluginCatalog))
                 };
             }
 

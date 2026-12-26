@@ -26,6 +26,7 @@ public sealed class LibraryShellRemoteSessionTests(AvaloniaSharedSessionFixture 
                 RuntimeDatabasePath = settings.CreateDatabasePath("remote-shell-browse")
             };
             await main.OpenRemoteLibraryAsync(new RemoteLibraryConnectionProfile(peer.Server.Endpoint!, peer.Token));
+            (await main.OpenTranslatorStoreAsync()).Should().NotBeNull();
             await main.ShowLibraryCommand.ExecuteAsync();
             LibraryShellViewModel shell = main.Shell;
             shell.ShowFileColumn = true;

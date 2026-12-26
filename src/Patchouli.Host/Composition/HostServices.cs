@@ -135,14 +135,7 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         _logger = logger;
         Credentials = new CredentialStore(settingsPath);
         _networkSettings = settings.Network.Normalize();
-        _transportPolicy = infrastructure?.HttpTransportPolicy ?? new HttpTransportPolicy(_networkSettings,
-            async cancellationToken =>
-            {
-                Result<string> secret = await Credentials
-                    .GetActiveSecretForProviderAsync(ProviderIds.NetworkProxy, cancellationToken)
-                    .ConfigureAwait(false);
-                return secret.IsSuccess ? secret.Value : null;
-            });
+        _transportPolicy = infrastructure?.HttpTransportPolicy ?? CreateNetworkPolicy(_networkSettings, Credentials);
         _httpClients = new HostHttpClientFactory(infrastructure?.HttpHandlerFactory, _transportPolicy);
         HostHttpClientFactory httpClients = _httpClients;
         NetworkConnectionTest = new NetworkConnectionTestService(_transportPolicy);
@@ -528,11 +521,16 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         _transportPolicy.Update(normalized);
     }
 
-    public UI.Device.IDeviceTranslatorStore OpenTranslatorStore(CitationInterop.CitationInteropHost listener)
+    internal static IHttpTransportPolicy CreateNetworkPolicy(NetworkAppSettings network, ICredentialStore credentials)
     {
-        return new ZoteroConnector.TranslatorStore(listener.Translators ??
-                                                   throw new InvalidOperationException(
-                                                       "Translator storage is unavailable."), _pluginCatalogHttpClient);
+        return new HttpTransportPolicy(network,
+            async cancellationToken =>
+            {
+                Result<string> secret = await credentials
+                    .GetActiveSecretForProviderAsync(ProviderIds.NetworkProxy, cancellationToken)
+                    .ConfigureAwait(false);
+                return secret.IsSuccess ? secret.Value : null;
+            });
     }
 
     /// <summary>

@@ -6,7 +6,7 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.Host.ZoteroConnector;
 
-internal sealed partial class TranslatorStore(TranslatorRegistry registry, HttpClient client) : IDeviceTranslatorStore
+internal sealed partial class TranslatorStore(TranslatorRegistry registry, Func<HttpClient> createClient) : IDeviceTranslatorStore
 {
     private const string OfficialUrl = "https://repo.zotero.org/repo/metadata?version=5.0.218&last=0";
 
@@ -15,6 +15,8 @@ internal sealed partial class TranslatorStore(TranslatorRegistry registry, HttpC
 
     private const string ArchiveUrl = "https://codeload.github.com/l0o0/translators_CN/zip/refs/heads/master";
     private const string Prefix = "translators_CN-master/";
+
+    internal TranslatorRegistry Registry => registry;
 
     public IReadOnlyList<InstalledTranslator> Installed
     {
@@ -82,6 +84,7 @@ internal sealed partial class TranslatorStore(TranslatorRegistry registry, HttpC
 
     private async Task<byte[]> DownloadAsync(string url, int limit, CancellationToken token)
     {
+        using HttpClient client = createClient();
         using HttpResponseMessage response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();

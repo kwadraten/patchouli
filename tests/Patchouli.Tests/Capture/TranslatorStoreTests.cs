@@ -15,9 +15,8 @@ public sealed class TranslatorStoreTests
     {
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
         TranslatorRegistry registry = new(context.SearchRoot);
-        TranslatorFeed feed = new();
-        using HttpClient client = new(feed);
-        TranslatorStore store = new(registry, client);
+        using TranslatorFeed feed = new();
+        TranslatorStore store = new(registry, () => new HttpClient(feed, false));
         using TranslatorStoreSettingsViewModel page = new(() => Task.FromResult<IDeviceTranslatorStore>(store));
         await page.LoadAsync();
         page.Query = "知网";
@@ -55,8 +54,8 @@ public sealed class TranslatorStoreTests
     public async Task Explicitly_installed_dependency_survives_parent_removal()
     {
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
-        using HttpClient client = new(new TranslatorFeed());
-        TranslatorStore store = new(new TranslatorRegistry(context.SearchRoot), client);
+        using TranslatorFeed feed = new();
+        TranslatorStore store = new(new TranslatorRegistry(context.SearchRoot), () => new HttpClient(feed, false));
         IReadOnlyList<TranslatorListing> entries = await store.RefreshAsync(default);
         await store.InstallAsync(entries.Single(entry => entry.FileName == "Refer.js"), default);
         await store.InstallAsync(entries.Single(entry => entry.FileName == "CNKI.js"), default);

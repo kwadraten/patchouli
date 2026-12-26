@@ -68,10 +68,13 @@ public sealed partial class MainWindowViewModel
 
     internal async Task<IDeviceTranslatorStore> OpenTranslatorStoreAsync()
     {
-        HostServices services = await ServicesAsync();
-        return services.OpenTranslatorStore(_citationInteropHost ??
-                                            throw new InvalidOperationException(
-                                                UiText.Get("TranslatorStoreUnavailable")));
+        if (_citationInteropHost is null && !IsRemoteSession)
+        {
+            await ServicesAsync();
+        }
+
+        return _citationInteropHost?.TranslatorStore ??
+               throw new InvalidOperationException(UiText.Get("TranslatorStoreUnavailable"));
     }
 
     internal async Task<(IDeviceCslStyles Styles, Func<bool> IsCurrent)> OpenCslStylesAsync(

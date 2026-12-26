@@ -34,8 +34,8 @@ public sealed class ZoteroConnectorHttpTests
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
         TranslatorRegistry registry = new(context.SearchRoot);
         await using ConnectorServer server = await ConnectorServer.StartAsync(context.Capture, registry: registry);
-        using HttpClient client = new(new TranslatorFeed());
-        TranslatorStore store = new(registry, client);
+        using TranslatorFeed feed = new();
+        TranslatorStore store = new(registry, () => new HttpClient(feed, false));
         await store.InstallAsync((await store.RefreshAsync(default)).Single(item => item.FileName == "CNKI.js"),
             default);
         HttpReply ping = await server.SendAsync("POST", "/connector/ping", "{}", Api);

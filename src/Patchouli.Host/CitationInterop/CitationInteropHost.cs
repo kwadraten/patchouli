@@ -80,7 +80,8 @@ public sealed class CitationInteropHost : IAsyncDisposable
         _reportUnexpectedException = reportUnexpectedException;
     }
 
-    internal TranslatorRegistry? Translators { get; init; }
+    internal TranslatorStore? Translators { get; init; }
+    public UI.Device.IDeviceTranslatorStore? TranslatorStore => Translators;
 
     public CitationInteropHostStatusSnapshot Status { get; private set; } =
         new(CitationInteropHostStatus.Stopped, "兼容服务未启动。", null);
@@ -166,7 +167,7 @@ public sealed class CitationInteropHost : IAsyncDisposable
                             settings.ZoteroConnectorEnabled && requestUseCases.Capabilities.WebCapture
                                 ? new ZoteroConnectorRequestHandler(
                                     () => requestUseCases.Capabilities.WebCapture ? requestUseCases.Capture : null,
-                                    report, generationToken, _uploads, Translators)
+                                    report, generationToken, _uploads, Translators?.Registry)
                                 : null;
                         return new CitationInteropRequestLease(cayw, new JsonRpcHandler(service), connector, lease);
                     }
@@ -183,7 +184,7 @@ public sealed class CitationInteropHost : IAsyncDisposable
                 ZoteroConnectorRequestHandler? connector = settings.ZoteroConnectorEnabled
                     ? new ZoteroConnectorRequestHandler(
                         () => _useCases.Capabilities.WebCapture ? _useCases.Capture : null,
-                        report, generationShutdown.Token, _uploads, Translators)
+                        report, generationShutdown.Token, _uploads, Translators?.Registry)
                     : null;
                 server = new CitationInteropHttpServer(
                     new CaywRequestHandler(service, _bridge, reportUnexpected: report),
