@@ -29,7 +29,7 @@ public sealed class ZoteroConnectorHttpTests
     ];
 
     [Fact]
-    public async Task Ping_get_is_html_and_post_reports_m3_attachment_capability_with_protocol_headers()
+    public async Task Ping_get_is_html_and_post_disables_downloads_without_upload_staging()
     {
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
         await using ConnectorServer server = await ConnectorServer.StartAsync(context.Capture);
@@ -44,9 +44,9 @@ public sealed class ZoteroConnectorHttpTests
         post.Status.Should().Be(200);
         using JsonDocument body = JsonDocument.Parse(post.Body);
         JsonElement prefs = body.RootElement.GetProperty("prefs");
-        // M3: PDF attachments are delivered end to end, so the Connector downloads associated
-        // files and streams them to saveAttachment. Snapshots stay off.
-        prefs.GetProperty("downloadAssociatedFiles").GetBoolean().Should().BeTrue();
+        prefs.GetProperty("downloadAssociatedFiles").GetBoolean().Should().BeFalse();
+        body.RootElement.GetProperty("patchouli").GetProperty("capabilities")
+            .GetProperty("attachments").GetBoolean().Should().BeFalse();
         prefs.GetProperty("supportsAttachmentUpload").GetBoolean().Should().BeFalse();
         prefs.GetProperty("automaticSnapshots").GetBoolean().Should().BeFalse();
         prefs.TryGetProperty("translatorsHash", out _).Should().BeFalse();

@@ -181,10 +181,24 @@ public sealed class ZoteroItemMapperTests
         mapped.Warnings.Should().Contain(w => w.Field == "archive" && w.Code == ZoteroItemMapper.WarningFieldNotInType);
     }
 
+    [Fact]
+    public void Connector_keeps_arxiv_comments_in_provenance_separate_from_extra()
+    {
+        ZoteroMappedItem mapped = MapOk("""
+                                        {"itemType":"preprint","title":"Paper","extra":"arXiv:1706.03762",
+                                         "notes":[{"note":"Comment: 15 pages, 5 figures"}]}
+                                        """);
+        mapped.Request.Note.Should().Be("arXiv:1706.03762");
+        using JsonDocument provenance = JsonDocument.Parse(mapped.ProvenanceJson);
+        provenance.RootElement.GetProperty("notes")[0].GetProperty("note").GetString()
+            .Should().Be("Comment: 15 pages, 5 figures");
+        mapped.Warnings.Should().Contain(w => w.Code == ZoteroItemMapper.WarningChildNotes);
+    }
+
     [Theory]
     [InlineData("""{"itemType":"journalArticle","title":"A","attachments":[{"title":"PDF","url":"https://x/a.pdf"}]}""",
         WebCaptureErrorCodes.UnsupportedPayload)]
-    [InlineData("""{"itemType":"journalArticle","title":"A","notes":[{"note":"n"}]}""",
+    [InlineData("""{"itemType":"journalArticle","title":"A","notes":[{"note":"n","other":{}}]}""",
         WebCaptureErrorCodes.UnsupportedPayload)]
     [InlineData("""{"itemType":"note","note":"n"}""", WebCaptureErrorCodes.UnsupportedPayload)]
     [InlineData("""{"itemType":"attachment","title":"PDF"}""", WebCaptureErrorCodes.UnsupportedPayload)]

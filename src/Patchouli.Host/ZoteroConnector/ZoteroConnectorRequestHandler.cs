@@ -73,7 +73,7 @@ public sealed partial class ZoteroConnectorRequestHandler
     public static readonly IReadOnlySet<string> UnsupportedEndpoints = new HashSet<string>(StringComparer.Ordinal)
     {
         "saveStandaloneAttachment", "saveSingleFile", "saveSnapshot", "updateSession",
-        "getRecognizedItem", "hasAttachmentResolvers", "saveAttachmentFromResolver", "getTranslators", "detect",
+        "getRecognizedItem", "saveAttachmentFromResolver", "getTranslators", "detect",
         "getTranslatorCode", "import", "installStyle", "getClientHostnames", "proxies", "sendToBack",
         "document/execCommand", "document/respond"
     };
@@ -177,6 +177,13 @@ public sealed partial class ZoteroConnectorRequestHandler
             case "getSelectedCollection":
                 await HandleGetSelectedCollectionAsync(context, hasApiHeader, apiVersion);
                 return;
+            case "hasAttachmentResolvers":
+                if (await ValidateSmallObjectAsync(context, hasApiHeader, apiVersion))
+                {
+                    await WriteJsonAsync(context, StatusCodes.Status200OK, JsonValue.Create(false));
+                }
+
+                return;
             case "saveItems":
                 await HandleSaveItemsAsync(context, hasApiHeader, apiVersion);
                 return;
@@ -229,23 +236,22 @@ public sealed partial class ZoteroConnectorRequestHandler
             return;
         }
 
-        await WriteJsonAsync(context, StatusCodes.Status200OK, PingResponse());
+        await WriteJsonAsync(context, StatusCodes.Status200OK, PingResponse(_uploads is not null));
     }
 
-    /// <summary>
-    /// The ping capability document. M3 (issue #59): PDF attachments are accepted end to end, so
-    /// <c>downloadAssociatedFiles</c> is on — the Connector downloads associated PDFs and streams
-    /// them to <c>saveAttachment</c>. Snapshots and session updates stay explicitly off; every
-    /// unimplemented feature remains a declared false, never an implied true.
-    /// </summary>
     public static JsonObject PingResponse()
+    {
+        return PingResponse(true);
+    }
+
+    private static JsonObject PingResponse(bool attachments)
     {
         return new JsonObject
         {
             ["prefs"] = new JsonObject
             {
                 ["automaticSnapshots"] = false,
-                ["downloadAssociatedFiles"] = true,
+                ["downloadAssociatedFiles"] = attachments,
                 ["supportsAttachmentUpload"] = false,
                 ["supportsTagsAutocomplete"] = false,
                 ["canUserAddNote"] = false,
@@ -262,7 +268,7 @@ public sealed partial class ZoteroConnectorRequestHandler
                 {
                     ["saveItems"] = true,
                     ["getSelectedCollection"] = true,
-                    ["attachments"] = true,
+                    ["attachments"] = attachments,
                     ["snapshots"] = false,
                     ["sessionUpdate"] = false,
                     ["translationServer"] = false
@@ -271,11 +277,21 @@ public sealed partial class ZoteroConnectorRequestHandler
         };
     }
 
-    private async Task HandleGetSelectedCollectionAsync(HttpContext context, bool hasApiHeader, int apiVersion)
+    private async Task<bool> ValidateSmallObjectAsync(HttpContext context, bool hasApiHeader, int apiVersion)
     {
         if (!await CheckPostAsync(context, hasApiHeader, apiVersion, MaxSmallBodyBytes, false) ||
-            await ReadBodyAsync(context, MaxSmallBodyBytes) is not { } body ||
-            await ParseObjectAsync(context, body) is null)
+            await ReadBodyAsync(context, MaxSmallBodyBytes) is not { } body)
+        {
+            return false;
+        }
+
+        using JsonDocument? document = await ParseObjectAsync(context, body);
+        return document is not null;
+    }
+
+    private async Task HandleGetSelectedCollectionAsync(HttpContext context, bool hasApiHeader, int apiVersion)
+    {
+        if (!await ValidateSmallObjectAsync(context, hasApiHeader, apiVersion))
         {
             return;
         }
@@ -319,7 +335,7 @@ public sealed partial class ZoteroConnectorRequestHandler
             ["libraryName"] = value.Level == 0 ? value.Name : null,
             ["libraryEditable"] = true,
             ["editable"] = true,
-            ["filesEditable"] = false,
+            ["filesEditable"] = _uploads is not null,
             ["id"] = value.Id,
             ["name"] = value.Name,
             ["targets"] = new JsonArray
@@ -328,7 +344,7 @@ public sealed partial class ZoteroConnectorRequestHandler
                 {
                     ["id"] = value.Id,
                     ["name"] = value.Name,
-                    ["filesEditable"] = false,
+                    ["filesEditable"] = _uploads is not null,
                     ["level"] = value.Level
                 }
             },
@@ -405,6 +421,11 @@ public sealed partial class ZoteroConnectorRequestHandler
                 return;
             }
 
+            if (saved.Value.Items.Any(item => item.Warnings.Any(w => w.Code == ZoteroItemMapper.WarningChildNotes)))
+            {
+                context.Response.Headers["X-Patchouli-Warning"] = ZoteroItemMapper.WarningChildNotes;
+            }
+
             context.Response.StatusCode = StatusCodes.Status201Created;
             context.Response.ContentType = "application/json";
             context.Response.ContentLength = 0;
@@ -413,7 +434,7 @@ public sealed partial class ZoteroConnectorRequestHandler
 
     /// <summary>
     /// Issue #59 M3: <c>saveAttachment</c>. The session id comes from the query string and the
-    /// parent item key from the <c>X-Metadata</c> header (RFC 2047-decoded before parsing); the
+    /// parent item key from the <c>X-Metadata</c> header; the
     /// body is the raw file stream. The staging service enforces the declared length, the bound
     /// and the PDF magic bytes — declared headers are never trusted — and the capture use case
     /// resolves the parent through the session's source-key map and attaches the verified file
@@ -468,6 +489,12 @@ public sealed partial class ZoteroConnectorRequestHandler
         }
 
         string fileName = string.IsNullOrWhiteSpace(metadata.Title) ? "attachment.pdf" : metadata.Title.Trim();
+        if (!fileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) &&
+            !fileName.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
+        {
+            fileName += ".pdf";
+        }
+
         using CancellationTokenSource linked =
             CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _shutdownToken);
         StagedUpload? staged = null;
@@ -551,7 +578,7 @@ public sealed partial class ZoteroConnectorRequestHandler
         JsonDocument? document = null;
         try
         {
-            document = JsonDocument.Parse(DecodeRfc2047Words(raw), new JsonDocumentOptions { MaxDepth = 64 });
+            document = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 64 });
             JsonElement root = document.RootElement;
             if (root.ValueKind is not JsonValueKind.Object)
             {
@@ -586,7 +613,7 @@ public sealed partial class ZoteroConnectorRequestHandler
 
             string? title = root.TryGetProperty("title", out JsonElement titleElement) &&
                             titleElement.ValueKind == JsonValueKind.String
-                ? titleElement.GetString()
+                ? DecodeRfc2047Words(titleElement.GetString()!)
                 : null;
             return new AttachmentMetadata(parent.Trim(), title);
         }
@@ -903,7 +930,7 @@ public sealed partial class ZoteroConnectorRequestHandler
         return WriteJsonAsync(context, status, new JsonObject { ["error"] = code, ["message"] = message });
     }
 
-    private static async Task WriteJsonAsync(HttpContext context, int status, JsonObject body)
+    private static async Task WriteJsonAsync(HttpContext context, int status, JsonNode body)
     {
         if (context.Response.HasStarted)
         {
