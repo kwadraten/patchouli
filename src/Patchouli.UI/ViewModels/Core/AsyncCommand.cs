@@ -135,8 +135,6 @@ public sealed class AsyncCommand : IAsyncRelayCommand, INotifyPropertyChanged
 
     public Task ExecuteAsync(object? parameter)
     {
-        // The parameter is ignored by design; keep this overload on the same explicit-await path
-        // as the parameterless one so exceptions propagate to the caller instead of the sink.
         return _run(CancellationToken.None);
     }
 
@@ -177,7 +175,7 @@ public sealed class AsyncCommand : IAsyncRelayCommand, INotifyPropertyChanged
             : $"ui-command:{Guid.NewGuid():N}";
         string? detail = parent is null ? NormalizeOperation(_operation) : null;
         using IActivityScope scope = _activityTracker.BeginScope(
-            "界面命令",
+            UiText.Get("UICommand"),
             HostActivityKind.UiCommand,
             detail,
             correlationId);

@@ -2,8 +2,6 @@ using Avalonia;
 
 namespace Patchouli.UI.ViewModels;
 
-// Dashed connector drawn between a box holding a paragraph's text and a region that
-// visually continues the same paragraph on the same page.
 public sealed class PdfContinuationLinkViewModel
 {
     public PdfContinuationLinkViewModel(PdfBBoxViewModel head, PdfBBoxViewModel continuation)
@@ -38,7 +36,6 @@ public sealed class PdfContinuationLinkViewModel
     public Point End { get; }
 }
 
-// Badge shown above a continuation region whose text-holding box lives on an earlier page.
 public sealed class PdfCrossPageContinuationViewModel
 {
     public PdfCrossPageContinuationViewModel(PdfBBoxViewModel continuation, int sourcePageNumber)
@@ -46,7 +43,7 @@ public sealed class PdfCrossPageContinuationViewModel
         Continuation = continuation;
         Left = continuation.Left;
         Top = Math.Max(continuation.Top - 22, 0);
-        Label = $"接续自第 {sourcePageNumber} 页";
+        Label = UiText.Format("ContinuedFromPage", sourcePageNumber);
     }
 
     public PdfBBoxViewModel Continuation { get; }

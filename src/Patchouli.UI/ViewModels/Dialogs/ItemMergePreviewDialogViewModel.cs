@@ -11,19 +11,12 @@ using Patchouli.UI.ViewModels.Core;
 
 namespace Patchouli.UI.ViewModels.Dialogs;
 
-/// <summary>
-/// Result returned by <see cref="ItemMergePreviewDialogViewModel"/>.
-/// </summary>
 public enum ItemMergeDialogResult
 {
     Cancel,
     Merge
 }
 
-/// <summary>
-/// A single conflict row exposed in the merge preview dialog. The default selection matches the
-/// preview (target value when non-empty).
-/// </summary>
 public sealed partial class MergeConflictRowViewModel : ViewModelBase
 {
     public MergeConflictRowViewModel(ItemMergeConflictField field)
@@ -45,10 +38,6 @@ public sealed partial class MergeConflictRowViewModel : ViewModelBase
     public string SelectedValue => UseSourceValue ? SourceValue : TargetValue;
 }
 
-/// <summary>
-/// View model for the item merge preview dialog. Supports swapping source/target, choosing conflict
-/// values, and returning the final choices.
-/// </summary>
 public sealed partial class ItemMergePreviewDialogViewModel : ViewModelBase
 {
     private readonly Func<ItemId, ItemId, CancellationToken, Task<Result<ItemMergePreview>>> _rebuildPreviewAsync;
@@ -61,7 +50,7 @@ public sealed partial class ItemMergePreviewDialogViewModel : ViewModelBase
         _preview = preview;
         _rebuildPreviewAsync = rebuildPreviewAsync;
 
-        Title = $"合并题录：{preview.SourceTitle} → {preview.TargetTitle}";
+        Title = UiText.Format("MergeItemsFormat", preview.SourceTitle, preview.TargetTitle);
         CurrentSourceItemId = preview.SourceItemId;
         CurrentTargetItemId = preview.TargetItemId;
         Conflicts = new ObservableCollection<MergeConflictRowViewModel>(
@@ -125,9 +114,6 @@ public sealed partial class ItemMergePreviewDialogViewModel : ViewModelBase
     public RelayCommand MergeCommand { get; }
     public RelayCommand CancelCommand { get; }
 
-    /// <summary>
-    /// Builds the list of choices from the current dialog state.
-    /// </summary>
     public IReadOnlyList<MergeFieldChoice> GetChoices()
     {
         return Conflicts
@@ -151,7 +137,7 @@ public sealed partial class ItemMergePreviewDialogViewModel : ViewModelBase
             }
 
             _preview = result.Value;
-            Title = $"合并题录：{_preview.SourceTitle} → {_preview.TargetTitle}";
+            Title = UiText.Format("MergeItemsFormat", _preview.SourceTitle, _preview.TargetTitle);
             CurrentSourceItemId = _preview.SourceItemId;
             CurrentTargetItemId = _preview.TargetItemId;
 

@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -36,7 +37,8 @@
         <Border Grid.Column="0" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
                 CornerRadius="4" Padding="10">
           <Grid RowDefinitions="Auto,*">
-            <TextBlock Grid.Row="0" Text="本地版本" FontWeight="Bold" Margin="0,0,0,10" HorizontalAlignment="Center"
+            <TextBlock Grid.Row="0" Text="{loc:Text LocalVersion}" FontWeight="Bold" Margin="0,0,0,10"
+                       HorizontalAlignment="Center"
                        Foreground="{DynamicResource OnSurfaceBrush}" />
             <ScrollViewer Grid.Row="1">
               <TextBlock Text="{Binding LocalContent}" TextWrapping="Wrap" FontFamily="Consolas" />
@@ -46,7 +48,7 @@
         <Border Grid.Column="2" BorderBrush="{DynamicResource PrimaryBrush}" BorderThickness="1" CornerRadius="4"
                 Padding="10">
           <Grid RowDefinitions="Auto,*">
-            <TextBlock Grid.Row="0" Text="传入版本" FontWeight="Bold" Margin="0,0,0,10"
+            <TextBlock Grid.Row="0" Text="{loc:Text IncomingVersion}" FontWeight="Bold" Margin="0,0,0,10"
                        Foreground="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" />
             <ScrollViewer Grid.Row="1">
               <TextBlock Text="{Binding IncomingContent}" TextWrapping="Wrap" FontFamily="Consolas" />
@@ -69,7 +71,7 @@
                     <Border Grid.Column="0" Padding="10" CornerRadius="4"
                             Background="{DynamicResource SurfaceContainerBrush}">
                       <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
-                        <RadioButton Grid.Row="0" Content="保留本地值" IsChecked="{Binding KeepLocal}"
+                        <RadioButton Grid.Row="0" Content="{loc:Text KeepLocalValue}" IsChecked="{Binding KeepLocal}"
                                      GroupName="{Binding FieldKey}" FontWeight="SemiBold" />
                         <TextBlock Grid.Row="1" Text="{Binding LocalValue}" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
@@ -78,7 +80,8 @@
                     <Border Grid.Column="1" Padding="10" CornerRadius="4"
                             Background="{DynamicResource SurfaceContainerBrush}">
                       <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
-                        <RadioButton Grid.Row="0" Content="采用导入值" IsChecked="{Binding UseIncoming}"
+                        <RadioButton Grid.Row="0" Content="{loc:Text UseImportedValue}"
+                                     IsChecked="{Binding UseIncoming}"
                                      GroupName="{Binding FieldKey}" FontWeight="SemiBold" />
                         <TextBlock Grid.Row="1" Text="{Binding IncomingValue}" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />

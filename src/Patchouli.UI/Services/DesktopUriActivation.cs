@@ -41,7 +41,7 @@ internal static class DesktopUriActivation
         {
             if (args.Length != 2 || args[0] != "--open-uri" || !IsValid(args[1]))
             {
-                throw new ArgumentException("--open-uri 需要一个有效的 patchouli:// 文献虚拟链接。");
+                throw new ArgumentException(UiText.Get("OpenUriRequiresAValidPatchouliReference"));
             }
 
             return args[1];
@@ -55,7 +55,7 @@ internal static class DesktopUriActivation
 
         if (links.Length != 1 || !IsValid(links[0]))
         {
-            throw new ArgumentException("请提供一个有效的 patchouli:// 文献虚拟链接。");
+            throw new ArgumentException(UiText.Get("EnterAValidPatchouliReferenceLink"));
         }
 
         return links[0];

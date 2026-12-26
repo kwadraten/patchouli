@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.LibraryPage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
              xmlns:vm="using:Patchouli.UI.ViewModels"
@@ -42,17 +43,15 @@
     <Border Grid.Column="0" Width="260" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0"
             IsVisible="{Binding IsLibraryLeftSidebarVisible}">
       <Grid>
-        <!-- 1. Library Sidebar (Visible when library is visible) -->
         <Border Background="{DynamicResource SurfaceContainerLowBrush}"
                 IsVisible="{Binding IsLibraryVisible}">
           <Grid RowDefinitions="*,Auto" Margin="0,10,0,0">
             <ScrollViewer>
               <StackPanel Spacing="16">
-                <!-- Library and collection navigation -->
                 <StackPanel Spacing="2">
                   <Grid ColumnDefinitions="*,Auto" Margin="16,0,16,4">
-                    <TextBlock Classes="SidebarSectionHeader" Text="集合" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Content="新建"
+                    <TextBlock Classes="SidebarSectionHeader" Text="{loc:Text Collections}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="{loc:Text New}"
                             Command="{Binding Sidebar.CreateCollectionCommand}"
                             FontSize="11" Padding="8,2" />
                   </Grid>
@@ -88,8 +87,8 @@
                           </Grid>
                           <Border.ContextMenu>
                             <ContextMenu>
-                              <MenuItem Header="重命名" Command="{Binding RenameCommand}" />
-                              <MenuItem Header="解散" Command="{Binding DissolveCommand}" />
+                              <MenuItem Header="{loc:Text Rename}" Command="{Binding RenameCommand}" />
+                              <MenuItem Header="{loc:Text Dissolve}" Command="{Binding DissolveCommand}" />
                             </ContextMenu>
                           </Border.ContextMenu>
                         </Border>
@@ -101,9 +100,8 @@
                 <Separator Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="16,0"
                            IsVisible="{Binding CanUseLocalLibrary}" />
 
-                <!-- 数据库路径 -->
                 <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
-                  <TextBlock Classes="SidebarSectionHeader" Text="数据库路径" />
+                  <TextBlock Classes="SidebarSectionHeader" Text="{loc:Text DatabasePath}" />
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                       <lucide:Lucide Icon="Folder" Width="13" Height="13"
@@ -117,9 +115,8 @@
                   </StackPanel>
                 </StackPanel>
 
-                <!-- 同步根目录 -->
                 <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
-                  <TextBlock Classes="SidebarSectionHeader" Text="同步根目录" />
+                  <TextBlock Classes="SidebarSectionHeader" Text="{loc:Text SyncRoot}" />
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                       <lucide:Lucide Icon="Cloud" Width="13" Height="13"
@@ -133,15 +130,15 @@
                   </StackPanel>
                 </StackPanel>
 
-                <!-- FileSearchRoot -->
                 <StackPanel Classes="SidebarItemContainer" IsVisible="{Binding CanUseLocalLibrary}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBlock Classes="SidebarSectionHeader" Text="文件搜索根" />
-                    <Button Grid.Column="1" Content="重新扫描"
+                    <TextBlock Classes="SidebarSectionHeader" Text="{loc:Text FileSearchRoots}" />
+                    <Button Grid.Column="1" Content="{loc:Text Rescan}"
                             Command="{Binding RescanFileSearchRootsCommand}"
                             FontSize="11" Padding="8,2" />
                   </Grid>
-                  <TextBlock Text="暂无" FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                  <TextBlock Text="{loc:Text NoneYet}" FontSize="12"
+                             Foreground="{DynamicResource OnSurfaceVariantBrush}"
                              IsVisible="{Binding NoFileSearchRoots}" />
                   <ItemsControl ItemsSource="{Binding FileSearchRoots}"
                                 IsVisible="{Binding HasFileSearchRoots}">
@@ -171,10 +168,9 @@
 
                 <Separator Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="16,0" />
 
-                <!-- Tags -->
                 <StackPanel Classes="SidebarItemContainer"
                             IsVisible="{Binding Sidebar.IsTagAreaVisible}">
-                  <TextBlock Classes="SidebarSectionHeader" Text="标签" />
+                  <TextBlock Classes="SidebarSectionHeader" Text="{loc:Text Tags}" />
                   <ItemsControl ItemsSource="{Binding Sidebar.Tags}">
                     <ItemsControl.Styles>
                       <Style Selector="ContentPresenter">
@@ -207,12 +203,12 @@
                           <Border.ContextMenu>
                             <ContextMenu>
                               <MenuItem
-                                Header="{Binding IsPinned, Converter={StaticResource BoolChoiceConverter}, ConverterParameter='取消置顶|置顶'}"
+                                Header="{Binding IsPinned, Converter={StaticResource BoolChoiceConverter}, ConverterParameter={loc:Text UnpinOrPin}}"
                                 Command="{Binding TogglePinCommand}"
                                 IsEnabled="{Binding CanPin}" />
-                              <MenuItem Header="重命名" Command="{Binding RenameCommand}" />
-                              <MenuItem Header="合并到…" Command="{Binding MergeIntoCommand}" />
-                              <MenuItem Header="移除" Command="{Binding RemoveCommand}" />
+                              <MenuItem Header="{loc:Text Rename}" Command="{Binding RenameCommand}" />
+                              <MenuItem Header="{loc:Text MergeInto}" Command="{Binding MergeIntoCommand}" />
+                              <MenuItem Header="{loc:Text Remove}" Command="{Binding RemoveCommand}" />
                             </ContextMenu>
                           </Border.ContextMenu>
                         </Border>
@@ -238,21 +234,21 @@
                 Background="{DynamicResource SurfaceContainerLowestBrush}">
         <DataGrid.ContextMenu>
           <ContextMenu>
-            <MenuItem Header="编辑元数据" Command="{Binding EditSelectedItemCommand}"
+            <MenuItem Header="{loc:Text EditMetadata}" Command="{Binding EditSelectedItemCommand}"
                       IsEnabled="{Binding IsSingleSelectionOrNone}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="打开文档" Command="{Binding ShowReadingCommand}"
+            <MenuItem Header="{loc:Text OpenDocument}" Command="{Binding ShowReadingCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="复制题录链接" Click="OnCopyRemoteItemLinkClick"
+            <MenuItem Header="{loc:Text CopyItemLink}" Click="OnCopyRemoteItemLinkClick"
                       IsVisible="{Binding !CanUseLocalLibrary}" IsEnabled="{Binding HasSelectedItem}" />
-            <MenuItem Header="合并题录" Command="{Binding MergeSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text MergeItems}" Command="{Binding MergeSelectedItemsCommand}"
                       IsEnabled="{Binding CanMergeSelectedItems}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="获取所选题录元数据"
+            <MenuItem Header="{loc:Text FetchMetadataForSelectedItems}"
                       Command="{Binding LookupMetadataBatchCommand}"
                       IsEnabled="{Binding HasBatchSelection}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="取消批量获取元数据"
+            <MenuItem Header="{loc:Text CancelBatchMetadataLookup}"
                       Command="{Binding CancelMetadataBatchCommand}">
               <MenuItem.IsVisible>
                 <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
@@ -261,14 +257,14 @@
                 </MultiBinding>
               </MenuItem.IsVisible>
             </MenuItem>
-            <MenuItem Header="文献加工" IsVisible="{Binding Sidebar.IsActiveSelected}">
-              <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
+            <MenuItem Header="{loc:Text DocumentProcessing}" IsVisible="{Binding Sidebar.IsActiveSelected}">
+              <MenuItem Header="{loc:Text RunOCR}" Command="{Binding RunSelectedItemOcrCommand}"
                         IsVisible="{Binding Sidebar.IsActiveSelected}" />
-              <MenuItem Header="全文翻译" Command="{Binding StartFullTranslationCommand}"
+              <MenuItem Header="{loc:Text TranslateFullText}" Command="{Binding StartFullTranslationCommand}"
                         IsVisible="{Binding Sidebar.IsActiveSelected}"
-                        ToolTip.Tip="翻译所选题录主文档的全部页面" />
+                        ToolTip.Tip="{loc:Text TranslateAllPagesInTheSelectedItem}" />
             </MenuItem>
-            <MenuItem Header="添加到集合" IsVisible="{Binding Sidebar.IsActiveSelected}"
+            <MenuItem Header="{loc:Text AddToCollection}" IsVisible="{Binding Sidebar.IsActiveSelected}"
                       IsEnabled="{Binding HasCollections}"
                       ItemsSource="{Binding CollectionContextItems}"
                       x:CompileBindings="False">
@@ -285,7 +281,7 @@
                 </Style>
               </MenuItem.Styles>
             </MenuItem>
-            <MenuItem Header="从当前集合移除"
+            <MenuItem Header="{loc:Text RemoveFromCurrentCollection}"
                       Command="{Binding RemoveSelectedItemsFromCurrentCollectionCommand}">
               <MenuItem.IsVisible>
                 <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
@@ -302,53 +298,51 @@
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding CopyBiblatexDescriptor.Label}" Command="{Binding CopyBiblatexDescriptor}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="删除" Command="{Binding DeleteSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text Delete}" Command="{Binding DeleteSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="还原" Command="{Binding RestoreSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text Restore}" Command="{Binding RestoreSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
-            <MenuItem Header="永久删除" Command="{Binding PurgeSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text DeletePermanently}" Command="{Binding PurgeSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
-            <MenuItem Header="永久删除（含本地文件）" Command="{Binding PurgeSelectedItemsWithLocalFilesCommand}"
+            <MenuItem Header="{loc:Text DeletePermanentlyWithLocalFiles}"
+                      Command="{Binding PurgeSelectedItemsWithLocalFilesCommand}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <Separator IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="新建题录" Command="{Binding CreateItemMenuCommand}"
+            <MenuItem Header="{loc:Text NewItem}" Command="{Binding CreateItemMenuCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding ImportBiblatexBatchDescriptor.Label}"
                       Command="{Binding ImportBiblatexBatchDescriptor}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="检测重复题录"
+            <MenuItem Header="{loc:Text FindDuplicates}"
                       Command="{Binding DetectDuplicatesCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="管理 CSL 样式" Command="{Binding OpenCslStyleManagerCommand}"
+            <MenuItem Header="{loc:Text ManageCSLStyles}" Command="{Binding OpenCslStyleManagerCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
           </ContextMenu>
         </DataGrid.ContextMenu>
         <DataGrid.Columns>
-          <!-- Item Type -->
-          <DataGridTextColumn Header="题录类型" Tag="ItemType"
+          <DataGridTextColumn Header="{loc:Text ItemType}" Tag="ItemType"
                               Binding="{Binding ItemType, Converter={StaticResource ItemTypeDisplayConverter}}"
                               IsVisible="{Binding ShowItemTypeColumn}" Width="100" />
 
-          <!-- Year -->
-          <DataGridTextColumn Header="年份" Tag="Year" Binding="{Binding Year}" IsVisible="{Binding ShowYearColumn}"
+          <DataGridTextColumn Header="{loc:Text Year}" Tag="Year" Binding="{Binding Year}"
+                              IsVisible="{Binding ShowYearColumn}"
                               Width="60" />
 
-          <!-- Author -->
-          <DataGridTextColumn Header="作者" Tag="Author" Binding="{Binding Authors}"
+          <DataGridTextColumn Header="{loc:Text Author}" Tag="Author" Binding="{Binding Authors}"
                               IsVisible="{Binding ShowAuthorColumn}"
                               Width="120" />
 
-          <!-- Title -->
-          <DataGridTextColumn Header="标题" Tag="Title" Binding="{Binding Title}" IsVisible="{Binding ShowTitleColumn}"
+          <DataGridTextColumn Header="{loc:Text Title}" Tag="Title" Binding="{Binding Title}"
+                              IsVisible="{Binding ShowTitleColumn}"
                               Width="*" />
 
-          <!-- Source -->
-          <DataGridTextColumn Header="来源" Tag="Source" Binding="{Binding SourceText}"
+          <DataGridTextColumn Header="{loc:Text Source}" Tag="Source" Binding="{Binding SourceText}"
                               IsVisible="{Binding ShowSourceColumn}"
                               Width="150" />
 
-          <!-- Status -->
-          <DataGridTemplateColumn Header="OCR/索引状态" Tag="Status" IsVisible="{Binding ShowStatusColumn}" Width="120">
+          <DataGridTemplateColumn Header="{loc:Text OCRIndexStatus}" Tag="Status"
+                                  IsVisible="{Binding ShowStatusColumn}" Width="120">
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding OcrIndexStateLabel}" ToolTip.Tip="{Binding OcrIndexStateDetail}"
@@ -357,13 +351,11 @@
             </DataGridTemplateColumn.CellTemplate>
           </DataGridTemplateColumn>
 
-          <!-- Pages -->
-          <DataGridTextColumn Header="页数" Tag="Pages" Binding="{Binding PageCountDisplay}"
+          <DataGridTextColumn Header="{loc:Text Pages}" Tag="Pages" Binding="{Binding PageCountDisplay}"
                               IsVisible="{Binding ShowPagesColumn}"
                               Width="80" />
 
-          <!-- File -->
-          <DataGridTextColumn Header="关联文件" Tag="File" Binding="{Binding SourcePath}"
+          <DataGridTextColumn Header="{loc:Text LinkedFiles}" Tag="File" Binding="{Binding SourcePath}"
                               Width="150">
             <DataGridTextColumn.IsVisible>
               <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
@@ -377,7 +369,7 @@
       <Border x:Name="LibraryLoadingOverlay" IsVisible="{Binding IsRefreshingItems}"
               Background="#30808080" Cursor="Wait" ZIndex="2">
         <Grid Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center"
-              AutomationProperties.Name="正在加载书库列表">
+              AutomationProperties.Name="{loc:Text LoadingLibrary}">
           <Ellipse Stroke="{DynamicResource OutlineVariantBrush}" StrokeThickness="3" />
           <Path Classes="LibraryLoadingSpinner" Classes.spinning="{Binding IsRefreshingItems}"
                 Data="M 18,2 A 16,16 0 0 1 34,18" Stroke="{DynamicResource PrimaryBrush}"
@@ -391,32 +383,29 @@
       <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="12,6"
               CornerRadius="6" Background="{DynamicResource SurfaceContainerHighBrush}"
               IsVisible="{Binding IsLoadingMoreItems}">
-        <TextBlock Text="正在加载更多题录…" FontSize="12"
+        <TextBlock Text="{loc:Text LoadingMoreItems}" FontSize="12"
                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
       </Border>
     </Grid>
-    <!-- Column 2: Details Inspector (Width 340 when visible) -->
     <Border Grid.Column="2" Width="340" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1,0,0,0"
             IsVisible="{Binding IsLibraryRightSidebarVisible}">
-      <!-- Visible when not reading mode -->
       <Grid RowDefinitions="40,*">
         <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,0,1"
                 Background="{DynamicResource SurfaceContainerLowBrush}">
-          <TextBlock Text="详情" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}"
+          <TextBlock Text="{loc:Text Details}" FontSize="12" FontWeight="SemiBold"
+                     Foreground="{DynamicResource PrimaryBrush}"
                      HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
 
         <Border Grid.Row="1" Background="{DynamicResource SurfaceContainerLowBrush}">
           <Grid>
-            <!-- Empty state: a single centered hint, nothing else -->
-            <TextBlock Text="请选择题录" FontSize="14"
+            <TextBlock Text="{loc:Text SelectAnItem}" FontSize="14"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"
                        IsVisible="{Binding NoSelectedItem}" />
 
             <ScrollViewer IsVisible="{Binding HasSelectedItem}">
               <StackPanel Margin="18" Spacing="14">
-                <!-- Book Title -->
                 <TextBlock Text="{Binding InspectorTitle}" FontSize="18" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
 

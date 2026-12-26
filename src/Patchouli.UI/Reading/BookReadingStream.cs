@@ -10,15 +10,6 @@ using Patchouli.UseCases.Media;
 
 namespace Patchouli.UI.Reading;
 
-/// <summary>
-/// Library-backed <see cref="IBookReadingStream"/>. The view model asks for the page list once and
-/// then compiles individual pages on demand as its window grows, so a large book never pays for a
-/// whole-book compile when the reader only looks at a few pages. Pages without a committed
-/// revision (or whose compile fails) fall back to a placeholder scene so the reading flow stays
-/// continuous. Each page is projected into a structured <see cref="ReadingScene"/> for the source
-/// and (when a translation exists) a matching translation scene whose missing blocks are muted
-/// <see cref="ReadingBlock.UntranslatedKind"/> placeholders rather than source-text fallbacks.
-/// </summary>
 public sealed class BookReadingStream : IBookReadingStream
 {
     private sealed record ReadingPage(PageId PageId, int Index);
@@ -32,18 +23,11 @@ public sealed class BookReadingStream : IBookReadingStream
 
     private readonly IDocumentMediaUseCases? _media;
 
-    // Fallback parser for a CompiledMarkdown that carries no pre-parsed Document model (the
-    // compiler always fills it in production; tests and caches may not).
     private readonly Func<string, MarkdownDocumentModel> _parseMarkdown;
 
-    // Translations are fetched alongside the source so the compare pane can render a page the
-    // moment it arrives; the service is cached, so this does not re-read the database per page.
     private readonly Func<DocumentInstanceId, PageId, CancellationToken, Task<TranslatedPageMarkdown?>>
         _getPageTranslation;
 
-    // Page list cache: LoadPageAsync runs once per page, so re-listing the whole document for
-    // every page would multiply the database round-trips by the window size. A stream instance
-    // lives for one reading session, so a stale list is not a concern.
     private PageList? _pages;
 
     public BookReadingStream(HostServices services)
@@ -85,8 +69,6 @@ public sealed class BookReadingStream : IBookReadingStream
         _getPageTranslation = translations is null ? NoTranslationAsync : translations.GetPageTranslationAsync;
     }
 
-    // Seam for tests: the host calls the stream actually depends on, so a test can drive
-    // placeholders, translations and cancellation without composing a whole HostServices graph.
     internal BookReadingStream(
         Func<DocumentInstanceId, CancellationToken, Task<Result<IReadOnlyList<Page>>>> listPages,
         Func<DocumentInstanceId, PageId, CancellationToken, Task<Result<DocumentTreeRevision>>> getCurrentRevision,
@@ -136,8 +118,6 @@ public sealed class BookReadingStream : IBookReadingStream
         ReadingPage[]? pages = await GetPagesAsync(documentInstanceId, cancellationToken).ConfigureAwait(false);
         if (pages is null)
         {
-            // The contract has no error channel: an unreadable document reports no pages rather
-            // than interrupting the reader with an exception the view cannot represent.
             return [];
         }
 
@@ -222,7 +202,6 @@ public sealed class BookReadingStream : IBookReadingStream
             await _getPageTranslation(documentInstanceId, pageId, cancellationToken).ConfigureAwait(false);
         ReadingScene? translated = BuildTranslationScene(translation, pageBoxes, imageKey, pageIndex);
 
-        // IsPrepend is the view model's call; the stream only reports page content.
         return new BookReadingPage(pageIndex, pageCount, false, source, translated);
     }
 
@@ -253,14 +232,12 @@ public sealed class BookReadingStream : IBookReadingStream
 
             int length = Math.Min(fragmentBlocks[0].Text.Length, Math.Max(0, block.Text.Length - start));
             segments.Add(new ReadingBlockSegment(start, length, pageIndex, map.BoxId));
-            start += length + 1; // Safe text continuations are joined with one space by the renderer.
+            start += length + 1;
         }
 
         return segments;
     }
 
-    // A page with no committed content renders as a single muted note so the reading flow keeps a
-    // line for the page (its rail badge needs a target) instead of silently skipping it.
     private static BookReadingPage Placeholder(int pageIndex, int pageCount)
     {
         return new BookReadingPage(pageIndex, pageCount, false, PlaceholderScene(pageIndex));
@@ -270,15 +247,10 @@ public sealed class BookReadingStream : IBookReadingStream
     {
         return new ReadingScene(
         [
-            new ReadingBlock(null, "paragraph", 0, "本页尚未识别文字。", PageIndex: pageIndex)
+            new ReadingBlock(null, "paragraph", 0, UiText.Get("NoTextRecognizedOnThisPageYet"), PageIndex: pageIndex)
         ]);
     }
 
-    // Projects a page's translated markdown through the same scene shape as the source, then
-    // replaces every block whose source box is stale (StaleBoxIds) with a 未翻译 placeholder so a
-    // partially translated page never falls back to source text for its untranslated blocks.
-    // Returns null when the page has no translation at all; the reading view fills that page's
-    // compare rows with per-block 未翻译 placeholders to keep the columns row-aligned.
     private ReadingScene? BuildTranslationScene(
         TranslatedPageMarkdown? translation,
         IReadOnlyList<DocumentBox> boxes,
@@ -319,7 +291,6 @@ public sealed class BookReadingStream : IBookReadingStream
         return Task.FromResult<TranslatedPageMarkdown?>(null);
     }
 
-    // Returns null when the page list cannot be read; only a successful list is cached.
     private async Task<ReadingPage[]?> GetPagesAsync(
         DocumentInstanceId documentInstanceId, CancellationToken cancellationToken)
     {

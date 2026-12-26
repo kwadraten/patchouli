@@ -52,11 +52,11 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
 
     [ObservableProperty] public partial bool AreAllHitsExpanded { get; private set; }
 
-    [ObservableProperty] public partial string ToggleAllHitsExpandedText { get; private set; } = "全部展开";
+    [ObservableProperty]
+    public partial string ToggleAllHitsExpandedText { get; private set; } = UiText.Get("ExpandAll");
 
     public event Action<SearchHitItemViewModel>? HitExpansionChanged;
 
-    /// <summary>Raised once after all hit rows were expanded or collapsed together.</summary>
     public event Action<bool>? AllHitsExpansionChanged;
 
     public AsyncCommand RebuildCommand { get; }
@@ -113,7 +113,9 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 return;
             }
 
-            Output = a.IsSuccess && b.IsSuccess ? "搜索单元和 FTS 已重建。" : $"ERROR {a.ErrorCode ?? b.ErrorCode}";
+            Output = a.IsSuccess && b.IsSuccess
+                ? UiText.Get("SearchUnitsAndFTSRebuilt")
+                : $"ERROR {a.ErrorCode ?? b.ErrorCode}";
             await _main.LogOperationAsync("rebuild_search_fts", Output);
         });
         SearchCommand = new AsyncCommand(ExecuteSearchCommandAsync);
@@ -140,7 +142,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         {
             if (string.IsNullOrWhiteSpace(Markdown))
             {
-                Output = "ERROR validation_failed: 请先生成证据 Markdown。";
+                Output = UiText.Get("ERRORValidationFailedGenerateEvidenceMarkdownFirst");
             }
             else
             {
@@ -165,7 +167,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             _timingScheduler,
             _uiScheduler,
             ExecuteSearchAsync,
-            exception => _main.ReportError($"搜索失败：{exception.Message}")));
+            exception => _main.ReportError(UiText.Format("SearchFailed", exception.Message))));
 
         IObservable<EventPattern<PropertyChangedEventArgs>> propertyChanges = Observable
             .FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
@@ -219,9 +221,14 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 FullTextResults.Count > 0 && FullTextResults.All(hit => hit.IsExpanded));
 
         hitChanges
-            .Select(_ => FullTextResults.Count > 0 && FullTextResults.All(hit => hit.IsExpanded) ? "全部收起" : "全部展开")
+            .Select(_ =>
+                FullTextResults.Count > 0 && FullTextResults.All(hit => hit.IsExpanded)
+                    ? UiText.Get("CollapseAll")
+                    : UiText.Get("ExpandAll"))
             .BindOutput(this, text => ToggleAllHitsExpandedText = text, ImmediateScheduler.Instance, null, true,
-                FullTextResults.Count > 0 && FullTextResults.All(hit => hit.IsExpanded) ? "全部收起" : "全部展开");
+                FullTextResults.Count > 0 && FullTextResults.All(hit => hit.IsExpanded)
+                    ? UiText.Get("CollapseAll")
+                    : UiText.Get("ExpandAll"));
 
         Register(hitChanges
             .ObserveOn(ImmediateScheduler.Instance)
@@ -248,7 +255,6 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             return changes;
         }
 
-        // Load on explicit expansion so the initial search stays a single page request.
         return changes.Publish(shared => Observable.Create<SearchHitItemViewModel?>(observer =>
             new CompositeDisposable(shared.Subscribe(observer),
                 ReactiveUiFlow.SubscribeLatest(shared.Select(_ => Unit.Default), TimeSpan.Zero, _timingScheduler,
@@ -256,16 +262,13 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                     token => hit.IsExpanded && !snippets.ContextLoaded
                         ? ExpandHitContextAsync(hit, snippets, token)
                         : Task.CompletedTask,
-                    exception => _main.ReportError($"无法读取搜索上下文：{exception.Message}")))));
+                    exception => _main.ReportError(UiText.Format("CannotReadSearchContext", exception.Message))))));
     }
 
     [ObservableProperty] public partial string Query { get; set; } = "";
 
-    /// <summary>The Library shell whose item commands the result context menu reuses.</summary>
-    [ExcludeFromDerivedGeneration]
-    public LibraryShellViewModel Shell => _main.Shell;
+    [ExcludeFromDerivedGeneration] public LibraryShellViewModel Shell => _main.Shell;
 
-    /// <summary>Drops hits whose items are no longer active (trashed, merged or purged).</summary>
     internal void RemoveHits(IReadOnlySet<string> itemIds)
     {
         if (itemIds.Count == 0)
@@ -283,7 +286,6 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Re-checks hits touched by a committed change and drops the ones that left the active scope.</summary>
     internal async Task ReconcileHitsAsync(HostServices services, IReadOnlyCollection<ItemId> changedItemIds,
         CancellationToken cancellationToken)
     {
@@ -331,7 +333,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     {
         if (string.IsNullOrWhiteSpace(versionedUri))
         {
-            Output = "ERROR validation_failed: 缺少版本化证据 URI。";
+            Output = UiText.Get("ERRORValidationFailedMissingVersionedEvidenceURI");
             await _main.LogOperationAsync("copy_evidence_uri", Output);
             return;
         }
@@ -361,7 +363,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     {
         if (string.IsNullOrWhiteSpace(versionedUri))
         {
-            Output = "ERROR validation_failed: 缺少版本化证据 URI。";
+            Output = UiText.Get("ERRORValidationFailedMissingVersionedEvidenceURI");
             await _main.LogOperationAsync("copy_search_result_evidence_markdown", Output);
             return;
         }
@@ -386,7 +388,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             VersionedUri = versionedUri;
             Markdown = markdown.Value.Markdown;
             Output = "Copied Evidence Markdown";
-            _main.Report("已复制证据 Markdown。");
+            _main.Report(UiText.Get("EvidenceMarkdownCopied"));
         }
         catch (Exception ex)
         {
@@ -445,13 +447,15 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(versionedUri))
         {
-            return Result<EvidencePageText>.Failure(AppErrorCodes.ValidationFailed, "缺少版本化证据 URI。");
+            return Result<EvidencePageText>.Failure(AppErrorCodes.ValidationFailed,
+                UiText.Get("MissingVersionedEvidenceURI"));
         }
 
         PatchouliNavigationParseResult parsed = PatchouliUriNavigationParser.ParseInput(versionedUri);
         if (!parsed.IsSuccess || parsed.Target is not { Kind: PatchouliNavigationKind.TextPage } target)
         {
-            return Result<EvidencePageText>.Failure(AppErrorCodes.ValidationFailed, "无法解析版本化证据 URI。");
+            return Result<EvidencePageText>.Failure(AppErrorCodes.ValidationFailed,
+                UiText.Get("CannotParseVersionedEvidenceURI"));
         }
 
         ILibrarySearchUseCases searchUseCases = await SearchUseCasesAsync();
@@ -469,7 +473,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     private void ReportFailure(string? code, string? message)
     {
         Output = code == SessionErrorCodes.CapabilityUnavailable
-            ? $"ERROR {code}: 当前资料库会话不支持此操作。"
+            ? UiText.Format("ERRORUnsupportedOperationForThisLibrarySession", code)
             : $"ERROR {code}: {message}";
         _main.ReportError(Output);
     }
@@ -487,7 +491,8 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
     private async Task ExecuteSearchAsync(CancellationToken cancellationToken)
     {
         using IActivityScope activity =
-            _main.ActivityTracker.BeginScope("搜索", HostActivityKind.UiCommand, "查询与投影结果");
+            _main.ActivityTracker.BeginScope(UiText.Get("Search"), HostActivityKind.UiCommand,
+                UiText.Get("QueryAndProjectionResults"));
         int searchId = Interlocked.Increment(ref _activeSearchId);
         int libraryGeneration = _main.LibraryGeneration;
         LibraryFullTextSearchRequest request = new(Query.Trim(), ItemFilters: _main.SearchFilters.BuildFilters());
@@ -573,7 +578,7 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 ClearResults();
                 Output = "";
                 RaiseResultProperties();
-                _main.Report("请输入搜索词。");
+                _main.Report(UiText.Get("EnterASearchTerm"));
             }, cancellationToken);
             return;
         }
@@ -654,7 +659,6 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 SearchUnits.Add(unit);
             }
 
-            // Replacing the results invalidates any borrowed selection of the previous hits.
             Shell.EndSearchSelection();
             FullTextResults.Clear();
             foreach (SearchHitItemViewModel hit in hits)
@@ -665,15 +669,15 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             UnitId = firstMatchedUnit ?? "";
             VersionedUri = "";
             IndexStatus = r.Value.IndexStatus;
-            // The use-case page exposes the index status without storage diagnostics.
             AffectedScopesSummary = "";
-            EstimatedTotalText = r.Value.EstimatedTotal?.ToString() ?? $"{r.Value.Results.Count} 页";
+            EstimatedTotalText = r.Value.EstimatedTotal?.ToString() ??
+                                 UiText.Format("PagesFormat", r.Value.Results.Count);
             Output = JsonSerializer.Serialize(r.Value, new JsonSerializerOptions { WriteIndented = true });
             RaiseColumnVisibility();
             RaiseResultProperties();
             _main.Report(hits.Count > 0
-                ? $"搜索完成：{hits.Count} 条题录命中，索引状态={IndexStatus}。"
-                : $"搜索完成：没有命中结果，索引状态={IndexStatus}。");
+                ? UiText.Format("SearchCompleteMatchingItemsIndexStatus", hits.Count, IndexStatus)
+                : UiText.Format("NoMatchesIndexStatus", IndexStatus));
         }, cancellationToken);
     }
 
@@ -814,7 +818,6 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
             return;
         }
 
-        // The page URI lets the shell open the PDF without resolving the evidence a second time.
         await _main.NavigateToSearchHitAsync(
             PatchouliUriNavigationParser.BuildTextPageUri(unit.DocumentInstanceId, unit.PageIndex));
         if (libraryGeneration == _main.LibraryGeneration && _main.ActiveTab?.Content is PdfWorkspaceViewModel pdf &&
@@ -823,8 +826,8 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
                 StringComparison.OrdinalIgnoreCase))
         {
             _main.Report(pdf.TryHighlightBox(unit.BoxId)
-                ? $"已打开并高亮证据（版本 {result.Value.TreeRevisionId}）。"
-                : $"已打开证据页面；当前布局中没有可高亮的原 Box（{result.Value.TreeRevisionId}）。");
+                ? UiText.Format("EvidenceOpenedAndHighlightedVersion", result.Value.TreeRevisionId)
+                : UiText.Format("EvidenceBoxMissing", result.Value.TreeRevisionId));
         }
     }
 
@@ -902,7 +905,6 @@ public sealed partial class SearchEvidenceViewModel : ViewModelBase
 
 public sealed partial class SearchHitItemViewModel
 {
-    // Search context can change the height while the grid is displaying this row.
     internal void NotifySnippetLayoutChanged()
     {
         Raise(nameof(DetailsHeight));

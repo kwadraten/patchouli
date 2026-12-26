@@ -5,9 +5,6 @@ using Patchouli.Core.Documents;
 
 namespace Patchouli.UI.Converters;
 
-/// <summary>Maps a document revision/commit source (import, manual_edit, ocr_adopted,
-/// migration, revert) to its Chinese display label or its accent brush for the
-/// version-history table. Parameter selects the output: "Label" (default) or "Brush".</summary>
 public sealed class VersionSourceConverter : IValueConverter
 {
     private static readonly IBrush ImportBrush = new SolidColorBrush(Color.Parse("#6B7280"));
@@ -31,11 +28,11 @@ public sealed class VersionSourceConverter : IValueConverter
     {
         return source switch
         {
-            DocumentTreeRevisionSource.Import => "导入",
-            DocumentTreeRevisionSource.ManualEdit => "手动编辑",
-            DocumentTreeRevisionSource.OcrAdopted => "OCR 采纳",
-            DocumentTreeRevisionSource.Migration => "迁移",
-            DocumentTreeRevisionSource.Revert => "恢复",
+            DocumentTreeRevisionSource.Import => UiText.Get("Import"),
+            DocumentTreeRevisionSource.ManualEdit => UiText.Get("ManualEdit"),
+            DocumentTreeRevisionSource.OcrAdopted => UiText.Get("OCRAccepted"),
+            DocumentTreeRevisionSource.Migration => UiText.Get("Migration"),
+            DocumentTreeRevisionSource.Revert => UiText.Get("Resume"),
             _ => source
         };
     }

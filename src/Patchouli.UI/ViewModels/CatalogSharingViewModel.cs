@@ -7,7 +7,6 @@ using Patchouli.UI.ViewModels.Core;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>Controls sharing this device's library and manages its credentials.</summary>
 public sealed partial class CatalogSharingViewModel : ViewModelBase
 {
     private const int DefaultTtlMinutes = 15;
@@ -33,7 +32,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
     [ObservableProperty] public partial bool ShortLivedReadOnly { get; set; }
     [ObservableProperty] [JsonIgnore] public partial string IssuedSecret { get; private set; } = "";
     [ObservableProperty] private string _expiresLabel = "";
-    [ObservableProperty] private string _statusText = "共享已停止。活动请求 0（不跟踪空闲连接）。";
+    [ObservableProperty] private string _statusText = UiText.Get("SharingStoppedActiveRequests0IdleConnections");
     [ExcludeFromDerivedGeneration] public bool HasSecret => IssuedSecret.Length != 0;
     public AsyncCommand ToggleCommand { get; }
     public AsyncCommand IssueCommand { get; }
@@ -115,7 +114,6 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
             {
                 Busy = true;
                 int port = Port;
-                // The device control restores the saved credential before it starts the listener.
                 await Task.Run(() => control.StartAsync(port));
             }
 
@@ -124,7 +122,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
         catch (Exception)
         {
             UpdateStatus();
-            StatusText = "无法启动远程访问；请检查本机书库、端口与设置文件。";
+            StatusText = UiText.Get("CannotStartRemoteAccessCheckTheLocal");
             throw;
         }
         finally
@@ -195,7 +193,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
         CatalogPeerStatus snapshot = _control()?.Status ?? new CatalogPeerStatus(CatalogPeerState.Stopped, null, 0);
         IsListening = snapshot.State == CatalogPeerState.Listening;
         Enabled = _hasLoadedSettings ? _configuredEnabled : IsListening;
-        Raise(nameof(Enabled)); // Reconcile a one-way toggle after a failed start as well.
+        Raise(nameof(Enabled));
         if (!_hasLoadedSettings)
         {
             _configuredEnabled = IsListening;
@@ -214,9 +212,10 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
 
         StatusText = snapshot.State switch
         {
-            CatalogPeerState.Listening => $"{snapshot.Endpoint} · 活动请求 {snapshot.ActiveRequests}（不跟踪空闲连接）",
-            CatalogPeerState.Error => $"共享失败：{snapshot.ErrorCode}",
-            _ => "共享已停止。活动请求 0（不跟踪空闲连接）。"
+            CatalogPeerState.Listening => UiText.Format("ActiveRequestsIdleConnectionsExcluded", snapshot.Endpoint,
+                snapshot.ActiveRequests),
+            CatalogPeerState.Error => UiText.Format("SharingFailed", snapshot.ErrorCode),
+            _ => UiText.Get("SharingStoppedActiveRequests0IdleConnections")
         };
         NotifyCommands();
     }
@@ -239,7 +238,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
             }
 
             await PersistSettingsAsync();
-        }, "共享操作失败；请检查本机书库、端口与设置文件。");
+        }, UiText.Get("SharingFailedCheckTheLocalLibraryPort"));
     }
 
     private Task SavePersistentCredentialAsync(string token)
@@ -253,7 +252,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
             _appliedPersistentToken = PersistentToken = savedToken;
             _appliedPersistentReadOnly = readOnly;
             await PersistSettingsAsync();
-        }, "无法应用长期凭据；请检查凭据与设置文件。");
+        }, UiText.Get("LongTermCredentialApplyFailed"));
     }
 
     private async Task ChangeSettingsAsync(Func<Task> change, string errorMessage)
@@ -299,7 +298,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
         }
         catch (Exception)
         {
-            StatusText = "无法保存远程访问设置。";
+            StatusText = UiText.Get("CannotSaveRemoteAccessSettings");
         }
         finally
         {
@@ -326,13 +325,13 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
                 ? await control.IssueCredentialAsync(lifetime, ShortLivedReadOnly)
                 : await control.IssueCredentialAsync(lifetime);
             _handle = grant.Handle;
-            ExpiresLabel = $"有效至 {grant.ExpiresAt.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}";
+            ExpiresLabel = UiText.Format("ValidUntil", grant.ExpiresAt.ToLocalTime());
             UpdateStatus();
             IssuedSecret = grant.TakeSecret() ?? "";
         }
         catch (Exception)
         {
-            StatusText = "无法签发凭据；请确认已打开本机书库。";
+            StatusText = UiText.Get("CannotIssueCredentialOpenALocalLibrary");
         }
         finally
         {
@@ -381,7 +380,7 @@ public sealed partial class CatalogSharingViewModel : ViewModelBase
         }
         catch (Exception)
         {
-            StatusText = "无法复制凭据。";
+            StatusText = UiText.Get("CannotCopyCredential");
         }
     }
 }

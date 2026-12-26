@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -8,7 +9,7 @@
         mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="700"
         x:Class="Patchouli.UI.Views.BoxEditorDialog"
         x:DataType="vm:PdfBBoxViewModel"
-        Title="编辑边界框"
+        Title="{loc:Text EditBoundingBox}"
         Icon="/Assets/AppIcon.ico"
         Width="900" Height="700"
         MinWidth="640" MinHeight="480"
@@ -42,19 +43,19 @@
               BorderThickness="1"
               BorderBrush="{DynamicResource OutlineVariantBrush}">
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
-          <TextBlock Text="局部 OCR 候选（接受后覆盖类型与内容）" FontWeight="SemiBold"
+          <TextBlock Text="{loc:Text RegionOCRCandidateAcceptToReplaceType}" FontWeight="SemiBold"
                      FontSize="12" />
           <ScrollViewer x:Name="LocalOcrCandidateScrollViewer" Grid.Row="1" MaxHeight="360"
                         VerticalScrollBarVisibility="Auto">
             <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
               <StackPanel x:Name="LocalOcrSourceColumn" Spacing="6">
-                <TextBlock Text="原内容" FontSize="11"
+                <TextBlock Text="{loc:Text OriginalContent}" FontSize="11"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 <TextBlock Text="{Binding Workspace.LocalOcrSourceText}" TextWrapping="Wrap"
                            FontSize="12" />
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="6">
-                <TextBlock Text="识别内容" FontSize="11"
+                <TextBlock Text="{loc:Text RecognizedContent}" FontSize="11"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 <ItemsControl ItemsSource="{Binding Workspace.CandidateBoxes}">
                   <ItemsControl.ItemTemplate>
@@ -72,8 +73,8 @@
             </Grid>
           </ScrollViewer>
           <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button Content="拒绝" Command="{Binding Workspace.RejectLocalOcrCommand}" />
-            <Button Content="接受" Click="OnAcceptClicked" />
+            <Button Content="{loc:Text Reject}" Command="{Binding Workspace.RejectLocalOcrCommand}" />
+            <Button Content="{loc:Text Accept}" Click="OnAcceptClicked" />
           </StackPanel>
         </Grid>
       </Border>
@@ -82,50 +83,50 @@
                   SelectedItem="{Binding BoxType}" SelectionChanged="OnBoxTypeChanged"
                   HorizontalAlignment="Stretch" />
         <NumericUpDown Value="{Binding HeadingLevel}" Minimum="1" Maximum="6"
-                       IsVisible="{Binding IsTitle}" PlaceholderText="标题级别 1-6" />
+                       IsVisible="{Binding IsTitle}" PlaceholderText="{loc:Text HeadingLevelPlaceholder}" />
         <TextBox Text="{Binding CodeLanguage}" IsVisible="{Binding IsCode}"
-                 PlaceholderText="代码语言（可选）" />
+                 PlaceholderText="{loc:Text CodeLanguageOptional}" />
         <TextBox Text="{Binding AssetId}" IsVisible="{Binding IsMedia}"
-                 PlaceholderText="资源引用（可选）" />
+                 PlaceholderText="{loc:Text ResourceReferenceOptional}" />
       </StackPanel>
       <TextBox Grid.Row="3" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
                AcceptsReturn="True" VerticalAlignment="Stretch"
                TextWrapping="Wrap" MinHeight="120" IsVisible="{Binding !IsTable}" />
       <Grid Grid.Row="3" IsVisible="{Binding IsTable}" RowDefinitions="Auto,*" RowSpacing="6">
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="2">
-          <Button Classes="IconButton" Click="OnTableUndoClicked" ToolTip.Tip="撤销">
+          <Button Classes="IconButton" Click="OnTableUndoClicked" ToolTip.Tip="{loc:Text Undo}">
             <lucide:Lucide Icon="Undo2" Width="16" Height="16" />
           </Button>
-          <Button Classes="IconButton" Click="OnTableRedoClicked" ToolTip.Tip="重做">
+          <Button Classes="IconButton" Click="OnTableRedoClicked" ToolTip.Tip="{loc:Text Redo}">
             <lucide:Lucide Icon="Redo2" Width="16" Height="16" />
           </Button>
           <Rectangle Width="1" Fill="{DynamicResource OutlineVariantBrush}" Margin="4,6" />
-          <Button Classes="IconButton" Click="OnInsertRowAboveClicked" ToolTip.Tip="在上方插入行">
+          <Button Classes="IconButton" Click="OnInsertRowAboveClicked" ToolTip.Tip="{loc:Text InsertRowAbove}">
             <lucide:Lucide Icon="BetweenHorizontalStart" Width="16" Height="16" />
           </Button>
-          <Button Classes="IconButton" Click="OnInsertRowBelowClicked" ToolTip.Tip="在下方插入行">
+          <Button Classes="IconButton" Click="OnInsertRowBelowClicked" ToolTip.Tip="{loc:Text InsertRowBelow}">
             <lucide:Lucide Icon="BetweenHorizontalEnd" Width="16" Height="16" />
           </Button>
-          <Button Classes="IconButton" Click="OnDeleteRowClicked" ToolTip.Tip="删除当前行">
+          <Button Classes="IconButton" Click="OnDeleteRowClicked" ToolTip.Tip="{loc:Text DeleteRow}">
             <lucide:Lucide Icon="X" Width="16" Height="16" />
           </Button>
           <Rectangle Width="1" Fill="{DynamicResource OutlineVariantBrush}" Margin="4,6" />
-          <Button Classes="IconButton" Click="OnInsertColumnLeftClicked" ToolTip.Tip="在左侧插入列">
+          <Button Classes="IconButton" Click="OnInsertColumnLeftClicked" ToolTip.Tip="{loc:Text InsertColumnLeft}">
             <lucide:Lucide Icon="BetweenVerticalStart" Width="16" Height="16" />
           </Button>
-          <Button Classes="IconButton" Click="OnInsertColumnRightClicked" ToolTip.Tip="在右侧插入列">
+          <Button Classes="IconButton" Click="OnInsertColumnRightClicked" ToolTip.Tip="{loc:Text InsertColumnRight}">
             <lucide:Lucide Icon="BetweenVerticalEnd" Width="16" Height="16" />
           </Button>
-          <Button Classes="IconButton" Click="OnDeleteColumnClicked" ToolTip.Tip="删除当前列">
+          <Button Classes="IconButton" Click="OnDeleteColumnClicked" ToolTip.Tip="{loc:Text DeleteColumn}">
             <lucide:Lucide Icon="X" Width="16" Height="16" />
           </Button>
           <Rectangle Width="1" Fill="{DynamicResource OutlineVariantBrush}" Margin="4,6" />
           <Button x:Name="MergeCellsButton" Classes="IconButton" Click="OnMergeCellsClicked"
-                  ToolTip.Tip="合并选中的单元格（拖动或按住 Shift+方向键选中相邻单元格后点击）">
+                  ToolTip.Tip="{loc:Text MergeSelectedCellsDragOrUseShift}">
             <lucide:Lucide Icon="TableCellsMerge" Width="16" Height="16" />
           </Button>
           <Button x:Name="UnmergeCellsButton" Classes="IconButton" Click="OnUnmergeCellsClicked"
-                  ToolTip.Tip="拆分当前单元格">
+                  ToolTip.Tip="{loc:Text SplitCell}">
             <lucide:Lucide Icon="TableCellsSplit" Width="16" Height="16" />
           </Button>
         </StackPanel>
@@ -133,8 +134,8 @@
                             ShowStatusBar="False" ShowFileActions="False" />
       </Grid>
       <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Content="关闭" Click="OnCloseClicked" />
-        <Button x:Name="SaveButton" Content="保存" Click="OnSaveClicked" Classes="Primary" />
+        <Button Content="{loc:Text Close}" Click="OnCloseClicked" />
+        <Button x:Name="SaveButton" Content="{loc:Text Save}" Click="OnSaveClicked" Classes="Primary" />
       </StackPanel>
     </Grid>
   </Border>

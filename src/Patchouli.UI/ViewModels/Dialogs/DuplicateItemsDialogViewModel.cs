@@ -13,17 +13,11 @@ using Patchouli.UI.ViewModels.Core;
 
 namespace Patchouli.UI.ViewModels.Dialogs;
 
-/// <summary>
-/// Result returned by <see cref="DuplicateItemsDialogViewModel"/>.
-/// </summary>
 public enum DuplicateItemsDialogResult
 {
     Closed
 }
 
-/// <summary>
-/// A single duplicate pair exposed in the duplicate detection dialog.
-/// </summary>
 public sealed partial class DuplicateItemPairViewModel : ViewModelBase
 {
     private readonly DuplicateItemPair _pair;
@@ -47,7 +41,7 @@ public sealed partial class DuplicateItemPairViewModel : ViewModelBase
 
     public string TitleB => _titles.GetValueOrDefault(_pair.ItemIdB) ?? _pair.ItemIdB.ToString();
 
-    public string ReasonsText => string.Join("、", _pair.Reasons.Select(ReasonLabel));
+    public string ReasonsText => string.Join(UiText.Get("ListSeparator"), _pair.Reasons.Select(ReasonLabel));
 
     public string DefaultTargetText
     {
@@ -55,7 +49,7 @@ public sealed partial class DuplicateItemPairViewModel : ViewModelBase
         {
             string targetTitle = _titles.GetValueOrDefault(_pair.DefaultTargetItemId)
                                  ?? _pair.DefaultTargetItemId.ToString();
-            return $"保留：{targetTitle}";
+            return UiText.Format("Keep", targetTitle);
         }
     }
 
@@ -67,18 +61,14 @@ public sealed partial class DuplicateItemPairViewModel : ViewModelBase
     {
         return reason switch
         {
-            DuplicateItemReason.IdentifierMatch => "标识符相同",
-            DuplicateItemReason.SimilarMetadata => "题录元数据相似",
-            DuplicateItemReason.FileHashMatch => "主文档文件哈希相同",
+            DuplicateItemReason.IdentifierMatch => UiText.Get("IdenticalIdentifiers"),
+            DuplicateItemReason.SimilarMetadata => UiText.Get("SimilarItemMetadata"),
+            DuplicateItemReason.FileHashMatch => UiText.Get("IdenticalPrimaryDocumentHash"),
             _ => reason.ToString()
         };
     }
 }
 
-/// <summary>
-/// View model for the duplicate item detection dialog. Presents one pair at a time and lets the
-/// user process it through the existing merge preview dialog or skip it.
-/// </summary>
 public sealed partial class DuplicateItemsDialogViewModel : ViewModelBase
 {
     private readonly Func<DuplicateItemPair, Task<bool>> _processPairAsync;
@@ -175,9 +165,6 @@ public sealed partial class DuplicateItemsDialogViewModel : ViewModelBase
     }
 }
 
-/// <summary>
-/// Relay command that accepts a typed parameter.
-/// </summary>
 public sealed class RelayCommand<T> : ICommand
 {
     private readonly Action<T?> _execute;

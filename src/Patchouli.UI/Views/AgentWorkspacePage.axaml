@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.AgentWorkspacePage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="using:Patchouli.UI.Controls"
              xmlns:agents="using:Patchouli.UI.ViewModels.Agents"
@@ -36,8 +37,8 @@
       <ComboBox x:Name="AgentSelector" ItemsSource="{Binding Agents}"
                 SelectedItem="{Binding SelectedAgent, Mode=OneWay}"
                 SelectionChanged="OnAgentSelectionChanged" IsEnabled="{Binding !IsBusy}"
-                MinWidth="190" Height="34" PlaceholderText="选择 Agent"
-                ToolTip.Tip="切换 Agent">
+                MinWidth="190" Height="34" PlaceholderText="{loc:Text SelectAgent}"
+                ToolTip.Tip="{loc:Text SwitchAgent}">
         <ComboBox.ItemTemplate>
           <DataTemplate x:DataType="catalog:AgentCatalogEntry">
             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -54,32 +55,34 @@
                  VerticalAlignment="Center" />
       <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
         <Button x:Name="ItemPickerButton" Classes="IconButton"
-                ToolTip.Tip="插入题录引用（@ 引用）" Command="{Binding OpenItemPickerCommand}" IsEnabled="{Binding IsRunning}">
+                ToolTip.Tip="{loc:Text InsertItemReference}" Command="{Binding OpenItemPickerCommand}"
+                IsEnabled="{Binding IsRunning}">
           <lucide:Lucide Icon="AtSign" Width="17" Height="17"
                          StrokeBrush="{DynamicResource OnSurfaceBrush}" />
         </Button>
-        <Button Classes="IconButton" ToolTip.Tip="粘贴预置提示词到终端" IsEnabled="{Binding IsRunning}">
+        <Button Classes="IconButton" ToolTip.Tip="{loc:Text PasteAPresetPromptIntoTheTerminal}"
+                IsEnabled="{Binding IsRunning}">
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedLeft">
-              <MenuItem Header="整理题录" Tag="organize" Click="OnPresetMenuClick">
+              <MenuItem Header="{loc:Text OrganizeItems}" Tag="organize" Click="OnPresetMenuClick">
                 <MenuItem.Icon>
                   <lucide:Lucide Icon="Sparkles" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource PrimaryBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
-              <MenuItem Header="调查主题" Tag="investigate" Click="OnPresetMenuClick">
+              <MenuItem Header="{loc:Text ResearchATopic}" Tag="investigate" Click="OnPresetMenuClick">
                 <MenuItem.Icon>
                   <lucide:Lucide Icon="Sparkles" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource PrimaryBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
-              <MenuItem Header="梳理文献" Tag="outline" Click="OnPresetMenuClick">
+              <MenuItem Header="{loc:Text ReviewLiterature}" Tag="outline" Click="OnPresetMenuClick">
                 <MenuItem.Icon>
                   <lucide:Lucide Icon="Sparkles" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource PrimaryBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
-              <MenuItem Header="反向提问" Tag="socratic" Click="OnPresetMenuClick">
+              <MenuItem Header="{loc:Text QuizMe}" Tag="socratic" Click="OnPresetMenuClick">
                 <MenuItem.Icon>
                   <lucide:Lucide Icon="Sparkles" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource PrimaryBrush}" />
@@ -91,18 +94,17 @@
                          StrokeBrush="{DynamicResource OnSurfaceBrush}" />
         </Button>
         <Border Width="1" Height="20" Margin="6,0" Background="{DynamicResource OutlineVariantBrush}" />
-        <Button Classes="IconButton" ToolTip.Tip="写入 Patchouli MCP 连接配置"
+        <Button Classes="IconButton" ToolTip.Tip="{loc:Text WritePatchouliMCPConfiguration}"
                 Command="{Binding WriteMcpConfigCommand}" IsEnabled="{Binding CanWriteMcpConfig}">
           <lucide:Lucide Icon="Server" Width="16" Height="16" StrokeBrush="{DynamicResource OnSurfaceBrush}" />
         </Button>
-        <Button Classes="IconButton" ToolTip.Tip="重新检测 Agent" Command="{Binding RefreshAgentCommand}"
+        <Button Classes="IconButton" ToolTip.Tip="{loc:Text DetectAgentsAgain}" Command="{Binding RefreshAgentCommand}"
                 IsEnabled="{Binding !IsBusy}">
           <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" StrokeBrush="{DynamicResource OnSurfaceBrush}" />
         </Button>
       </StackPanel>
     </Grid>
 
-    <!-- Main body: the embedded terminal, with a state overlay before the first successful launch. -->
     <Border Grid.Row="1" Background="#101014" ClipToBounds="True"
             BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1">
       <Grid>
@@ -127,21 +129,21 @@
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <lucide:Lucide Icon="Play" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource OnPrimaryStrongBrush}" />
-                  <TextBlock Text="启动 Agent" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Text StartAgent}" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
               <Button Command="{Binding RefreshAgentCommand}" IsVisible="{Binding ShowRetryShortcut}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <lucide:Lucide Icon="RefreshCw" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
-                  <TextBlock Text="重新检测" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Text DetectAgain}" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
               <Button Command="{Binding OpenAgentSettingsCommand}" IsVisible="{Binding ShowSettingsShortcut}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <lucide:Lucide Icon="Menu" Width="14" Height="14"
                                  StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
-                  <TextBlock Text="前往设置" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Text GoToSettings}" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
             </StackPanel>
@@ -150,7 +152,6 @@
       </Grid>
     </Border>
 
-    <!-- Zed-style @-reference picker: searchable popup with keyboard navigation. -->
     <Popup x:Name="ItemPickerPopup" IsOpen="{Binding IsItemPickerOpen, Mode=TwoWay}"
            Placement="BottomEdgeAlignedRight" IsLightDismissEnabled="True">
       <Border x:Name="ItemPickerPanel" Width="580" MaxHeight="440" Padding="10" CornerRadius="8"
@@ -160,7 +161,7 @@
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
           <TextBox x:Name="ItemSearchBox"
                    Text="{Binding ItemSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                   PlaceholderText="搜索标题、作者、Item ID 或规范 URI…" Height="34">
+                   PlaceholderText="{loc:Text ItemSearchPlaceholder}" Height="34">
             <TextBox.InnerLeftContent>
               <lucide:Lucide Icon="Search" Width="14" Height="14"
                              StrokeBrush="{DynamicResource OnSurfaceVariantBrush}"
@@ -192,10 +193,10 @@
           <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <TextBlock Text="{Binding ItemPickerStatusText}" FontSize="11"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="↑↓ 选择 · Enter 插入 · Esc 关闭" FontSize="11"
+            <TextBlock Grid.Column="1" Text="{loc:Text SelectEnterInsertEscClose}" FontSize="11"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" VerticalAlignment="Center" />
             <Button Grid.Column="2" Classes="IconButton" Width="24" Height="24"
-                    ToolTip.Tip="刷新题录" Command="{Binding RefreshItemsCommand}">
+                    ToolTip.Tip="{loc:Text RefreshItems}" Command="{Binding RefreshItemsCommand}">
               <lucide:Lucide Icon="RefreshCw" Width="13" Height="13"
                              StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
             </Button>

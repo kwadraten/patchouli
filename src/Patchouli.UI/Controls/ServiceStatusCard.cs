@@ -4,12 +4,10 @@ using Avalonia.Media;
 
 namespace Patchouli.UI.Controls;
 
-/// <summary>Shared skeleton for local services (MCP HTTP and CAYW): status, endpoint, lifecycle
-/// actions and an optional save/restart banner. The service-specific settings remain body content.</summary>
 public class ServiceStatusCard : ContentControl, ISettingsAnchor
 {
     public static readonly StyledProperty<string?> TitleProperty =
-        AvaloniaProperty.Register<ServiceStatusCard, string?>(nameof(Title), "服务状态");
+        AvaloniaProperty.Register<ServiceStatusCard, string?>(nameof(Title), UiText.Get("ServiceStatus"));
 
     public static readonly StyledProperty<string?> AnchorIdProperty =
         AvaloniaProperty.Register<ServiceStatusCard, string?>(nameof(AnchorId));

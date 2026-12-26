@@ -9,34 +9,8 @@ using Patchouli.Core.Layout;
 
 namespace Patchouli.Reading;
 
-/// <summary>
-/// Pure projection from a compiled markdown model (plus its source map and the page's boxes) to a
-/// <see cref="ReadingScene"/> snapshot. No Avalonia media types, no service calls — fully
-/// unit-testable headless. Media (image/chart) blocks carry their normalized page region plus an
-/// image key (the owning page) so the view draws the region as a source sub-rect of the page's
-/// rendered pixel buffer, whether or not <c>MediaBoxPayload.AssetId</c> is present.
-/// </summary>
 public static class ReadingSceneBuilder
 {
-    // Semantics:
-    // - One ReadingBlock per MarkdownBlock in model.Blocks, in order.
-    // - BoxId: from sourceMap — the entry whose [PreviewNodeStart, PreviewNodeStart+PreviewNodeCount)
-    //   range contains the block index; null when no entry matches.
-    // - Kind: the box's BoxType when BoxId resolves to a known box, otherwise the MarkdownBlock.Kind.
-    //   Map DocumentBoxType.Text/RefText to "paragraph", Title to "heading", Image/Chart to "media";
-    //   List stays "list", Code/Algorithm stay "code", Equation stays "equation", Table stays "table".
-    //   Caption/footnote/header/footer kinds pass through as "paragraph".
-    // - Level: heading level from the box's HeadingLevel ?? block.Level.
-    // - Table: for Kind == "table", parse the block's slice of <paramref name="markdownSource"/> as
-    //   a GFM pipe table into ReadingTable. MarkdownBlock.Text is the block's *plain* text (a pipe
-    //   table flattens to space-separated cells), so the source slice is required for a real grid.
-    //   A [Table] placeholder (a complex table GFM cannot represent) falls back to the box's stored
-    //   HTML table, so such a table still renders as a grid instead of the literal placeholder.
-    // - Images: MediaLabel is "图像" for image, "图表" for chart and "公式" for equation; Image is
-    //   the box's normalized BBox region keyed by imageKey, for drawing a sub-rect of the page
-    //   bitmap. Blocks other than media/equations carry a null Image even if their payload is a media payload.
-    // - CodeLanguage: the box's CodeLanguage when present.
-    // - Inlines: block.Inlines passed through (except tables, which render from Table).
     public static ReadingScene Build(
         MarkdownDocumentModel model,
         IReadOnlyList<MarkdownSourceMapEntry> sourceMap,
@@ -72,10 +46,6 @@ public static class ReadingSceneBuilder
                 : KindFor(box, block.Kind);
             if (kind != "table" && IsInlineHtmlTable(block, box, markdownSource))
             {
-                // Whole-book reading compiles a complex table as inline HTML, and Markdig reports
-                // that block as HtmlBlock without a source-map entry in some paths. The content is
-                // authoritative: a table box (or an unmapped block) whose markdown slice is a
-                // <table> must read as a grid, not as the raw markup.
                 kind = "table";
             }
 
@@ -110,9 +80,6 @@ public static class ReadingSceneBuilder
             .Select(entry => entry.BoxId).Distinct().ToArray();
     }
 
-    // Box types describe the authored leaf; reading kinds describe how to draw it. Auxiliary
-    // text leaves (captions, footnotes, running heads) read as plain paragraphs, and a box type
-    // the reading view does not know keeps the markdown block's own kind.
     private static string KindFor(DocumentBox? box, string fallback)
     {
         if (box?.Payload is AlgorithmBoxPayload)
@@ -144,15 +111,12 @@ public static class ReadingSceneBuilder
     {
         return box?.BoxType switch
         {
-            DocumentBoxType.Chart => "图表",
-            DocumentBoxType.Equation or DocumentBoxType.LegacyEquationInterline => "公式",
-            _ => "图像"
+            DocumentBoxType.Chart => ReadingText.Get("Chart"),
+            DocumentBoxType.Equation or DocumentBoxType.LegacyEquationInterline => ReadingText.Get("Equation"),
+            _ => ReadingText.Get("Image")
         };
     }
 
-    // The media region travels the box's normalized BBox (not its asset id) so the view can draw
-    // the region straight out of the page's rendered pixel buffer even when MediaBoxPayload.AssetId
-    // is absent. The key names the owning page bitmap the host resolves.
     private static ReadingImageRegion? MediaImageFor(DocumentBox? box, string imageKey)
     {
         if (box is null || string.IsNullOrEmpty(imageKey))
@@ -166,12 +130,6 @@ public static class ReadingSceneBuilder
             : null;
     }
 
-    // Resolves a table block's grid from whichever payload its compile produced:
-    // - GFM: the block's markdown slice is the pipe table itself.
-    // - Complex: the table is not representable as GFM, so the box keeps the source <table> HTML.
-    //   The sidebar preview compiles it as the [Table] placeholder (the HTML rides on the box
-    //   payload), while whole-book reading compiles the HTML inline instead — both must read as a
-    //   grid, not as raw markup.
     private static ReadingTable? ParseTableBlock(
         MarkdownBlock block,
         DocumentBox? box,
@@ -182,8 +140,6 @@ public static class ReadingSceneBuilder
         string tableMarkdown = TableMarkdown(block, markdownSource);
         if (LooksLikeHtmlTableMarkup(tableMarkdown))
         {
-            // An inline <table> always carries its own rows; a fragment without any stays raw text
-            // instead of being forced into a one-column grid.
             return tableMarkdown.Contains("<tr", StringComparison.OrdinalIgnoreCase)
                 ? ParseHtmlTable(tableMarkdown)
                 : null;
@@ -195,8 +151,6 @@ public static class ReadingSceneBuilder
             return gfm;
         }
 
-        // A [Table] placeholder keeps its grid on the box payload. Build it once per box so a
-        // complex table whose HTML markdown spans several blocks cannot repeat the same grid.
         if (boxId is not { } id || !payloadTablesBuilt.Add(id))
         {
             return null;
@@ -207,10 +161,6 @@ public static class ReadingSceneBuilder
             : null;
     }
 
-    // A complex table is compiled as raw <table> HTML. When the block's box is known and is not a
-    // table, the box typing wins (a text box keeps its literal content); an unmapped block — the
-    // whole-book path when the source map has no entry for the HTML node — is classified by its
-    // own markdown slice, so the table renders as a grid instead of showing its markup.
     private static bool IsInlineHtmlTable(MarkdownBlock block, DocumentBox? box, string? markdownSource)
     {
         if (box is not null && box.BoxType != DocumentBoxType.Table)
@@ -222,8 +172,6 @@ public static class ReadingSceneBuilder
         return LooksLikeHtmlTableMarkup(slice) && slice.Contains("<tr", StringComparison.OrdinalIgnoreCase);
     }
 
-    // The compiled HTML fallback of a complex table is the only table block that starts with a
-    // tag; a GFM row starts with its first cell (or a pipe), never with a table tag.
     private static bool LooksLikeHtmlTableMarkup(string text)
     {
         string trimmed = text.TrimStart();
@@ -233,11 +181,6 @@ public static class ReadingSceneBuilder
                trimmed.StartsWith("<th", StringComparison.OrdinalIgnoreCase);
     }
 
-    // The GFM grid lives in the compiled markdown, not in the block's plain text: Markdig
-    // flattens a pipe table into space-separated cells, which would parse as a single-column
-    // grid. Slicing the source by the block's [Start, Start+Length) range restores the pipes.
-    // The plain text stays the fallback when no source is supplied (headless callers, tests) or
-    // when the recorded range does not fit the supplied source.
     private static string TableMarkdown(MarkdownBlock block, string? markdownSource)
     {
         if (string.IsNullOrEmpty(markdownSource))
@@ -251,12 +194,6 @@ public static class ReadingSceneBuilder
         return string.IsNullOrWhiteSpace(slice) ? block.Text : slice;
     }
 
-    // Minimal GFM pipe-table reader for the reading view: optional leading/trailing pipes, cells
-    // split on unescaped pipes, and a delimiter row (dashes and colons only) marks the row above
-    // it as the header instead of being a data row itself. Anything that yields no data row is
-    // not a renderable grid, so the caller keeps the raw text. Cell link markup ("[text](url)",
-    // "<scheme://url>") is stripped to its display text; when any cell carries a link, the grid
-    // also emits positioned cells with their link spans so the view can hit-test them.
     private static ReadingTable? ParseTable(string text)
     {
         if (string.Equals(text.Trim(), "[Table]", StringComparison.Ordinal))
@@ -310,10 +247,6 @@ public static class ReadingSceneBuilder
             return new ReadingTable(rows, hasHeader);
         }
 
-        // The view lays a table out from its positioned Cells whenever they are present, so a link
-        // in one cell must not shrink the grid to just that cell: emit every row/column cell and
-        // attach the link spans to the ones that carry them. The header flag is only known once the
-        // delimiter row is seen, so row 0 is marked here.
         Dictionary<(int Row, int Column), IReadOnlyList<ReadingLinkSpan>> linksByCell =
             linkCells.Where(cell => cell.Links is { Count: > 0 })
                 .ToDictionary(cell => (cell.Row, cell.Column), cell => cell.Links!);
@@ -335,10 +268,6 @@ public static class ReadingSceneBuilder
         return new ReadingTable(rows, hasHeader) { Cells = positioned };
     }
 
-    // Minimal inline-link reader for GFM table cells: "[text](url)" and bare "<scheme://url>"
-    // autolinks. The display text replaces the markup so the cell reads like rendered markdown,
-    // and the returned spans (offsets into the display text) keep the cell clickable. Anything
-    // that does not parse as a link is copied verbatim.
     private static string ExtractCellDisplay(string cell, out List<ReadingLinkSpan>? links)
     {
         links = null;
@@ -397,7 +326,6 @@ public static class ReadingSceneBuilder
         }
 
         string target = cell.Substring(close + 2, end - close - 2).Trim();
-        // An optional markdown title ("url" "title") is not part of the target.
         int space = target.IndexOfAny(' ', '\t');
         if (space >= 0)
         {
@@ -520,9 +448,6 @@ public static class ReadingSceneBuilder
         return backslashes % 2 == 1;
     }
 
-    // Read the table's own rows/cells (nested tables remain inside their parent cell), retaining
-    // merged-cell positions for the native reader's grid renderer. The original HTML stays on the
-    // box payload; this is a read-only display projection.
     private static ReadingTable? ParseHtmlTable(string? html)
     {
         if (string.IsNullOrWhiteSpace(html))
@@ -646,9 +571,6 @@ public static class ReadingSceneBuilder
         return int.TryParse(value, out int span) ? Math.Clamp(span, 1, 64) : 1;
     }
 
-    // A cell's anchors keep their href as display-projection link spans: each anchor's normalized
-    // text is located in the normalized cell text (anchors appear in document order, so the search
-    // resumes after the previous match), and its [start, start+length) range becomes clickable.
     private static IReadOnlyList<ReadingLinkSpan>? ExtractCellLinks(HtmlNode cell, string normalizedText)
     {
         List<ReadingLinkSpan>? links = null;

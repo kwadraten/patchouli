@@ -70,7 +70,7 @@ public sealed partial class MainWindowViewModel
         SettingsSearchStatus = ToolbarSearchQuery.Trim().Length == 0
             ? ""
             : matches.Length == 0
-                ? "没有找到匹配的设置项"
+                ? UiText.Get("NoMatchingSettings")
                 : "";
         Raise(nameof(HasSettingsSearchResults));
     }
@@ -104,7 +104,7 @@ public sealed partial class MainWindowViewModel
             : SettingsSearchResults.FirstOrDefault();
         if (result is null)
         {
-            Report(SettingsSearchStatus.Length > 0 ? SettingsSearchStatus : "没有找到匹配的设置项");
+            Report(SettingsSearchStatus.Length > 0 ? SettingsSearchStatus : UiText.Get("NoMatchingSettings"));
             return;
         }
 
@@ -118,14 +118,12 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>Runs the settings-scoped toolbar search. Query rewrite is deliberately not
-    /// applied; a leading patchouli:// link is handled before this method is reached.</summary>
     private async Task RunSettingsSearchAsync()
     {
         RefreshSettingsSearch();
         if (SettingsSearchResults.Count == 0)
         {
-            Report(SettingsSearchStatus.Length > 0 ? SettingsSearchStatus : "没有找到匹配的设置项");
+            Report(SettingsSearchStatus.Length > 0 ? SettingsSearchStatus : UiText.Get("NoMatchingSettings"));
             return;
         }
 

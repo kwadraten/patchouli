@@ -47,10 +47,6 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Patchouli.UI;
-
-// The Host-owned Library session closed with this ViewModel's own component types, so
-// AttachHostServices consumes the session without casts. The single cast from the Core
-// runtime seam lives in the default opener below.
 using OwnedLibrarySession = Patchouli.Core.Library.ILibrarySession<
     Patchouli.Host.Composition.HostServices,
     Patchouli.Host.Mcp.McpServerHost,
@@ -106,7 +102,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private static readonly PropertyInfo RemotePeerSettingsProperty =
         typeof(PatchouliAppSettings).GetProperty(RemotePeerSettingsCategory)!;
 
-    // Runtime ownership and lazy view construction use explicit lifecycle notifications.
     [ExcludeFromDerivedGeneration] public bool IsRemoteSession => _remoteSession is not null;
 
     [ExcludeFromDerivedGeneration]
@@ -144,7 +139,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             AwaitLibraryChangeBaselineAsync);
     }
 
-    // Project just the peer section so the UI uses the existing settings snapshot and scalar values.
     private static JsonObject ReadRemotePeerSettings(PatchouliAppSettings settings)
     {
         return JsonSerializer.SerializeToNode(RemotePeerSettingsProperty.GetValue(settings)) as JsonObject ??
@@ -186,10 +180,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private PatchouliAppSettings _settings =>
         _settingsStore.GetEffectivePresented(SettingsReadScope, _metadataLookupOverlay);
 
-    /// <summary>
-    /// The same effective presented projection as <see cref="_settings"/>, including the current
-    /// Library metadata overlay, exposed to device settings sections without a Host snapshot type.
-    /// </summary>
     internal DeviceAppSettingsProjection GetEffectiveDeviceSettings()
     {
         return DeviceSettingsOwner.GetEffectiveSettings(SettingsReadScope, _metadataLookupOverlay);
@@ -241,14 +231,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public string DefaultSyncRootPath =>
         DeviceSettingsOwner.PresentedRuntimePreferences.DefaultSyncRoot;
 
-    /// <summary>Device default runtime database path (remember-last disabled), materialized by the device owner.</summary>
     [ExcludeFromDerivedGeneration]
     internal string DefaultRuntimeDatabasePath => DeviceSettingsOwner.DefaultRuntimeDatabasePath(_hostAppPaths);
 
-    /// <summary>
-    /// The database a NEXT launch opens: the last path this session successfully opened, otherwise the
-    /// persisted preference. A typed-but-unopened path must never become the remembered database.
-    /// </summary>
     [ExcludeFromDerivedGeneration]
     internal string NextLaunchRuntimeDatabasePath =>
         _lastOpenedDatabasePath ?? DeviceSettingsOwner.PresentedRuntimePreferences.RuntimeDatabasePath;
@@ -269,20 +254,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Shell?.RaisePageStateChanged();
     }
 
-    [ObservableProperty] public partial string Status { get; set; } = "请选择运行数据库路径，然后创建或打开资料库。";
+    [ObservableProperty]
+    public partial string Status { get; set; } = UiText.Get("ChooseARuntimeDatabasePathThenCreate");
 
     [ObservableProperty] public partial bool StatusIsError { get; set; }
 
     [ObservableProperty]
     public partial string McpEndpoint { get; private set; } = $"http://localhost:{McpServerOptions.DefaultPort}/mcp";
 
-    [ObservableProperty] public partial string McpStatusText { get; private set; } = "MCP: 未启动";
+    [ObservableProperty] public partial string McpStatusText { get; private set; } = UiText.Get("MCPNotStarted");
 
     [ExcludeFromDerivedGeneration] public bool McpServerRunning => _mcpHost?.IsRunning == true;
 
-    [ObservableProperty] public partial string CitationInteropStatusText { get; private set; } = "CAYW: 未启动";
+    [ObservableProperty]
+    public partial string CitationInteropStatusText { get; private set; } = UiText.Get("CAYWNotStarted");
 
-    [ObservableProperty] public partial string CitationInteropStatusDetail { get; private set; } = "等待运行数据库打开。";
+    [ObservableProperty]
+    public partial string CitationInteropStatusDetail { get; private set; } =
+        UiText.Get("WaitingForRuntimeDatabaseToOpen");
 
     [ObservableProperty] public partial string CitationInteropEndpoint { get; private set; } = "http://127.0.0.1:23119";
 
@@ -292,13 +281,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public bool CanStopMcpServer => true;
 
-    [ExcludeFromDerivedGeneration] public string ToggleMcpServerLabel => McpServerRunning ? "关闭 MCP" : "开启 MCP";
+    [ExcludeFromDerivedGeneration]
+    public string ToggleMcpServerLabel => McpServerRunning ? UiText.Get("StopMCP") : UiText.Get("StartMCP");
 
     [ExcludeFromDerivedGeneration] public long? McpRunningSettingsRevision => _mcpHost?.RunningSettingsRevision;
     [ExcludeFromDerivedGeneration] internal McpServerSettings? McpRunningSettings => _mcpHost?.RunningSettings;
     [ExcludeFromDerivedGeneration] internal McpServerSettings? McpAppliedSettings => _mcpHost?.AppliedSettings;
 
-    [ObservableProperty] public partial string McpStatusDetail { get; private set; } = "等待运行数据库打开。";
+    [ObservableProperty]
+    public partial string McpStatusDetail { get; private set; } = UiText.Get("WaitingForRuntimeDatabaseToOpen");
 
     [ObservableProperty] public partial IBrush McpStatusBrush { get; private set; } = Brushes.Gray;
 
@@ -326,7 +317,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IClipboardService Clipboard { get; }
 
-    /// <summary>Device-level Agent Skill view shared with settings and desktop startup maintenance.</summary>
     public IDeviceAgentSkills AgentSkills { get; } = HostServices.CreateDeviceAgentSkills();
 
     public IFilePickerService FilePicker { get; }
@@ -359,7 +349,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     [ObservableProperty] public partial bool IsStartupLoadingVisible { get; set; } = true;
 
-    [ObservableProperty] public partial string StartupLoadingStatus { get; set; } = "正在启动…";
+    [ObservableProperty] public partial string StartupLoadingStatus { get; set; } = UiText.Get("StartingStatus");
 
     public bool ShowInspectorPane
     {
@@ -394,7 +384,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             UpdateAppOptionsDeferred(
                 _settings with { Ui = _settings.Ui with { ShowLibraryLeftSidebar = value } }, "Ui");
 
-            // Manual Raise notifies ShowLibraryLeftSidebarPreference property change to trigger UI update and downstream generator derivation for IsLibraryLeftSidebarVisible.
             Raise();
             Shell.RaisePageStateChanged();
         }
@@ -413,7 +402,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             UpdateAppOptionsDeferred(
                 _settings with { Ui = _settings.Ui with { ShowLibraryRightSidebar = value } }, "Ui");
 
-            // Manual Raise notifies ShowLibraryRightSidebarPreference property change to trigger UI update and downstream generator derivation for IsLibraryRightSidebarVisible.
             Raise();
             Shell.RaisePageStateChanged();
         }
@@ -422,13 +410,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public bool IsLibraryLeftSidebarVisible => ShowLibraryLeftSidebarPreference && ShowSidebar;
     public bool IsLibraryRightSidebarVisible => ShowLibraryRightSidebarPreference && IsInspectorVisible;
 
-    /// <summary>
-    /// Per-library query-rewrite switch bound to the 搜索 menu checkbox. The setter fires a persist
-    /// request; <see cref="ApplyQueryRewriteEnabled"/> is the non-persisting path used while loading
-    /// per-library state and when reverting a failed persist.
-    /// </summary>
-    [ObservableProperty]
-    public partial bool QueryRewriteEnabled { get; set; }
+    [ObservableProperty] public partial bool QueryRewriteEnabled { get; set; }
 
     partial void OnQueryRewriteEnabledChanged(bool value)
     {
@@ -454,7 +436,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     [ObservableProperty] public partial bool IsItemEditorVisible { get; private set; }
 
-    [ObservableProperty] public partial string LibraryTabTitle { get; private set; } = "我的书库";
+    [ObservableProperty] public partial string LibraryTabTitle { get; private set; } = UiText.Get("MyLibrary");
 
     partial void OnLibraryTabTitleChanged(string value)
     {
@@ -496,18 +478,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public SearchEvidenceViewModel SearchEvidence =>
         _searchEvidenceViewModel ??= CreateSearchEvidenceViewModel();
 
-    /// <summary>
-    /// The cached Agent integration page. It is cached, not recreated, so a session the user chose to
-    /// leave running in the background can be reattached when the tab is reopened.
-    /// </summary>
     [ExcludeFromDerivedGeneration]
     public AgentWorkspaceViewModel AgentWorkspace =>
         _agentWorkspace ??= CreateWithActivityTracker(() => new AgentWorkspaceViewModel(this));
 
-    /// <summary>
-    /// The cached 插件与扩展管理 page — kept alive across tab closes so a reopen reuses the
-    /// loaded catalog state and refreshes in place.
-    /// </summary>
     [ExcludeFromDerivedGeneration]
     public ExtensionManagerViewModel ExtensionManager =>
         _extensionManagerViewModel ??= CreateWithActivityTracker(() => new ExtensionManagerViewModel(this));
@@ -676,14 +650,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ExcludeFromDerivedGeneration] public IAppSettingsStore SettingsStore => _settingsStore;
     [ExcludeFromDerivedGeneration] public IHostActivityTracker ActivityTracker => _activityTracker;
 
-    /// <summary>The window a workspace view model belongs to (used for its host services and status).</summary>
-    [ExcludeFromDerivedGeneration]
-    public MainWindowViewModel Main => this;
+    [ExcludeFromDerivedGeneration] public MainWindowViewModel Main => this;
 
     [ObservableProperty] public partial bool IsActivityBusy { get; private set; }
     [ObservableProperty] public partial string? ActivitySummary { get; private set; }
     [ObservableProperty] public partial string? ActivityReason { get; private set; }
-    [ObservableProperty] public partial string ActivityDescription { get; private set; } = "空闲";
+    [ObservableProperty] public partial string ActivityDescription { get; private set; } = UiText.Get("Idle");
 
     private void UpdateActivitySnapshot(HostActivitySnapshot snapshot)
     {
@@ -698,16 +670,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (snapshot.IsBusy)
         {
             return string.IsNullOrWhiteSpace(snapshot.ActiveSummary)
-                ? "运行中"
-                : $"运行中: {snapshot.ActiveSummary}";
+                ? UiText.Get("RunningLabel")
+                : UiText.Format("RunningFormat", snapshot.ActiveSummary);
         }
 
         if (!string.IsNullOrWhiteSpace(snapshot.SleepReason))
         {
-            return $"等待中: {snapshot.SleepReason}";
+            return UiText.Format("Waiting", snapshot.SleepReason);
         }
 
-        return "空闲";
+        return UiText.Get("Idle");
     }
 
     public void UpdateAppOptionsDeferred(Func<PatchouliAppSettings, PatchouliAppSettings> updater,
@@ -766,7 +738,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Result<LibraryMetadata> library = await Task.Run(() => services.Library.GetCurrentLibraryAsync());
         if (!IsCurrentLibraryContext(services, generation))
         {
-            return new SettingsSaveResult(false, AppErrorCodes.InvalidState, "书库已切换。", "library_identity", true);
+            return new SettingsSaveResult(false, AppErrorCodes.InvalidState, UiText.Get("LibraryChanged"),
+                "library_identity", true);
         }
 
         if (library.IsFailure)
@@ -790,7 +763,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             deviceId,
             ct => Task.Factory.StartNew(() => IsCurrentLibraryContext(services, generation)
                 ? UpdateAppOptionsAsync(_settings with { MetadataLookup = normalized }, "MetadataLookup")
-                : Task.FromResult(new SettingsSaveResult(false, AppErrorCodes.InvalidState, "书库已切换。",
+                : Task.FromResult(new SettingsSaveResult(false, AppErrorCodes.InvalidState,
+                    UiText.Get("LibraryChanged"),
                     "library_identity", true)), ct, TaskCreationOptions.DenyChildAttach, uiScheduler).Unwrap(),
             services.UpdateMetadataLookupPreferences));
     }
@@ -813,7 +787,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Result<LibraryMetadata> library = await Task.Run(() => services.Library.GetCurrentLibraryAsync());
         if (!IsCurrentLibraryContext(services, generation))
         {
-            return new SettingsSaveResult(false, AppErrorCodes.InvalidState, "书库已切换。", "library_identity", true);
+            return new SettingsSaveResult(false, AppErrorCodes.InvalidState, UiText.Get("LibraryChanged"),
+                "library_identity", true);
         }
 
         if (library.IsFailure)
@@ -855,7 +830,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 deviceId,
                 ct => Task.Factory.StartNew(() => IsCurrentLibraryContext(services, generation)
                     ? UpdateSyncBindingAsync(nextSync, binding)
-                    : Task.FromResult(new SettingsSaveResult(false, AppErrorCodes.InvalidState, "书库已切换。",
+                    : Task.FromResult(new SettingsSaveResult(false, AppErrorCodes.InvalidState,
+                        UiText.Get("LibraryChanged"),
                         "library_identity", true)), ct, TaskCreationOptions.DenyChildAttach, uiScheduler).Unwrap(),
                 services.UpdateMetadataLookupPreferences));
         }
@@ -873,17 +849,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                                 binding,
                                 MetadataLookupAppSettings.MergeWithDefaults(materialized.Sources),
                                 cancellationToken)
-                            : Task.FromResult(new SettingsSaveResult(false, AppErrorCodes.InvalidState, "书库已切换。",
+                            : Task.FromResult(new SettingsSaveResult(false, AppErrorCodes.InvalidState,
+                                UiText.Get("LibraryChanged"),
                                 "library_identity", true)), cancellationToken, TaskCreationOptions.DenyChildAttach,
                     uiScheduler).Unwrap(),
                 materialized => services.UpdateMetadataLookupPreferences(
                     MetadataLookupAppSettings.MergeWithDefaults(materialized.Sources))));
     }
 
-    /// <summary>
-    /// Attempts the remember-last database-path save. Returns null when no save was attempted (remember
-    /// disabled or the path is unchanged), otherwise the exact store result; the caller owns reporting.
-    /// </summary>
     private async Task<SettingsSaveResult?> PersistRuntimeDatabasePathIfEnabledAsync()
     {
         DeviceRuntimePreferences runtime = DeviceSettingsOwner.PresentedRuntimePreferences;
@@ -910,7 +883,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IAppSettingsStore? settingsStore = null,
         IHostActivityTracker? activityTracker = null,
         HostOcrCompositionOptions? ocrComposition = null, IAppPaths? appPaths = null,
-        HostInfrastructureOptions? infrastructure = null, IDeviceVirtualAddressParser? virtualAddresses = null)
+        HostInfrastructureOptions? infrastructure = null, IDeviceVirtualAddressParser? virtualAddresses = null,
+        SettingsLoadResult<PatchouliAppSettings>? startupSettings = null)
     {
         _virtualAddresses = virtualAddresses ?? HostServices.DeviceVirtualAddresses;
         _timingScheduler = timingScheduler ?? TaskPoolScheduler.Default;
@@ -925,9 +899,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _ocrComposition = ocrComposition;
         _hostAppPaths = appPaths;
         _hostInfrastructure = infrastructure;
-        SettingsLoadFailure? settingsLoadFailure = null;
+        string? settingsLoadFailure = startupSettings?.Diagnostics.FirstOrDefault()?.Message;
         _settingsStore = AppSettingsStore.CreatePresentationOwner(settingsPath, settingsStore,
-            failure => settingsLoadFailure ??= failure, RefreshToolbarSearchContextForSettingsChange);
+            failure => settingsLoadFailure ??= failure.ErrorMessage, RefreshToolbarSearchContextForSettingsChange,
+            startupSettings?.Settings);
         _activityTracker = activityTracker ?? new HostActivityTracker();
         _ownsActivityTracker = activityTracker is null;
         using IDisposable commandActivityTracker = AsyncCommand.UseActivityTracker(_activityTracker);
@@ -938,7 +913,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Register(_activitySubscription);
         if (settingsLoadFailure is not null)
         {
-            Status = settingsLoadFailure.ErrorMessage;
+            Status = settingsLoadFailure;
             StatusIsError = true;
         }
 
@@ -1062,18 +1037,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         shellChanges
             .Where(e => e.EventArgs.PropertyName is null or nameof(LibraryShellViewModel.LibraryName))
-            .Select(_ => string.IsNullOrWhiteSpace(Shell.LibraryName) ? "我的书库" : Shell.LibraryName)
+            .Select(_ => string.IsNullOrWhiteSpace(Shell.LibraryName) ? UiText.Get("MyLibrary") : Shell.LibraryName)
             .BindOutput(this, v => LibraryTabTitle = v, _uiScheduler, null, true,
-                string.IsNullOrWhiteSpace(Shell.LibraryName) ? "我的书库" : Shell.LibraryName);
+                string.IsNullOrWhiteSpace(Shell.LibraryName) ? UiText.Get("MyLibrary") : Shell.LibraryName);
 
         shellChanges
             .Where(e => e.EventArgs.PropertyName is null or nameof(LibraryShellViewModel.SelectedItem))
             .Select(_ =>
-                BuildItemWorkspaceTabTitle("PDF 工作台",
-                    Shell.SelectedItem?.Title ?? Shell.SelectedItem?.FileName ?? "PDF 阅读"))
+                BuildItemWorkspaceTabTitle(UiText.Get("PDFWorkspace"),
+                    Shell.SelectedItem?.Title ?? Shell.SelectedItem?.FileName ?? UiText.Get("PDFReader")))
             .BindOutput(this, v => PdfTabTitle = v, _uiScheduler, null, true,
-                BuildItemWorkspaceTabTitle("PDF 工作台",
-                    Shell.SelectedItem?.Title ?? Shell.SelectedItem?.FileName ?? "PDF 阅读"));
+                BuildItemWorkspaceTabTitle(UiText.Get("PDFWorkspace"),
+                    Shell.SelectedItem?.Title ?? Shell.SelectedItem?.FileName ?? UiText.Get("PDFReader")));
 
         IObservable<EventPattern<NotifyCollectionChangedEventArgs>> rootsChanged =
             Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
@@ -1114,22 +1089,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             if (HasDirtySettings)
             {
-                ReportError("设置有未保存的更改，请先保存或放弃后再切换数据库。");
+                ReportError(UiText.Get("SaveOrDiscardPendingSettingsBeforeSwitching"));
                 return;
             }
 
             await _libraryLifecycleGate.WaitAsync();
             try
             {
-                await BeginLibrarySwitchCoreAsync("正在切换运行数据库。");
+                await BeginLibrarySwitchCoreAsync(UiText.Get("SwitchingRuntimeDatabase"));
                 await RunWithStartupLoadingAsync(async () =>
                 {
                     try
                     {
                         OwnedLibrarySession session = await OpenLibrarySessionAsync(RuntimeDatabasePath);
                         SetServices(session);
-                        // Only a successfully opened path may become the remembered database; a failed
-                        // open must never poison the next launch.
                         _lastOpenedDatabasePath = RuntimeDatabasePath;
                     }
                     catch (Exception exception) when (IsLibraryCompatibilityError(exception))
@@ -1140,7 +1113,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                     HostServices services = _services!;
 
-                    StartupLoadingStatus = "正在同步元数据查找设置…";
+                    StartupLoadingStatus = UiText.Get("SyncingMetadataLookupSettings");
                     await RefreshSyncedMetadataLookupAsync(services);
                     if (_settingsViewModel is { } settings)
                     {
@@ -1149,21 +1122,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                     await RefreshQueryRewriteEnabledAsync(services);
                     SettingsSaveResult? pathSave = await PersistRuntimeDatabasePathIfEnabledAsync();
-                    StartupLoadingStatus = "正在恢复 MinerU 凭据…";
+                    StartupLoadingStatus = UiText.Get("RestoringMinerUCredentials");
                     await LoadPersistedMinerUTokenAsync();
-                    StartupLoadingStatus = "正在刷新文件搜索路径…";
+                    StartupLoadingStatus = UiText.Get("RefreshingFileSearchPaths");
                     await RefreshSidebarPathsAsync();
-                    Status = $"数据库已就绪：{RuntimeDatabasePath}";
+                    Status = UiText.Format("DatabaseReady", RuntimeDatabasePath);
                     if (pathSave is { IsSuccess: false })
                     {
-                        // Keep the ready status at its original timing and report the remember-last save
-                        // failure afterwards so it stays visible instead of being overwritten.
-                        ReportError(pathSave.ErrorMessage ?? "无法保存运行数据库路径。");
+                        ReportError(pathSave.ErrorMessage ?? UiText.Get("CannotSaveRuntimeDatabasePath"));
                     }
 
                     if (_autoStartMcpServer)
                     {
-                        StartupLoadingStatus = "正在启动 MCP 服务器…";
+                        StartupLoadingStatus = UiText.Get("StartingMCPServer");
                         await StartMcpServerWithFallbackAsync();
                     }
                 });
@@ -1175,7 +1146,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }, () => !string.IsNullOrWhiteSpace(RuntimeDatabasePath));
         FirstRun = CreateFirstRunViewModel();
 
-        Workspace.OpenOrActivate(WorkspaceTabKind.Library, "Library", "我的书库", "Database", false, () => Shell);
+        Workspace.OpenOrActivate(WorkspaceTabKind.Library, "Library", UiText.Get("MyLibrary"), "Database", false,
+            () => Shell);
 
         CompleteFirstRunCommand = new AsyncCommand(CompleteFirstRunAsync);
         ShowLibraryCommand = new AsyncCommand(ShowLibraryAsync);
@@ -1238,7 +1210,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             () => Layout.HasItemEditorTab);
         CloseAboutTabCommand = new AsyncCommand(() => CloseTabAsync(WorkspaceTabKind.About));
         RebuildSearchIndexCommand = new AsyncCommand(RebuildSearchIndexAsync, () => HasOpenRuntimeDatabase);
-        RescanFileSearchRootsCommand = new AsyncCommand(() => RescanFileSearchRootsAsync("手动重新扫描完成。", true),
+        RescanFileSearchRootsCommand = new AsyncCommand(
+            () => RescanFileSearchRootsAsync(UiText.Get("ManualRescanComplete"), true),
             () => HasOpenRuntimeDatabase);
         ToggleInspectorPaneCommand = new AsyncCommand(() =>
         {
@@ -1272,10 +1245,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }, exception => UnexpectedExceptions.Sink.Report(exception, "shell-command-invalidation"));
         Register(shellCommandSub);
 
-        CheckSyncStateDescriptor = new UiCommandDescriptor("sync.open_center", "打开同步中心", CheckSyncStateCommand);
+        CheckSyncStateDescriptor =
+            new UiCommandDescriptor("sync.open_center", UiText.Get("OpenSyncCenter"), CheckSyncStateCommand);
         PublishSnapshotDescriptor = new UiCommandDescriptor(
             "sync.publish",
-            "发布到同步目录",
+            UiText.Get("PublishToSyncFolder"),
             new AsyncCommand(async () =>
             {
                 await OpenSyncCenterAsync();
@@ -1283,11 +1257,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }));
         ExportSnapshotPackageDescriptor = new UiCommandDescriptor(
             "sync.export_package",
-            "导出快照包…",
+            UiText.Get("ExportSnapshotPackageAction"),
             new AsyncCommand(OpenSyncCenterAsync));
         ReceiveSnapshotDescriptor = new UiCommandDescriptor(
             "sync.receive_current",
-            "检查同步根目录中的快照",
+            UiText.Get("CheckSnapshotsInSyncRoot"),
             new AsyncCommand(async () =>
             {
                 await OpenSyncCenterAsync();
@@ -1295,18 +1269,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }));
         OpenSnapshotPackageDescriptor = new UiCommandDescriptor(
             "sync.open_package",
-            "从快照包打开…",
+            UiText.Get("OpenSnapshotPackageAction"),
             new AsyncCommand(OpenSyncCenterAsync));
         RefreshSyncDescriptors();
         CopyCslBibliographyDescriptor =
-            new UiCommandDescriptor("csl.copy_bibliography", "复制 CSL 题录", CopyCslBibliographyCommand);
-        ExportItemDescriptor = new UiCommandDescriptor("csl.export_item", "导出 CSL 题录", ExportItemCommand);
+            new UiCommandDescriptor("csl.copy_bibliography", UiText.Get("CopyCSLItems"), CopyCslBibliographyCommand);
+        ExportItemDescriptor =
+            new UiCommandDescriptor("csl.export_item", UiText.Get("ExportCSLItems"), ExportItemCommand);
         ImportBiblatexBatchDescriptor =
-            new UiCommandDescriptor("biblatex.import_batch", "从 BibLaTeX 批量导入…", ImportBiblatexBatchCommand);
+            new UiCommandDescriptor("biblatex.import_batch", UiText.Get("BatchImportBibLaTeX"),
+                ImportBiblatexBatchCommand);
         ExportBiblatexDescriptor =
-            new UiCommandDescriptor("biblatex.export", "导出 BibLaTeX…", ExportBiblatexCommand);
+            new UiCommandDescriptor("biblatex.export", UiText.Get("ExportBibLaTeX"), ExportBiblatexCommand);
         CopyBiblatexDescriptor =
-            new UiCommandDescriptor("biblatex.copy", "复制 BibLaTeX", CopyBiblatexCommand);
+            new UiCommandDescriptor("biblatex.copy", UiText.Get("CopyBibLaTeX"), CopyBiblatexCommand);
     }
 
     public Task<bool> SaveDirtySettingsAsync()
@@ -1320,9 +1296,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return factory();
     }
 
+    internal event Action<string>? LanguageSaved;
+
     private SettingsViewModel CreateSettingsViewModel()
     {
         SettingsViewModel settings = CreateWithActivityTracker(() => new SettingsViewModel(this));
+        settings.AppearanceSettings.LanguageSaved += language => LanguageSaved?.Invoke(language);
         settings.OcrProviderSettings.LoadPersistedToken(Shell.MinerUToken);
         return settings;
     }
@@ -1340,7 +1319,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SnapshotViewModel snapshot =
             CreateWithActivityTracker(() => new SnapshotViewModel(UseCasesAsync, new SnapshotViewModel.DeviceOwner(
                 () => ServicesAsync(), IsCurrentLibraryContext, IsCurrentSnapshotUseCases,
-                () => LibraryGeneration, () => $"{AppOptions.Sync.DeviceName}（{AppOptions.Sync.DeviceId}）",
+                () => LibraryGeneration,
+                () => UiText.Format("DeviceNameWithId", AppOptions.Sync.DeviceName, AppOptions.Sync.DeviceId),
                 ActivityTracker, ModalOperations,
                 LogOperationAsync, RefreshSyncedMetadataLookupAsync,
                 (conflict, executor) => ResolveConflictAsync(conflict, executor))));
@@ -1372,12 +1352,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     internal string GetSnapshotOperationStateText()
     {
-        return _snapshot?.OperationStateText ?? "尚未打开同步中心";
+        return _snapshot?.OperationStateText ?? UiText.Get("SyncCenterClosed");
     }
 
     internal string GetSnapshotOperationMessage()
     {
-        return _snapshot?.OperationMessage ?? "同步中心尚未检查同步目录。";
+        return _snapshot?.OperationMessage ?? UiText.Get("SyncFolderUnchecked");
     }
 
     public async Task<HostServices> ServicesAsync(bool startMcpServer = true)
@@ -1390,24 +1370,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (Volatile.Read(ref _librarySwitchInProgress) != 0)
         {
-            throw new OperationCanceledException("书库正在关闭或切换，不能开始新的操作。");
+            throw new OperationCanceledException(UiText.Get("CannotStartANewOperationWhileClosing"));
         }
 
         if (_services is { } current)
         {
             if (!ReferenceEquals(current, _services) || Volatile.Read(ref _librarySwitchInProgress) != 0)
             {
-                throw new OperationCanceledException("资料库已关闭或切换。");
+                throw new OperationCanceledException(UiText.Get("LibraryClosedOrChanged"));
             }
 
             return current;
         }
 
         await RunStartupAsync(startMcpServer);
-        HostServices opened = _services ?? throw new OperationCanceledException("资料库已关闭或切换。");
+        HostServices opened = _services ?? throw new OperationCanceledException(UiText.Get("LibraryClosedOrChanged"));
         if (!ReferenceEquals(opened, _services) || Volatile.Read(ref _librarySwitchInProgress) != 0)
         {
-            throw new OperationCanceledException("资料库已关闭或切换。");
+            throw new OperationCanceledException(UiText.Get("LibraryClosedOrChanged"));
         }
 
         return opened;
@@ -1426,12 +1406,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>
-    /// The desktop window's first startup. Identical to <see cref="RunStartupAsync"/> except that a
-    /// profile without a runtime database shows the first-run page immediately instead of creating
-    /// and composing a database at the default path first; the first-run page opens the session at
-    /// the location the user picks. <see cref="ServicesAsync"/> keeps its lazy-open behaviour.
-    /// </summary>
     public Task RunInitialStartupAsync(bool startMcpServer)
     {
         lock (_startupGate)
@@ -1447,14 +1421,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RunStartupSerializedAsync(bool startMcpServer, bool deferSessionWithoutDatabase)
     {
-        // Publish the shared task before callbacks can reenter initialization.
         await Task.Yield();
         await _libraryLifecycleGate.WaitAsync();
         try
         {
             if (_shutdownTask is not null)
             {
-                throw new OperationCanceledException("应用正在关闭。");
+                throw new OperationCanceledException(UiText.Get("ApplicationClosing"));
             }
 
             if (_services is null)
@@ -1473,28 +1446,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         string databasePath = RuntimeDatabasePath;
         bool hadDatabase = File.Exists(databasePath) && new FileInfo(databasePath).Length > 0;
         using IActivityScope startupActivity =
-            _activityTracker.BeginScope("启动", HostActivityKind.Startup, "初始化运行环境");
+            _activityTracker.BeginScope(UiText.Get("Start"), HostActivityKind.Startup, UiText.Get("InitializeRuntime"));
         IsStartupLoadingVisible = true;
-        StartupLoadingStatus = "正在启动…";
+        StartupLoadingStatus = UiText.Get("StartingStatus");
         try
         {
-            // Issue #15: sweep installer downloads left in temp (kept via
-            // "稍后安装" or after a successful install) older than the
-            // retention window. Best-effort; never throws.
             await Task.Run(HostServices.DeviceUpdateFiles.CleanupStaleDownloads);
             if (_settingsStore.IsDirty)
             {
                 SettingsSaveResult pendingSettings = await _settingsStore.SaveImmediatelyAsync();
                 if (!pendingSettings.IsSuccess)
                 {
-                    ReportError(pendingSettings.ErrorMessage ?? "无法保存启动设置。");
+                    ReportError(pendingSettings.ErrorMessage ?? UiText.Get("CannotSaveStartupSettings"));
                 }
             }
 
             if (deferSessionWithoutDatabase && !hadDatabase)
             {
-                // First-run fast path: nothing to compose yet. The first-run page decides where
-                // the database lives and opens the session itself (OpenFirstRunDatabaseAsync).
                 await ShowInlineFirstRunAsync();
                 return;
             }
@@ -1503,32 +1471,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             SetServices(session);
             _lastOpenedDatabasePath = databasePath;
             HostServices services = _services!;
-            StartupLoadingStatus = "正在同步元数据查找设置…";
+            StartupLoadingStatus = UiText.Get("SyncingMetadataLookupSettings");
             startupActivity.UpdateDetail(StartupLoadingStatus);
             await RefreshSyncedMetadataLookupAsync(services);
-            StartupLoadingStatus = "正在恢复 MinerU 凭据…";
+            StartupLoadingStatus = UiText.Get("RestoringMinerUCredentials");
             startupActivity.UpdateDetail(StartupLoadingStatus);
             await LoadPersistedMinerUTokenAsync();
-            StartupLoadingStatus = "正在加载查询重写设置…";
+            StartupLoadingStatus = UiText.Get("LoadingQueryRewriteSettings");
             startupActivity.UpdateDetail(StartupLoadingStatus);
             await RefreshQueryRewriteEnabledAsync(services);
-            StartupLoadingStatus = "正在刷新文件搜索路径…";
+            StartupLoadingStatus = UiText.Get("RefreshingFileSearchPaths");
             startupActivity.UpdateDetail(StartupLoadingStatus);
             await RefreshSidebarPathsAsync();
             if (startMcpServer && _autoStartMcpServer)
             {
-                StartupLoadingStatus = "正在启动 MCP 服务器…";
+                StartupLoadingStatus = UiText.Get("StartingMCPServer");
                 startupActivity.UpdateDetail(StartupLoadingStatus);
                 await StartMcpServerWithFallbackAsync();
             }
 
-            StartupLoadingStatus = "正在加载资料库内容…";
+            StartupLoadingStatus = UiText.Get("LoadingLibraryContents");
             startupActivity.UpdateDetail(StartupLoadingStatus);
             Result<LibraryMetadata> library = await Task.Run(() => services.Library.GetCurrentLibraryAsync());
             if (library.IsFailure)
             {
-                // A lazy open while the deferred first-run page is already showing must not
-                // replace that page's view model (and the user's in-progress input).
                 if (!IsFirstRunVisible)
                 {
                     await ShowInlineFirstRunAsync();
@@ -1548,7 +1514,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     setup = setup with
                     {
                         CurrentStep = FirstRunStep.MinerUConfig, IsComplete = false,
-                        ProgressText = "请完成 MinerU API token 配置。"
+                        ProgressText = UiText.Get("FinishConfiguringTheMinerUAPIToken")
                     };
                 }
 
@@ -1563,8 +1529,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
             }
 
-            // Issue #15: fire-and-forget automatic update check — never blocks
-            // startup and never throws; stays silent unless an update is found.
             UpdateFlow.StartAutomaticCheckOnStartup();
         }
         catch (Exception exception) when (IsLibraryCompatibilityError(exception))
@@ -1588,20 +1552,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return exception switch
         {
             LibraryRequiresNewerHostException newer when newer.FoundSchemaEpoch > newer.SupportedSchemaEpoch =>
-                $"无法打开资料库：书库 schema epoch（{newer.FoundSchemaEpoch}）高于当前支持的 {newer.SupportedSchemaEpoch}。请升级应用（当前 {newer.CurrentHostVersion}）。",
+                UiText.Format("CannotOpenLibrarySchemaEpochExceedsSupported", newer.FoundSchemaEpoch,
+                    newer.SupportedSchemaEpoch, newer.CurrentHostVersion),
             LibraryRequiresNewerHostException newer =>
-                $"无法打开资料库：需要更新的 Patchouli（最低 {newer.RequiredHostVersion}，当前 {newer.CurrentHostVersion}）。请升级应用。",
+                UiText.Format("CannotOpenLibraryUpgradePatchouliToAt", newer.RequiredHostVersion,
+                    newer.CurrentHostVersion),
             UnsupportedLibrarySchemaException =>
-                "无法打开资料库：书库版本过旧。请新建资料库并重新导入源文档。",
-            _ => "无法打开资料库：结构无法识别或已损坏。请检查文件或从备份恢复。"
+                UiText.Get("LibraryVersionTooOldCreateANew"),
+            _ => UiText.Get("InvalidLibraryStructure")
         };
     }
 
-    /// <summary>
-    /// Opens a Host-owned Library session through the Core composition seam. The Host
-    /// implementation owns the runtime-host lease, the version gate and the per-Library
-    /// host components; a failed open releases everything it acquired.
-    /// </summary>
     private async Task<OwnedLibrarySession> OpenLibrarySessionAsync(string databasePath)
     {
         LibrarySessionOpenRequest request = new(
@@ -1613,7 +1574,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             SettingsFilePath,
             HostServices.AdaptDeviceMigrationProgress(new Progress<DeviceMigrationProgress>(migration =>
                 StartupLoadingStatus =
-                    $"正在应用数据库迁移 ({migration.Ordinal}/{migration.Total})：{migration.Name}")),
+                    UiText.Format("ApplyingDatabaseMigration", migration.Ordinal, migration.Total, migration.Name))),
             new Progress<object>(update =>
             {
                 if (update is StartupStage stage)
@@ -1633,13 +1594,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             true, DeviceCitationBridge: new DesktopCitationBridge(this));
         _deviceRuntime ??= LibrarySessionRuntime.CreateDeviceRuntime(request);
         request = request with { DeviceRuntime = _deviceRuntime };
-        // Issue #46: the open acquires the lease and composes services; keep the UI
-        // thread unblocked while the loading page is shown.
         return await Task.Run(() => _openLibrarySession(request, CancellationToken.None));
     }
 
-    // Tests may substitute the session opener without changing the public constructor
-    // surface; production always goes through the Host-registered Core runtime seam.
     private static Func<LibrarySessionOpenRequest, CancellationToken, Task<OwnedLibrarySession>>
         _openLibrarySession = OpenViaRuntime;
 
@@ -1653,8 +1610,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private static async Task<OwnedLibrarySession> OpenViaRuntime(
         LibrarySessionOpenRequest request, CancellationToken cancellationToken)
     {
-        // The Core seam is object-typed (Core cannot name Host types); the Host
-        // implementation already produced this closed interface instance.
         return (OwnedLibrarySession)await LibrarySessionRuntime.Open(request, cancellationToken)
             .ConfigureAwait(false);
     }
@@ -1663,22 +1618,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         return stage switch
         {
-            StartupStage.ValidatingPaths => "正在校验并准备存储路径…",
-            StartupStage.ComposingServices => "正在初始化服务组件…",
-            StartupStage.ApplyingMigrations => "正在检查数据库迁移…",
-            StartupStage.PreparingSearchCache => "正在准备全文搜索缓存…",
-            StartupStage.AdoptingRootBindings => "正在对账文件搜索根目录绑定…",
-            StartupStage.ReconcilingOcrRuns => "正在对账中断的 OCR 任务…",
-            StartupStage.StartingOcrQueue => "正在启动 OCR 处理队列…",
-            StartupStage.ApplyingSyncedSettings => "正在应用同步的元数据设置…",
-            _ => "正在启动…"
+            StartupStage.ValidatingPaths => UiText.Get("CheckingAndPreparingStoragePaths"),
+            StartupStage.ComposingServices => UiText.Get("InitializingServices"),
+            StartupStage.ApplyingMigrations => UiText.Get("CheckingDatabaseMigrations"),
+            StartupStage.PreparingSearchCache => UiText.Get("PreparingFullTextSearchCache"),
+            StartupStage.AdoptingRootBindings => UiText.Get("ReconcilingSearchRootBindings"),
+            StartupStage.ReconcilingOcrRuns => UiText.Get("ReconcilingInterruptedOCRTasks"),
+            StartupStage.StartingOcrQueue => UiText.Get("StartingOCRQueue"),
+            StartupStage.ApplyingSyncedSettings => UiText.Get("ApplyingSyncedMetadataSettings"),
+            _ => UiText.Get("StartingStatus")
         };
     }
 
     private async Task RunWithStartupLoadingAsync(Func<Task> action)
     {
         IsStartupLoadingVisible = true;
-        StartupLoadingStatus = "正在切换数据库…";
+        StartupLoadingStatus = UiText.Get("SwitchingDatabases");
         try
         {
             await action();
@@ -1703,7 +1658,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _services = services;
         StartCurrentSessionChanges().Observe("session-changes", "subscribe");
         AttachHostServices(session, services);
-        // Manual Raise: HasOpenRuntimeDatabase derives from private HostServices field _services (not an ObservableObject).
         Raise(nameof(HasOpenRuntimeDatabase));
         _remoteLibrary?.Sharing.RefreshStatus();
         StartConfiguredCatalogPeerAsync().Observe("catalog-peer", "start-configured-sharing");
@@ -1729,10 +1683,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>
-    /// Attaches Library services and watcher subscriptions, plus the device-owned listener
-    /// status surfaces exposed by the session. A switch replaces only Library resources.
-    /// </summary>
     private void AttachHostServices(OwnedLibrarySession session, HostServices services)
     {
         OcrManagedFileDialogs.EnsureAttached(this, services);
@@ -1769,11 +1719,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _importOrchestrator = session.ImportOrchestrator;
     }
 
-    /// <summary>
-    /// Detaches the UI from the per-Library host components (subscriptions and field
-    /// references). The components themselves are stopped and disposed by the owning
-    /// session's <see cref="IAsyncDisposable.DisposeAsync"/>; see <see cref="DisposeLibrarySessionAsync"/>.
-    /// </summary>
     private void AttachDeviceListeners(McpServerHost mcpHost, CitationInteropHost citationInteropHost)
     {
         if (!ReferenceEquals(_mcpHost, mcpHost))
@@ -1802,17 +1747,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void DetachHostServices()
     {
-        // Device listener references and status subscriptions survive the no-Library window.
         _watcherSubscriptions.Disposable = null;
         _fileSearchRootWatcher = null;
         _importOrchestrator = null;
     }
 
-    /// <summary>
-    /// Disposes the current Library session (MCP stop, watcher stop, revision monitor,
-    /// services shutdown, component disposal, lease release). Disposal is idempotent in
-    /// the session, so partial teardown paths can call this safely.
-    /// </summary>
     private Task DisposeLibrarySessionAsync()
     {
         return DisposeLibrarySessionAsync(false);
@@ -1885,11 +1824,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                throw new InvalidOperationException("The import orchestrator is not available.");
     }
 
-    /// <summary>
-    /// The current session's typed use cases (ADR 0058). The lazy-open semantics match
-    /// <see cref="ServicesAsync"/>: the Library is opened first, then the session's contract is
-    /// returned; migrated surfaces await it directly and never wrap it in another offload.
-    /// </summary>
     internal async Task<ILibraryUseCases> UseCasesAsync()
     {
         if (Volatile.Read(ref _librarySwitchInProgress) != 0)
@@ -1913,7 +1847,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return useCases is null ? Task.CompletedTask : EnsureSessionChangeNotifications(useCases);
     }
 
-    /// <summary>Only Catalog page readers need the register/snapshot baseline; service acquisition does not.</summary>
     internal Task AwaitLibraryChangeBaselineAsync(CancellationToken cancellationToken = default)
     {
         return StartCurrentSessionChanges().WaitAsync(cancellationToken);
@@ -1962,9 +1895,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (changeSet.CollectionIds.Count > 0)
         {
-            // Collection catalog changes reach the search filter panel and editors through
-            // the same committed change-set flow: options/catalogs reload in place while staged
-            // editor selections are preserved.
             if (_searchFilters is { } filters)
             {
                 await filters.ReloadOptionsAsync();
@@ -2036,7 +1966,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _settingsViewModel?.MetadataLookupSettings.ReloadFromEffectiveSettingsIfClean(synced.Value);
     }
 
-    /// <summary>Loads the per-library 搜索重写 switch without persisting it back to the service.</summary>
     public async Task RefreshQueryRewriteEnabledAsync()
     {
         if (_services is null)
@@ -2083,8 +2012,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        // The setter already reflects the user's latest choice. Reapplying a queued older
-        // request here would overwrite newer input before Switch cancels that request.
         Result saved = await Task.Run(() => services.SearchProfiles.SetRewriteEnabledAsync(enabled, cancellationToken),
             cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -2096,12 +2023,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (saved.IsFailure)
         {
             ApplyQueryRewriteEnabled(_queryRewriteEnabledPersisted);
-            ReportError($"查询重写设置保存失败：{saved.ErrorCode} {saved.ErrorMessage}");
+            ReportError(UiText.Format("FailedToSaveQueryRewriteSettings", saved.ErrorCode, saved.ErrorMessage));
             return;
         }
 
         _queryRewriteEnabledPersisted = enabled;
-        Report(enabled ? "已启用查询重写。" : "已停用查询重写。");
+        Report(enabled ? UiText.Get("QueryRewritingEnabled") : UiText.Get("QueryRewritingDisabled"));
     }
 
     private void ApplyQueryRewriteEnabled(bool enabled)
@@ -2184,26 +2111,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             FileSearchRoots.Clear();
         }
 
-        // FileSearchRoots mutations are notified via ObservableCollection.CollectionChanged (wired to HasFileSearchRoots/NoFileSearchRoots via Rx).
-        // DefaultSyncRootPath is not changed here; Shell page state is refreshed below.
         Shell.RaisePageStateChanged();
     }
 
     public async Task<Result<FileSearchRootRescanSummary>> RescanFileSearchRootsAsync(
-        string completionMessage = "文件重新扫描完成。",
+        string? completionMessage = null,
         bool showBlockingDialog = false,
         CancellationToken cancellationToken = default,
         Action<int?, int?, string, string?>? progress = null,
         string trigger = FileSearchRootWatcherService.ManualTrigger)
     {
+        completionMessage ??= UiText.Get("FileRescanComplete");
         HostServices services = await ServicesAsync();
         int libraryGeneration = LibraryGeneration;
         FileSearchRootWatcherService watcher = _fileSearchRootWatcher ??
-                                               throw new InvalidOperationException("文件搜索根监视服务不可用。");
-        // The service raises its completion events synchronously on the rescan thread before
-        // returning. Capture them for this call so the UI follow-up is awaited by the caller
-        // (manual rescans); watcher-triggered rescans with no direct caller are marshaled to the
-        // UI thread by the event handlers instead.
+                                               throw new InvalidOperationException(
+                                                   UiText.Get("FileSearchRootWatcherUnavailable"));
         RescanCompletionCapture capture = new();
         RescanCompletionCapture? previousCapture = _activeRescanCapture.Value;
         _activeRescanCapture.Value = capture;
@@ -2214,8 +2137,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 result = await ModalOperations.RunAsync(
                     new ModalOperationOptions(
-                        "文件重新扫描",
-                        "正在扫描文件搜索根并导入新发现的 PDF。",
+                        UiText.Get("RescanFiles"),
+                        UiText.Get("ScanningSearchRootsAndImportingNewPDFs"),
                         true),
                     context => watcher.RescanFileSearchRootsAsync(
                         completionMessage,
@@ -2233,8 +2156,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         .Report((current, total, label, detail)), trigger), cancellationToken);
             }
 
-            // Follow-up creates watchers and background work; those must not inherit this
-            // completed manual scan's capture through their execution context.
             _activeRescanCapture.Value = previousCapture;
             if (!IsCurrentLibraryContext(services, libraryGeneration) ||
                 !ReferenceEquals(watcher, _fileSearchRootWatcher))
@@ -2256,7 +2177,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         catch (OperationCanceledException exception) when (
             cancellationToken.IsCancellationRequested || exception.CancellationToken.IsCancellationRequested)
         {
-            Report("文件重新扫描已取消。");
+            Report(UiText.Get("FileRescanCanceled"));
             throw;
         }
         finally
@@ -2370,8 +2291,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await ModalOperations.RunAsync(
                 new ModalOperationOptions(
-                    "重建搜索索引",
-                    "正在重建本地 FTS 搜索索引。",
+                    UiText.Get("RebuildSearchIndex"),
+                    UiText.Get("RebuildingLocalFTSIndex"),
                     true),
                 async context =>
                 {
@@ -2380,7 +2301,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         BlockingOperationScopeTypes.SearchIndex,
                         "library",
                         true,
-                        "正在重建本地 FTS 搜索索引。",
+                        UiText.Get("RebuildingLocalFTSIndex"),
                         cancellationToken: context.CancellationToken);
                     BlockingOperationId? operationId =
                         started.IsSuccess ? started.Value.OperationId : (BlockingOperationId?)null;
@@ -2409,7 +2330,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                         if (operationId is not null)
                         {
-                            await services.BlockingOperations.CompleteAsync(operationId.Value, "本地 FTS 搜索索引已重建。",
+                            await services.BlockingOperations.CompleteAsync(operationId.Value,
+                                UiText.Get("LocalFTSIndexRebuilt"),
                                 cancellationToken: CancellationToken.None);
                         }
 
@@ -2419,7 +2341,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     {
                         if (operationId is not null)
                         {
-                            await services.BlockingOperations.CancelAsync(operationId.Value, "搜索索引重建已取消。",
+                            await services.BlockingOperations.CancelAsync(operationId.Value,
+                                UiText.Get("IndexRebuildCanceled"),
                                 cancellationToken: CancellationToken.None);
                         }
 
@@ -2428,12 +2351,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 });
             if (IsCurrentLibraryContext(services, libraryGeneration))
             {
-                Report("本地 FTS 搜索索引已重建。");
+                Report(UiText.Get("LocalFTSIndexRebuilt"));
             }
         }
         catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
         {
-            Report("搜索索引重建已取消。");
+            Report(UiText.Get("IndexRebuildCanceled"));
         }
     }
 
@@ -2441,16 +2364,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         return update.Phase switch
         {
-            SearchIndexRebuildPhase.Preparing => "正在准备 FTS 索引缓存...",
-            SearchIndexRebuildPhase.ClearingCache => "正在清空旧 FTS 索引...",
-            SearchIndexRebuildPhase.CountingUnits => "正在统计待重建的搜索单元...",
+            SearchIndexRebuildPhase.Preparing => UiText.Get("PreparingFTSIndexCache"),
+            SearchIndexRebuildPhase.ClearingCache => UiText.Get("ClearingOldFTSIndex"),
+            SearchIndexRebuildPhase.CountingUnits => UiText.Get("CountingSearchUnitsToRebuild"),
             SearchIndexRebuildPhase.WritingEntries => update.TotalUnits > 0
-                ? $"正在写入 FTS 索引（{update.ProcessedUnits ?? 0}/{update.TotalUnits}）..."
-                : "没有需要写入的搜索单元。",
-            SearchIndexRebuildPhase.Committing => "正在提交 FTS 索引事务...",
-            SearchIndexRebuildPhase.UpdatingStatus => "正在更新书库索引状态...",
-            SearchIndexRebuildPhase.Completed => "本地 FTS 搜索索引已重建。",
-            _ => "正在重建本地 FTS 搜索索引。"
+                ? UiText.Format("WritingFTSIndex", update.ProcessedUnits ?? 0, update.TotalUnits)
+                : UiText.Get("NoSearchUnitsToWrite"),
+            SearchIndexRebuildPhase.Committing => UiText.Get("CommittingFTSIndexTransaction"),
+            SearchIndexRebuildPhase.UpdatingStatus => UiText.Get("UpdatingLibraryIndexStatus"),
+            SearchIndexRebuildPhase.Completed => UiText.Get("LocalFTSIndexRebuilt"),
+            _ => UiText.Get("RebuildingLocalFTSIndex")
         };
     }
 
@@ -2485,14 +2408,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>Upper bound for one application-shutdown step; a hung step is reported and skipped.</summary>
     private static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(15);
 
     private async Task ShutdownLibraryCoreAsync()
     {
         Interlocked.Exchange(ref _librarySwitchInProgress, 1);
-        // Every step is failure- and hang-isolated: one failing or stuck component must not
-        // skip the remaining teardown, and above all must not skip the final settings flush.
         await RunShutdownStepAsync("close-plugin-windows", () =>
         {
             CloseAllPluginViewWindows();
@@ -2539,7 +2459,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return RunShutdownStepAsync(step, action, ShutdownStepTimeout, UnexpectedExceptions.Sink);
     }
 
-    /// <summary>Runs one shutdown step; failures and timeouts are reported, never rethrown.</summary>
     internal static async Task RunShutdownStepAsync(string step, Func<Task> action, TimeSpan timeout,
         IUnexpectedExceptionSink sink)
     {
@@ -2617,38 +2536,36 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await ModalOperations.RunAsync(
             new ModalOperationOptions(
-                "启动 MCP Server",
-                "正在验证设置并启动 HTTP listener。",
+                UiText.Get("StartMCPServer"),
+                UiText.Get("ValidatingSettingsAndStartingHTTPListener"),
                 false),
             async context =>
             {
                 await StartMcpServerWithFallbackAsync();
                 if (_mcpHost?.IsRunning != true)
                 {
-                    throw new InvalidOperationException("MCP Server 未能启动。请检查状态栏中的错误详情。");
+                    throw new InvalidOperationException(UiText.Get("McpStartFailedHint"));
                 }
 
                 return true;
             });
     }
 
-    public async Task StopMcpServerAsync(string detail = "MCP HTTP 服务已停止。")
+    public async Task StopMcpServerAsync(string? detail = null)
     {
+        detail ??= UiText.Get("MCPHTTPServiceStopped");
         if (_mcpHost is not null)
         {
             await _mcpHost.StopAsync(detail);
             return;
         }
 
-        SetMcpStatus("MCP: 未启动", detail, Brushes.Gray);
+        SetMcpStatus(UiText.Get("MCPNotStarted"), detail, Brushes.Gray);
     }
 
-    /// <summary>
-    /// Restarts the MCP server from the currently persisted settings (settings-apply flow).
-    /// A stopped server is started the same way; the failure carries the host's actual reason.
-    /// </summary>
-    public async Task RestartMcpServerAsync(string detail = "应用新设置")
+    public async Task RestartMcpServerAsync(string? detail = null)
     {
+        detail ??= UiText.Get("ApplyNewSettings");
         if (_mcpHost is null)
         {
             await ServicesAsync();
@@ -2656,29 +2573,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (_mcpHost is null)
         {
-            throw new InvalidOperationException("MCP Server 主机不可用。");
+            throw new InvalidOperationException(UiText.Get("MCPServerHostUnavailable"));
         }
 
         McpServerHost host = _mcpHost;
         await Task.Run(() => host.StopAsync(detail));
-        // Applying an explicit configuration must not silently substitute another port.
         await Task.Run(() => host.StartAsync());
         if (!host.IsRunning)
         {
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(host.StatusDetail)
-                ? "MCP Server 未能启动。"
+                ? UiText.Get("MCPServerFailedToStart")
                 : host.StatusDetail);
         }
 
         await PublishRuntimeHostAsync();
     }
 
-    /// <summary>
-    /// Withdraws the current Library and drains it before a switch.
-    /// Device listeners remain bound and return unavailable until the next session is admitted.
-    /// </summary>
-    public async Task BeginLibrarySwitchAsync(string detail = "正在切换资料库。")
+    public async Task BeginLibrarySwitchAsync(string? detail = null)
     {
+        detail ??= UiText.Get("SwitchingLibraries");
         await _libraryLifecycleGate.WaitAsync();
         try
         {
@@ -2697,7 +2610,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             if (!await Workspace.CloseAsync(tab.TabId))
             {
-                throw new InvalidOperationException("页面草稿清理失败，无法切换书库。");
+                throw new InvalidOperationException(UiText.Get("PageDraftCleanupFailedCannotSwitchLibraries"));
             }
         }
 
@@ -2725,7 +2638,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _queryRewriteEnabledPersisted = false;
         ApplyQueryRewriteEnabled(false);
         _settingsViewModel?.NotifyLibraryContextChanged();
-        // Manual Raise: HasOpenRuntimeDatabase derives from lifecycle field _services being cleared.
         Raise(nameof(HasOpenRuntimeDatabase));
         _remoteLibrary?.Sharing.RefreshStatus();
         DetectDuplicateItemsCommand?.NotifyCanExecuteChanged();
@@ -2733,17 +2645,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RescanFileSearchRootsCommand?.NotifyCanExecuteChanged();
     }
 
-    /// <summary>
-    /// Starts MCP from the persisted settings through the owning session (one ephemeral-port
-    /// fallback keeps the configured settings applied), then publishes the runtime-host
-    /// discovery record when the server is running.
-    /// </summary>
     private async Task StartMcpServerWithFallbackAsync()
     {
         OwnedLibrarySession? session = _session;
         if (session is null)
         {
-            McpServerHost host = _mcpHost ?? throw new InvalidOperationException("MCP Server 主机不可用。");
+            McpServerHost host =
+                _mcpHost ?? throw new InvalidOperationException(UiText.Get("MCPServerHostUnavailable"));
             await Task.Run(() => host.StartAsync());
             return;
         }
@@ -2771,8 +2679,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        // The session stamps the health identity (instance/library) BEFORE publishing
-        // the discovery record, so /health answers with the binding immediately.
         await Task.Run(() => session.PublishAsync(CancellationToken.None));
     }
 
@@ -2786,10 +2692,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         CitationInteropHostStatusSnapshot snapshot = host.Status;
         CitationInteropStatusText = snapshot.Status switch
         {
-            CitationInteropHostStatus.Running => "CAYW: 运行中",
-            CitationInteropHostStatus.Starting => "CAYW: 启动中",
-            CitationInteropHostStatus.Error => "CAYW: 错误",
-            _ => "CAYW: 未启动"
+            CitationInteropHostStatus.Running => UiText.Get("CAYWRunning"),
+            CitationInteropHostStatus.Starting => UiText.Get("CAYWStarting"),
+            CitationInteropHostStatus.Error => UiText.Get("CAYWError"),
+            _ => UiText.Get("CAYWNotStarted")
         };
         CitationInteropStatusDetail = snapshot.Detail;
         if (snapshot.Endpoint is not null)
@@ -2797,15 +2703,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             CitationInteropEndpoint = snapshot.Endpoint;
         }
 
-        // Manual Raise: CitationInteropRunning bridges the host's external status.
         Raise(nameof(CitationInteropRunning));
     }
 
-    /// <summary>
-    /// Restarts the citation interop service from the persisted settings
-    /// (settings-apply flow for the 「Cite As You Write」 page). A bind failure
-    /// does not throw: it lands in the host status the settings page shows.
-    /// </summary>
     public async Task RestartCitationInteropAsync()
     {
         if (_citationInteropHost is null)
@@ -2825,10 +2725,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         (string text, IBrush brush) = change.Status switch
         {
-            McpServerHostStatus.Running => ("MCP: 运行中", Brushes.LimeGreen),
-            McpServerHostStatus.Starting => ("MCP: 启动中", Brushes.Goldenrod),
-            McpServerHostStatus.Error => ("MCP: 错误", Brushes.IndianRed),
-            _ => ("MCP: 未启动", Brushes.Gray)
+            McpServerHostStatus.Running => (UiText.Get("MCPRunning"), Brushes.LimeGreen),
+            McpServerHostStatus.Starting => (UiText.Get("MCPStarting"), Brushes.Goldenrod),
+            McpServerHostStatus.Error => (UiText.Get("MCPError"), Brushes.IndianRed),
+            _ => (UiText.Get("MCPNotStarted"), Brushes.Gray)
         };
 
         SetMcpStatus(text, change.Detail, brush);
@@ -2836,10 +2736,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (change.Status == McpServerHostStatus.Running && _mcpHost is { } host)
         {
             SetMcpEndpoint(host.Endpoint);
-            // The owning Library session re-stamps the lease instance id on the health
-            // endpoint whenever the listener (re)starts; nothing to do here.
 
-            // Manual Raise: McpRunningSettingsRevision bridges _mcpHost external status change into ViewModel PropertyChanged.
             Raise(nameof(McpRunningSettingsRevision));
             LogOperationAsync("mcp_http_start", $"MCP HTTP server listening on {host.Endpoint}")
                 .Observe("mcp-server", "log-start");
@@ -2851,7 +2748,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else if (change.Status == McpServerHostStatus.Stopped)
         {
-            // Manual Raise: McpRunningSettingsRevision bridges _mcpHost external status change into ViewModel PropertyChanged.
             Raise(nameof(McpRunningSettingsRevision));
         }
     }
@@ -2861,7 +2757,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         McpStatusText = text;
         McpStatusDetail = detail;
         McpStatusBrush = brush;
-        // Manual Raise: McpServerRunning bridges _mcpHost external status change into ViewModel PropertyChanged.
         Raise(nameof(McpServerRunning));
         Raise(nameof(ToggleMcpServerLabel));
     }
@@ -2874,7 +2769,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private string BuildMcpConnectionDetail()
     {
         (long active, long total) = _session?.McpConnectionCounts ?? (0, 0);
-        return $"连接数: {active} / {total}";
+        return UiText.Format("Connections", active, total);
     }
 
     private void OnMcpHostConnectionCountsChanged(object? sender, EventArgs e)
@@ -2935,7 +2830,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (FirstRun.CurrentStep is not (FirstRunStep.MinerUConfig or FirstRunStep.Complete))
         {
-            ReportError("请先完成资料库身份和 PDF 目录配置。");
+            ReportError(UiText.Get("SetUpTheLibraryIdentityAndPDF"));
             return;
         }
 
@@ -2960,7 +2855,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Result<OcrPresetId> preset = await Task.Run(() => orchestrator.EnsurePresetForEngineAsync(OcrEngineIds.MinerU));
         if (preset.IsFailure)
         {
-            ReportError(preset.ErrorMessage ?? "无法保存 OCR Preset。");
+            ReportError(preset.ErrorMessage ?? UiText.Get("CannotSaveOCRPreset"));
             return;
         }
 
@@ -2970,7 +2865,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        Report("初始化完成。请选择题录，并通过右键菜单运行 MinerU OCR。");
+        Report(UiText.Get("MinerUSetupComplete"));
         await RefreshSidebarPathsAsync();
         await HideInlineFirstRunAsync();
     }
@@ -3001,7 +2896,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 token.Trim()));
         if (saved.IsFailure)
         {
-            Report(saved.ErrorMessage ?? "无法保存 MinerU API token。");
+            Report(saved.ErrorMessage ?? UiText.Get("CannotSaveMinerUAPIToken"));
             return false;
         }
 
@@ -3019,7 +2914,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (modelVersion is not ("vlm" or "pipeline"))
         {
-            ReportError("MinerU 模型必须选择 vlm 或 pipeline。");
+            ReportError(UiText.Get("ChooseVlmOrPipelineForMinerU"));
             return false;
         }
 
@@ -3034,14 +2929,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             new DeviceMinerUModelPreferences(modelVersion, pollingTimeoutSeconds));
         if (!settingsSaved.IsSuccess)
         {
-            ReportError(settingsSaved.ErrorMessage ?? "无法保存 MinerU 模型设置。");
+            ReportError(settingsSaved.ErrorMessage ?? UiText.Get("CannotSaveMinerUModelSettings"));
             return false;
         }
 
         Shell.MinerUToken = trimmed;
         FirstRun.MinerUToken = trimmed;
         _settingsViewModel?.OcrProviderSettings.LoadPersistedCredential(trimmed);
-        Report("MinerU 凭据已保存。");
+        Report(UiText.Get("MinerUCredentialsSaved"));
         return true;
     }
 
@@ -3049,7 +2944,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (modelVersion is not ("vlm" or "pipeline"))
         {
-            ReportError("MinerU 模型必须选择 vlm 或 pipeline。");
+            ReportError(UiText.Get("ChooseVlmOrPipelineForMinerU"));
             return false;
         }
 
@@ -3057,15 +2952,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             new DeviceMinerUModelPreferences(modelVersion, pollingTimeoutSeconds));
         if (!settingsSaved.IsSuccess)
         {
-            ReportError(settingsSaved.ErrorMessage ?? "无法保存 MinerU 模型设置。");
+            ReportError(settingsSaved.ErrorMessage ?? UiText.Get("CannotSaveMinerUModelSettings"));
             return false;
         }
 
-        Report("MinerU 模型设置已保存。");
+        Report(UiText.Get("MinerUModelSettingsSaved"));
         return true;
     }
 
-    /// <summary>Persists the selected UI palette and applies it to the live theme brushes.</summary>
     public async Task<bool> SaveAppearancePaletteAsync(string paletteId)
     {
         string resolved = UiColorPalettes.ResolveId(paletteId);
@@ -3073,37 +2967,37 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _settings with { Ui = _settings.Ui with { PaletteId = resolved } }, "Ui");
         if (!saved.IsSuccess)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存外观配色设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSaveColorPalette"));
             return false;
         }
 
         ThemePaletteApplier.Apply(resolved, _settings.Ui.ThemeMode);
-        Report("外观配色已保存。");
+        Report(UiText.Get("ColorPaletteSaved"));
         return true;
     }
 
-
-    /// <summary>Persists both palette and theme mode together.</summary>
-    public async Task<bool> SaveAppearanceThemeAsync(string paletteId, string themeMode)
+    public async Task<bool> SaveAppearanceThemeAsync(string paletteId, string themeMode, string? language = null)
     {
         string resolvedPalette = UiColorPalettes.ResolveId(paletteId);
         string resolvedMode = UiPreferences.NormalizeThemeMode(themeMode);
-        SettingsSaveResult saved = await UpdateAppOptionsAsync(
-            _settings with { Ui = _settings.Ui with { PaletteId = resolvedPalette, ThemeMode = resolvedMode } }, "Ui");
+        UiPreferences ui = _settings.Ui with
+        {
+            PaletteId = resolvedPalette,
+            ThemeMode = resolvedMode,
+            Language = UiPreferences.NormalizeLanguage(language ?? _settings.Ui.Language)
+        };
+        SettingsSaveResult saved = await UpdateAppOptionsAsync(_settings with { Ui = ui }, "Ui");
         if (!saved.IsSuccess)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存外观设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSaveDisplaySettings"));
             return false;
         }
 
         ThemePaletteApplier.Apply(resolvedPalette, resolvedMode);
-        Report("外观设置已保存。");
+        Report(UiText.Get("DisplaySettingsSaved"));
         return true;
     }
 
-    /// <summary>Persists the reading-mode font family and size. An empty family selects the
-    /// system default font; the size is clamped to the supported [10, 28] range. Like the
-    /// palette, the choice only takes effect through the header 保存设置 action.</summary>
     public bool SaveReadingFont(string fontFamily, double fontSize)
     {
         string family = (fontFamily ?? string.Empty).Trim();
@@ -3121,16 +3015,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _settings with { Ui = _settings.Ui with { ReadingFontFamily = family, ReadingFontSize = size } }, "Ui");
         if (!saved.IsSuccess)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存阅读字体设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSaveReadingFont"));
             return false;
         }
 
-        Report("阅读字体设置已保存。");
+        Report(UiText.Get("ReadingFontSaved"));
         return true;
     }
 
-    /// <summary>Persists the whole-book reading compare layout (side-by-side or translation below
-    /// the source paragraph). Workspaces read the persisted value when they are created.</summary>
     public async Task<bool> SaveReadingCompareModeImmediatelyAsync(string compareMode)
     {
         string mode = UiPreferences.NormalizeReadingCompareMode(compareMode);
@@ -3138,15 +3030,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _settings with { Ui = _settings.Ui with { ReadingCompareMode = mode } }, "Ui");
         if (!saved.IsSuccess)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存对照翻译布局设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSaveTranslationLayout"));
             return false;
         }
 
-        Report("对照翻译布局设置已保存。");
+        Report(UiText.Get("TranslationLayoutSaved"));
         return true;
     }
 
-    /// <summary>Persists the PDF rapid page-turn debounce threshold in milliseconds (0 disables debouncing).</summary>
     public async Task<bool> SavePageTurnDebounceImmediatelyAsync(int debounceMs)
     {
         int normalized = UiPreferences.NormalizePageTurnDebounceMs(debounceMs);
@@ -3154,16 +3045,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _settings with { Ui = _settings.Ui with { PageTurnDebounceMs = normalized } }, "Ui");
         if (!saved.IsSuccess)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存翻页防抖设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSavePageTurnDelay"));
             return false;
         }
 
-        Report("翻页防抖设置已保存。");
+        Report(UiText.Get("PageTurnDelaySaved"));
         return true;
     }
 
-    /// <summary>Persists the whole-book import failure threshold. The failed-page ratio is clamped
-    /// to [0, 0.9]; strictly above the threshold a book import fails and rolls back.</summary>
     public async Task<bool> SaveImportSettingsAsync(double maxFailedPageRatio)
     {
         double ratio = ImportAppSettings.ClampRatio(maxFailedPageRatio);
@@ -3171,15 +3060,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _settings with { Import = _settings.Import with { MaxFailedPageRatio = ratio } }, "Import");
         if (!saved.IsSuccess)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存导入设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSaveImportSettings"));
             return false;
         }
 
-        Report("导入设置已保存。");
+        Report(UiText.Get("ImportSettingsSaved"));
         return true;
     }
 
-    /// <summary>Issue #11: loads the device-local file handling behavior settings.</summary>
     public async Task<FileHandlingBehaviorSettings> GetFileHandlingBehaviorAsync()
     {
         HostServices services = await ServicesAsync();
@@ -3187,14 +3075,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await Task.Run(() => services.FileHandlingBehaviorSettings.GetSettingsAsync());
         if (settings.IsFailure)
         {
-            ReportError(settings.ErrorMessage ?? "无法读取文件处理设置。");
+            ReportError(settings.ErrorMessage ?? UiText.Get("CannotReadFileHandlingSettings"));
             return FileHandlingBehaviorSettings.Default();
         }
 
         return settings.Value;
     }
 
-    /// <summary>Issue #11: saves the device-local file handling behavior settings.</summary>
     public async Task<bool> SaveFileHandlingBehaviorAsync(FileHandlingBehaviorSettings settings)
     {
         HostServices services = await ServicesAsync();
@@ -3202,11 +3089,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await Task.Run(() => services.FileHandlingBehaviorSettings.SaveSettingsAsync(settings));
         if (saved.IsFailure)
         {
-            ReportError(saved.ErrorMessage ?? "无法保存文件处理设置。");
+            ReportError(saved.ErrorMessage ?? UiText.Get("CannotSaveFileHandlingSettings"));
             return false;
         }
 
-        Report("文件处理设置已保存。");
+        Report(UiText.Get("FileHandlingSettingsSaved"));
         return true;
     }
 
@@ -3214,9 +3101,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         ConfirmDialogResult? choice = await Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "移除 MinerU 凭据",
-                "将从本机凭据存储中删除 MinerU API token。移除后本机无法执行 OCR，直到重新配置。",
-                "移除",
+                UiText.Get("RemoveMinerUCredential"),
+                UiText.Get("RemoveTheMinerUAPITokenFromLocal"),
+                UiText.Get("Remove"),
                 confirmDanger: true));
         if (choice != ConfirmDialogResult.Confirm)
         {
@@ -3227,7 +3114,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Result removed = await Task.Run(() => services.Credentials.RemoveAsync(ProviderIds.MinerU));
         if (removed.IsFailure)
         {
-            ReportError(removed.ErrorMessage ?? "无法移除 MinerU API token。");
+            ReportError(removed.ErrorMessage ?? UiText.Get("CannotRemoveMinerUAPIToken"));
             return false;
         }
 
@@ -3235,7 +3122,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Shell.MinerUToken = "";
         FirstRun.MinerUToken = "";
         _settingsViewModel?.OcrProviderSettings.LoadPersistedCredential("");
-        Report("MinerU 凭据已移除。");
+        Report(UiText.Get("MinerUCredentialsRemoved"));
         return true;
     }
 
@@ -3287,7 +3174,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             libTab.Title = LibraryTabTitle;
         }
 
-        // Manual Raise retained for explicit cross-component synchronization contract.
         Raise(nameof(LibraryTabTitle));
     }
 
@@ -3316,13 +3202,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 if (tab.Content is PdfWorkspaceViewModel pdf && pdf.Item.ItemId == itemId)
                 {
-                    tab.Title = BuildItemWorkspaceTabTitle("PDF 工作台", itemTitle);
+                    tab.Title = BuildItemWorkspaceTabTitle(UiText.Get("PDFWorkspace"), itemTitle);
                 }
             }
         }
         else if (Workspace.Find($"PdfWorkspace_{itemId}") is { } pdfTab)
         {
-            pdfTab.Title = BuildItemWorkspaceTabTitle("PDF 工作台", itemTitle);
+            pdfTab.Title = BuildItemWorkspaceTabTitle(UiText.Get("PDFWorkspace"), itemTitle);
         }
 
         WorkspaceTabViewModel? editorTab = Workspace.Find($"ItemEditor_{itemId}") ??
@@ -3331,7 +3217,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                                                ReferenceEquals(tab.Content, editorContent));
         if (editorTab is not null)
         {
-            editorTab.Title = BuildItemWorkspaceTabTitle("编辑题录", itemTitle);
+            editorTab.Title = BuildItemWorkspaceTabTitle(UiText.Get("EditItem"), itemTitle);
         }
     }
 
@@ -3362,10 +3248,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>
-    /// Returns whether the given item is open in an editor with unsaved changes. Used by the merge
-    /// service to refuse merging items that are currently being edited.
-    /// </summary>
     public bool ItemHasUnsavedEdits(ItemId itemId)
     {
         string id = itemId.ToString();
@@ -3375,8 +3257,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private static string BuildItemWorkspaceTabTitle(string pageName, string itemTitle)
     {
-        string title = string.IsNullOrWhiteSpace(itemTitle) ? "未命名题录" : itemTitle.Trim();
-        return TruncateWorkspaceTabTitle($"{pageName}：{title}");
+        string title = string.IsNullOrWhiteSpace(itemTitle) ? UiText.Get("UntitledItem") : itemTitle.Trim();
+        return TruncateWorkspaceTabTitle(UiText.Format("LabelAndValue", pageName, title));
     }
 
     private static string TruncateWorkspaceTabTitle(string title)
@@ -3404,7 +3286,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async Task OpenSettingsAsync(string section, string? statusMessage = null)
     {
-        await ActivateTabAsync(WorkspaceTabKind.Settings, "Settings", "设置", "Menu", true, () => Settings);
+        await ActivateTabAsync(WorkspaceTabKind.Settings, "Settings", UiText.Get("Settings"), "Menu", true,
+            () => Settings);
         await Settings.SelectSectionAsync(section);
     }
 
@@ -3416,22 +3299,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async Task OpenAboutAsync()
     {
-        await ActivateTabAsync(WorkspaceTabKind.About, "About", "关于", "Info", true, () => About);
+        await ActivateTabAsync(WorkspaceTabKind.About, "About", UiText.Get("About"), "Info", true, () => About);
     }
 
     public Task OpenChangelogAsync()
     {
-        return ActivateTabAsync(WorkspaceTabKind.Changelog, "Changelog", "更新日志", "List", true,
+        return ActivateTabAsync(WorkspaceTabKind.Changelog, "Changelog", UiText.Get("Changelog"), "List", true,
             () => new ChangelogViewModel(Links));
     }
 
-    /// <summary>
-    ///     Opens the OCR queue and refreshes its rows.
-    /// </summary>
     private async Task OpenOcrQueueAsync()
     {
-        OcrQueue.SelectedTaskType = "全部任务";
-        await ActivateTabAsync(WorkspaceTabKind.OcrQueue, "OcrQueue", "任务队列", "List", true, () => OcrQueue);
+        OcrQueue.SelectedTaskType = UiText.Get("AllTasks");
+        await ActivateTabAsync(WorkspaceTabKind.OcrQueue, "OcrQueue", UiText.Get("TaskQueue"), "List", true,
+            () => OcrQueue);
         await OcrQueue.RefreshAsync();
     }
 
@@ -3469,7 +3350,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (!useCases.Capabilities.OcrPresets)
         {
-            ReportError($"文献加工菜单不可用：{SessionErrorCodes.CapabilityUnavailable}");
+            ReportError(UiText.Format("DocumentProcessingMenuUnavailable", SessionErrorCodes.CapabilityUnavailable));
             return;
         }
 
@@ -3484,7 +3365,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (defaults.IsFailure && defaults.ErrorCode != "insufficient_scope")
         {
-            ReportError($"无法初始化 OCR 引擎默认预设：{defaults.ErrorMessage}");
+            ReportError(UiText.Format("CannotInitializeDefaultOCRPresets", defaults.ErrorMessage));
         }
 
         if (selections.IsSuccess)
@@ -3494,7 +3375,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else
         {
-            ReportError(selections.ErrorMessage ?? "无法读取当前文献库的 OCR 预设选择。");
+            ReportError(selections.ErrorMessage ?? UiText.Get("CannotReadThisLibrarySOCRPreset"));
             if (generation != _presetMenuSelectionsGeneration)
             {
                 _presetMenuSelections = OcrPresetSelectionData.Empty;
@@ -3503,7 +3384,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (options.IsFailure)
         {
-            ReportError(options.ErrorMessage ?? "无法列出当前文献库的 OCR 预设。");
+            ReportError(options.ErrorMessage ?? UiText.Get("CannotListThisLibrarySOCRPresets"));
             return;
         }
 
@@ -3516,21 +3397,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _presetMenuEntriesGeneration = generation;
     }
 
-    /// <summary>
-    /// Opens the Agent integration page. The entry stays available without a database and with the
-    /// integration disabled; the page itself renders the corresponding empty state.
-    /// </summary>
     public async Task OpenAgentTabAsync()
     {
-        await ActivateTabAsync(WorkspaceTabKind.Agent, "Agent", "Agent 集成", "Terminal", true,
+        await ActivateTabAsync(WorkspaceTabKind.Agent, "Agent", UiText.Get("AgentIntegration"), "Terminal", true,
             () => AgentWorkspace);
         await AgentWorkspace.RefreshAsync(false);
     }
 
-    /// <summary>Opens the standalone 插件与扩展管理 page and refreshes both inventories.</summary>
     public async Task OpenExtensionManagerAsync()
     {
-        await ActivateTabAsync(WorkspaceTabKind.ExtensionManager, "ExtensionManager", "插件与扩展管理",
+        await ActivateTabAsync(WorkspaceTabKind.ExtensionManager, "ExtensionManager",
+            UiText.Get("ManagePluginsAndExtensions"),
             "Puzzle", true, () => ExtensionManager);
         await ExtensionManager.LoadAsync();
     }
@@ -3545,7 +3422,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await _libraryLifecycleGate.WaitAsync();
         try
         {
-            await BeginLibrarySwitchCoreAsync("正在连接远程书库。");
+            await BeginLibrarySwitchCoreAsync(UiText.Get("ConnectingToRemoteLibrary"));
             Interlocked.Exchange(ref _librarySwitchInProgress, 1);
             _deviceRuntime ??= LibrarySessionRuntime.CreateDeviceRuntime(new LibrarySessionOpenRequest(
                 RuntimeDatabasePath, LibrarySessionOwnership.None, _settings, SettingsFilePath,
@@ -3578,11 +3455,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (HasDirtySettings)
         {
-            ReportError("设置有未保存的更改，请先保存或放弃后再切换书库。");
+            ReportError(UiText.Get("SaveOrDiscardPendingSettingsBeforeSwitchingMessage"));
             return;
         }
 
-        string? path = await FilePicker.OpenFileAsync("打开其他书库", "书库数据库", ["*.sqlite", "*.sqlite3", "*.db"]);
+        string? path = await FilePicker.OpenFileAsync(UiText.Get("OpenAnotherLibraryTitle"),
+            UiText.Get("LibraryDatabase"), ["*.sqlite", "*.sqlite3", "*.db"]);
         if (string.IsNullOrWhiteSpace(path))
         {
             return;
@@ -3608,7 +3486,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         LibraryItemViewModel? item = Shell.SelectedItem;
         if (item is null)
         {
-            Report("请先选择一个题录。");
+            Report(UiText.Get("SelectOneItemFirst"));
             return;
         }
 
@@ -3619,13 +3497,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (!CanOpenDocument)
         {
-            Report("当前远程书库未提供 PDF 预览。");
+            Report(UiText.Get("PDFPreviewUnavailableInThisRemoteLibrary"));
             return;
         }
 
         if (IsRemoteSession && string.IsNullOrWhiteSpace(item.DocumentInstanceId))
         {
-            Report("该题录没有可预览的 PDF 文件。");
+            Report(UiText.Get("NoPDFAvailableToPreview"));
             return;
         }
 
@@ -3635,7 +3513,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             tabId += $"_{item.DocumentInstanceId}";
         }
 
-        string title = BuildItemWorkspaceTabTitle("PDF 工作台", item.Title ?? item.FileName);
+        string title = BuildItemWorkspaceTabTitle(UiText.Get("PDFWorkspace"), item.Title ?? item.FileName);
         await ActivateTabAsync(WorkspaceTabKind.PdfWorkspace, tabId, title, "FolderOpen", true, () =>
         {
             PdfWorkspaceViewModel workspace = new(this, item);
@@ -3677,7 +3555,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 if (navigation.Target is null)
                 {
-                    ReportError(navigation.ErrorMessage ?? "无法解析 Patchouli URI。");
+                    ReportError(navigation.ErrorMessage ?? UiText.Get("CannotParsePatchouliURI"));
                     return;
                 }
 
@@ -3694,7 +3572,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (!CanRunToolbarSearch())
         {
-            Report("当前远程书库未提供全文检索。");
+            Report(UiText.Get("FullTextSearchUnavailableInThisRemote"));
             return;
         }
 
@@ -3725,7 +3603,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SearchEvidenceViewModel search = SearchEvidence;
         using (EnterToolbarSearchContextSuppression())
         {
-            await ActivateTabAsync(WorkspaceTabKind.SearchResults, "SearchResults", "全文搜索结果", "Search",
+            await ActivateTabAsync(WorkspaceTabKind.SearchResults, "SearchResults", UiText.Get("FullTextResults"),
+                "Search",
                 true, () => search);
         }
 
@@ -3741,7 +3620,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         PatchouliNavigationParseResult parsed = PatchouliUriNavigationParser.ParseInput(versionedUri);
         if (!parsed.IsSuccess || parsed.Target is null)
         {
-            ReportError(parsed.ErrorMessage ?? "无法解析证据 URI。");
+            ReportError(parsed.ErrorMessage ?? UiText.Get("CannotParseEvidenceURI"));
             return;
         }
 
@@ -3762,15 +3641,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             case PatchouliNavigationKind.CslStyle:
                 if (IsRemoteSession)
                 {
-                    Report("当前远程书库未提供 CSL 样式管理。");
+                    Report(UiText.Get("CSLStyleManagementUnavailableInThisRemote"));
                     return;
                 }
 
                 await OpenCslStyleManagerAsync();
-                Report($"已打开 CSL 样式管理：{target.ResourceId}");
+                Report(UiText.Format("OpenedCSLStyleManager", target.ResourceId));
                 return;
             default:
-                ReportError("不支持的 Patchouli URI。");
+                ReportError(UiText.Get("UnsupportedPatchouliURI"));
                 return;
         }
     }
@@ -3795,7 +3674,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (rows.IsFailure || rows.Value.Count == 0)
         {
-            ReportError(rows.ErrorMessage ?? $"题录不存在：{target.CanonicalUri}");
+            ReportError(rows.ErrorMessage ?? UiText.Format("ItemMissing", target.CanonicalUri));
             return;
         }
 
@@ -3807,14 +3686,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         await EditItemByIdAsync(target.ResourceId);
-        Report($"已打开题录：{rows.Value[0].Title}");
+        Report(UiText.Format("OpenedItem", rows.Value[0].Title));
     }
 
     private async Task NavigateToTextUriAsync(PatchouliNavigationTarget target)
     {
         if (!CanOpenDocument)
         {
-            Report("当前远程书库未提供 PDF 预览。");
+            Report(UiText.Get("PDFPreviewUnavailableInThisRemoteLibrary"));
             return;
         }
 
@@ -3834,7 +3713,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (item is null)
         {
-            ReportError($"文档或其关联题录不可用：{target.CanonicalUri}");
+            ReportError(UiText.Format("DocumentOrLinkedItemUnavailable", target.CanonicalUri));
             return;
         }
 
@@ -3861,7 +3740,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (target.RevisionId is null && target.BoxId is null)
         {
-            Report($"已打开文档第 {pageIndex + 1} 页。");
+            Report(UiText.Format("OpenedDocumentPage", pageIndex + 1));
             return;
         }
 
@@ -3882,7 +3761,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ILibraryUseCases useCases = await UseCasesAsync();
             if (!useCases.Capabilities.Search)
             {
-                Report("当前远程书库未提供版本化证据查询。");
+                Report(UiText.Get("VersionedEvidenceLookupUnavailableInThisRemote"));
                 return;
             }
 
@@ -3897,18 +3776,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (resolved.IsFailure)
         {
-            ReportError($"证据解析失败：{resolved.ErrorMessage}");
+            ReportError(UiText.Format("EvidenceResolutionFailed", resolved.ErrorMessage));
             return;
         }
 
         bool highlighted = target.BoxId is not null && pdf.TryHighlightBox(target.BoxId.Value);
         if (!highlighted)
         {
-            Report($"已打开证据页面；当前布局中没有可高亮的原 Box（{resolved.Value.TreeRevisionId}）。");
+            Report(UiText.Format("EvidenceBoxMissing", resolved.Value.TreeRevisionId));
         }
         else
         {
-            Report($"已打开并高亮证据（版本 {resolved.Value.TreeRevisionId}）。");
+            Report(UiText.Format("EvidenceOpenedAndHighlightedVersion", resolved.Value.TreeRevisionId));
         }
     }
 
@@ -3919,7 +3798,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             int generation = LibraryGeneration;
             ILibraryUseCases useCases = await UseCasesAsync();
             string? title = await Dialogs.ShowDialogAsync<string?>(
-                new TagNamePromptDialogViewModel("新建题录", "题录标题：", "创建"));
+                new TagNamePromptDialogViewModel(UiText.Get("NewItem"), UiText.Get("ItemTitle"), UiText.Get("Create")));
             if (string.IsNullOrWhiteSpace(title) || !IsCurrentSnapshotUseCases(useCases, generation))
             {
                 return;
@@ -3933,7 +3812,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             if (created.IsFailure)
             {
-                ReportError($"创建题录失败：{created.ErrorMessage}");
+                ReportError(UiText.Format("ItemCreationFailedFormat", created.ErrorMessage));
                 return;
             }
 
@@ -3947,7 +3826,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         string tabId = $"ItemEditor_New_{Guid.NewGuid()}";
-        await ActivateTabAsync(WorkspaceTabKind.ItemEditor, tabId, "新建题录", "Pencil", true,
+        await ActivateTabAsync(WorkspaceTabKind.ItemEditor, tabId, UiText.Get("NewItem"), "Pencil", true,
             () => new ItemEditorViewModel(this));
 
         if (ActiveTab?.Content is ItemEditorViewModel editor)
@@ -3958,14 +3837,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public Task EditItemByIdAsync(string itemId)
     {
-        return OpenExistingItemEditorAsync(itemId, "编辑题录");
+        return OpenExistingItemEditorAsync(itemId, UiText.Get("EditItem"));
     }
 
     private async Task OpenExistingItemEditorAsync(string itemId, string tabTitle)
     {
         if (!CanOpenItemEditor)
         {
-            Report("当前远程书库未提供题录详情。");
+            Report(UiText.Get("ItemDetailsUnavailableInThisRemoteLibrary"));
             return;
         }
 
@@ -3990,30 +3869,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (!CanOpenItemEditor)
         {
-            Report("当前远程书库未提供题录详情。");
+            Report(UiText.Get("ItemDetailsUnavailableInThisRemoteLibrary"));
             return;
         }
 
         if (!Shell.IsSearchSelectionActive && !Shell.Sidebar.IsActiveSelected)
         {
-            Report("回收站中的题录不可编辑。");
+            Report(UiText.Get("CannotEditItemsInTheTrash"));
             return;
         }
 
         if (Shell.SelectedItems.Count > 1)
         {
-            Report("编辑元数据仅支持单选，请只选中一个题录。");
+            Report(UiText.Get("SelectASingleItemToEditMetadata"));
             return;
         }
 
         LibraryItemViewModel? item = Shell.SelectedItem;
         if (item is null || (IsRemoteSession && !Guid.TryParse(item.ItemId, out _)))
         {
-            Report("请先选择一个题录。");
+            Report(UiText.Get("SelectOneItemFirst"));
             return;
         }
 
-        await OpenExistingItemEditorAsync(item.ItemId, BuildItemWorkspaceTabTitle("编辑题录", item.Title));
+        await OpenExistingItemEditorAsync(item.ItemId, BuildItemWorkspaceTabTitle(UiText.Get("EditItem"), item.Title));
     }
 
     private Task OpenItemEditorTabAsync()
@@ -4033,7 +3912,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : Shell.CanModifyLibraryItems;
         if (!canRunOcr)
         {
-            Report("回收站中的题录不可运行 OCR。");
+            Report(UiText.Get("CannotRunOCROnItemsInThe"));
             return;
         }
 
@@ -4044,7 +3923,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 : Array.Empty<LibraryItemViewModel>();
         if (items.Count == 0)
         {
-            Report("请先选择题录。");
+            Report(UiText.Get("SelectAnItemFirst"));
             return;
         }
 
@@ -4069,7 +3948,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (!useCases.Capabilities.OcrQueue)
         {
-            ReportError($"OCR 队列不可用：{SessionErrorCodes.CapabilityUnavailable}");
+            ReportError(UiText.Format("OCRQueueUnavailable", SessionErrorCodes.CapabilityUnavailable));
             return;
         }
 
@@ -4098,14 +3977,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else
             {
-                failures.Add($"{item.Title}：{result.ErrorMessage ?? result.ErrorCode}");
+                failures.Add(UiText.Format("LabelAndValue", item.Title, result.ErrorMessage ?? result.ErrorCode));
             }
         }
 
-        string summary = $"所选题录 OCR：成功入队 {enqueued}，失败 {failures.Count}，无可用文档 {skipped}。";
+        string summary = UiText.Format("SelectedItemOCRQueuedFailedMissingDocument", enqueued, failures.Count, skipped);
         if (failures.Count > 0)
         {
-            ReportError($"{summary}{string.Join("；", failures)}");
+            ReportError($"{summary}{string.Join(UiText.Get("ClauseSeparator"), failures)}");
         }
         else
         {
@@ -4121,7 +4000,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async Task OpenSyncCenterAsync()
     {
-        await ActivateTabAsync(WorkspaceTabKind.SyncCenter, "SyncCenter", "同步中心", "RefreshCw", true, () => Snapshot);
+        await ActivateTabAsync(WorkspaceTabKind.SyncCenter, "SyncCenter", UiText.Get("SyncCenter"), "RefreshCw", true,
+            () => Snapshot);
         await Snapshot.RefreshAsync();
     }
 
@@ -4140,16 +4020,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                  })
         {
             descriptor.Enabled = !busy;
-            descriptor.DisabledReason = busy ? "同步操作进行中，请等待完成。" : string.Empty;
+            descriptor.DisabledReason = busy ? UiText.Get("WaitForSyncToFinish") : string.Empty;
         }
     }
 
-
-    /// <summary>
-    /// Runs the single-entry BibLaTeX import into the item editor. Returns true only
-    /// when an entry was mapped and applied; failures and cancellations return false
-    /// so the caller can keep the current editor state and its status message.
-    /// </summary>
     public async Task<bool> ImportBiblatexTextIntoEditorAsync(string text, string? bibFileDirectory,
         ItemId? targetItemId)
     {
@@ -4166,13 +4040,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (result.IsFailure)
         {
-            ReportError($"BibLaTeX 导入失败：{result.ErrorCode} {result.ErrorMessage}");
+            ReportError(UiText.Format("BibLaTeXImportFailed", result.ErrorCode, result.ErrorMessage));
             return false;
         }
 
         if (result.Value is null)
         {
-            Report("已取消 BibLaTeX 导入。");
+            Report(UiText.Get("BibLaTeXImportCanceled"));
             return false;
         }
 
@@ -4195,7 +4069,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task ImportBiblatexBatchAsync()
     {
         int generation = LibraryGeneration;
-        string? path = await FilePicker.OpenFileAsync("选择 BibLaTeX 文件", "BibLaTeX", ["*.bib"]);
+        string? path = await FilePicker.OpenFileAsync(UiText.Get("ChooseBibLaTeXFile"), "BibLaTeX", ["*.bib"]);
         if (string.IsNullOrWhiteSpace(path) || generation != LibraryGeneration)
         {
             return;
@@ -4219,13 +4093,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             if (imported.IsFailure)
             {
-                ReportError($"BibLaTeX 批量导入失败：{imported.ErrorMessage}");
+                ReportError(UiText.Format("BatchBibLaTeXImportFailed", imported.ErrorMessage));
                 return;
             }
 
             LibraryBiblatexImportTextResult summary = imported.Value;
             Report(
-                $"BibLaTeX 导入完成：新建 {summary.CreatedCount} 条，更新 {summary.UpdatedCount} 条，跳过 {summary.SkippedCount} 条。");
+                UiText.Format("BibLaTeXImportCompleteCreatedUpdatedSkipped", summary.CreatedCount, summary.UpdatedCount,
+                    summary.SkippedCount));
             await Shell.RefreshItemsAsync();
             if (IsCurrentSnapshotUseCases(useCases, generation))
             {
@@ -4246,13 +4121,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (result.IsFailure)
         {
-            Report($"BibLaTeX 批量导入失败：{result.ErrorCode} {result.ErrorMessage}");
+            Report(UiText.Format("BatchBibLaTeXImportFailedFormat", result.ErrorCode, result.ErrorMessage));
             return;
         }
 
         if (result.Value is null)
         {
-            Report("已取消 BibLaTeX 批量导入。");
+            Report(UiText.Get("BatchBibLaTeXImportCanceled"));
             return;
         }
 
@@ -4266,7 +4141,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IReadOnlyList<ItemId> ids = GetSelectedItemIds();
         if (ids.Count == 0)
         {
-            Report("请先选择一个或多个题录。");
+            Report(UiText.Get("SelectOneOrMoreItemsFirst"));
             return;
         }
 
@@ -4279,12 +4154,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (text.IsFailure)
         {
-            Report($"BibLaTeX 导出失败：{text.ErrorCode} {text.ErrorMessage}");
+            Report(UiText.Format("BibLaTeXExportFailed", text.ErrorCode, text.ErrorMessage));
             return;
         }
 
         string? path = await FilePicker.SaveFileAsync(
-            "导出 BibLaTeX",
+            UiText.Get("ExportBibLaTeXTitle"),
             ids.Count == 1 ? "export.bib" : "export-batch.bib",
             "BibLaTeX",
             ["*.bib"]);
@@ -4294,7 +4169,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         await File.WriteAllTextAsync(path, text.Value, new System.Text.UTF8Encoding(false));
-        Report($"已导出 {ids.Count} 条 BibLaTeX 到 {path}");
+        Report(UiText.Format("ExportedBibLaTeXEntriesTo", ids.Count, path));
     }
 
     private async Task CopyBiblatexAsync()
@@ -4302,7 +4177,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IReadOnlyList<ItemId> ids = GetSelectedItemIds();
         if (ids.Count == 0)
         {
-            Report("请先选择一个或多个题录。");
+            Report(UiText.Get("SelectOneOrMoreItemsFirst"));
             return;
         }
 
@@ -4315,12 +4190,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (text.IsFailure)
         {
-            Report($"BibLaTeX 复制失败：{text.ErrorCode} {text.ErrorMessage}");
+            Report(UiText.Format("BibLaTeXCopyFailed", text.ErrorCode, text.ErrorMessage));
             return;
         }
 
         await Clipboard.SetTextAsync(text.Value);
-        Report($"已复制 {ids.Count} 条 BibLaTeX 到剪贴板。");
+        Report(UiText.Format("CopiedBibLaTeXEntriesToClipboard", ids.Count));
     }
 
     private async Task<Result<string>?> GetBiblatexAsync(IReadOnlyList<ItemId> ids, int generation)
@@ -4341,7 +4216,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (!Shell.IsSearchSelectionActive && !Shell.Sidebar.IsActiveSelected)
         {
-            Report("请选择可翻译的活动题录。");
+            Report(UiText.Get("SelectActiveItemsWithTranslatableContent"));
             return;
         }
 
@@ -4352,7 +4227,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             .Select(id => DocumentInstanceId.Parse(id!)).Distinct().ToArray();
         if (documents.Length == 0)
         {
-            Report("所选内容没有可翻译的文档。");
+            Report(UiText.Get("SelectionHasNoTranslatableDocuments"));
             return;
         }
 
@@ -4377,7 +4252,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else
             {
-                error ??= result.ErrorMessage ?? result.ErrorCode ?? "未知错误";
+                error ??= result.ErrorMessage ?? result.ErrorCode ?? UiText.Get("UnknownError");
             }
         }
 
@@ -4388,7 +4263,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 first.Status == nameof(Patchouli.Core.Translation.TranslationRunLifecycle.Running)
                     ? 0
                     : 1;
-            OcrQueue.SelectedTaskType = "全部任务";
+            OcrQueue.SelectedTaskType = UiText.Get("AllTasks");
             await OpenOcrQueueAsync();
         }
 
@@ -4399,11 +4274,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (error is null)
         {
-            Report($"已启动 {started} 个文档的全文翻译。");
+            Report(UiText.Format("FullTextTranslationStartedForDocuments", started));
         }
         else
         {
-            ReportError($"全文翻译已启动 {started} 个文档，失败 {documents.Length - started} 个：{error}");
+            ReportError(UiText.Format("BatchTranslationStartSummary", started, documents.Length - started,
+                error));
         }
     }
 
@@ -4419,13 +4295,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : new[] { ItemId.Parse(Shell.SelectedItem.ItemId) };
     }
 
-
     private async Task CopyCslBibliographyAsync()
     {
         IReadOnlyList<ItemId> itemIds = GetSelectedItemIds();
         if (itemIds.Count == 0)
         {
-            Report("请先选择题录。");
+            Report(UiText.Get("SelectAnItemFirst"));
             return;
         }
 
@@ -4440,16 +4315,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (rendered.IsFailure)
         {
-            Report($"CSL 题录生成失败：{rendered.ErrorCode} {rendered.ErrorMessage}");
+            Report(UiText.Format("CSLGenerationFailed", rendered.ErrorCode, rendered.ErrorMessage));
             return;
         }
 
         await Clipboard.SetTextAsync(rendered.Value.RenderedText);
         string warning = rendered.Value.Warnings.Count > 0
-            ? $"，warnings: {string.Join("; ", rendered.Value.Warnings)}"
+            ? UiText.Format("RenderingWarnings", string.Join("; ", rendered.Value.Warnings))
             : "";
-        string itemDesc = itemIds.Count > 1 ? $"{itemIds.Count} 条题录" : "题录";
-        Report($"已复制 {itemDesc} CSL：{rendered.Value.StyleDisplayName}{warning}");
+        string itemDesc = itemIds.Count > 1 ? UiText.Format("Items", itemIds.Count) : UiText.Get("Item");
+        Report(UiText.Format("CopiedCSL", itemDesc, rendered.Value.StyleDisplayName, warning));
     }
 
     private async Task ExportSelectedItemBibliographyAsync()
@@ -4457,7 +4332,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IReadOnlyList<ItemId> itemIds = GetSelectedItemIds();
         if (itemIds.Count == 0)
         {
-            Report("请先选择题录。");
+            Report(UiText.Get("SelectAnItemFirst"));
             return;
         }
 
@@ -4472,13 +4347,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (rendered.IsFailure)
         {
-            Report($"题录导出失败：{rendered.ErrorCode} {rendered.ErrorMessage}");
+            Report(UiText.Format("ItemExportFailed", rendered.ErrorCode, rendered.ErrorMessage));
             return;
         }
 
         await Clipboard.SetTextAsync(rendered.Value.RenderedHtml);
-        string itemDesc = itemIds.Count > 1 ? $"{itemIds.Count} 条题录" : "题录";
-        Report($"已导出 {itemDesc} HTML 到剪贴板：{rendered.Value.StyleDisplayName}");
+        string itemDesc = itemIds.Count > 1 ? UiText.Format("Items", itemIds.Count) : UiText.Get("Item");
+        Report(UiText.Format("ExportedHTMLToClipboard", itemDesc, rendered.Value.StyleDisplayName));
     }
 
     private async Task ActivateTabAsync(WorkspaceTabKind kind, string tabId, string title, string iconName,
@@ -4503,7 +4378,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (_settingsViewModel?.HasDirtySections == true)
         {
-            _settingsViewModel.GlobalStatus = "设置有未保存的更改；请先保存或放弃后再关闭设置。";
+            _settingsViewModel.GlobalStatus = UiText.Get("SaveOrDiscardChangesBeforeClosingSettings");
             return;
         }
 
@@ -4531,7 +4406,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (string.IsNullOrWhiteSpace(versionedUri))
         {
-            Report("请先选择一个可导出的版本化证据 URI。");
+            Report(UiText.Get("SelectAnExportableVersionedEvidenceURIFirst"));
             SearchEvidence.Output = "ERROR validation_failed: Versioned evidence URI is required.";
             SearchEvidence.RaiseOutput();
             return;
@@ -4539,7 +4414,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (string.IsNullOrWhiteSpace(targetPath))
         {
-            Report("请选择 Evidence Markdown 导出路径。");
+            Report(UiText.Get("ChooseAnExportPathForEvidenceMarkdown"));
             SearchEvidence.Output = "ERROR validation_failed: Export path is required.";
             SearchEvidence.RaiseOutput();
             return;
@@ -4548,7 +4423,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         PatchouliNavigationParseResult parsed = PatchouliUriNavigationParser.ParseInput(versionedUri);
         if (!parsed.IsSuccess || parsed.Target is not { Kind: PatchouliNavigationKind.TextPage } target)
         {
-            Report("无法解析版本化证据 URI。");
+            Report(UiText.Get("CannotParseVersionedEvidenceURI"));
             SearchEvidence.Output = "ERROR validation_failed: Invalid versioned evidence URI.";
             SearchEvidence.RaiseOutput();
             return;
@@ -4626,13 +4501,13 @@ public sealed partial class PdfWorkspaceViewModel
         string query = BookSearchQuery.Trim();
         if (query.Length == 0)
         {
-            BookSearchStatusText = "请输入搜索词。";
+            BookSearchStatusText = UiText.Get("EnterASearchTerm");
             return;
         }
 
         if (!TryGetDocumentInstanceId(out DocumentInstanceId documentId))
         {
-            BookSearchStatusText = "当前题录没有可搜索的文档。";
+            BookSearchStatusText = UiText.Get("CurrentItemHasNoSearchableDocuments");
             return;
         }
 
@@ -4640,7 +4515,7 @@ public sealed partial class PdfWorkspaceViewModel
         int libraryGeneration = _main.LibraryGeneration;
         CancellationToken token = ReplaceBookSearchCancellation().Token;
         IsBookSearchRunning = true;
-        BookSearchStatusText = "正在搜索全书…";
+        BookSearchStatusText = UiText.Get("SearchingBook");
         try
         {
             ILibraryUseCases useCases = await _main.UseCasesAsync();
@@ -4667,7 +4542,7 @@ public sealed partial class PdfWorkspaceViewModel
 
                 if (page.IsFailure)
                 {
-                    BookSearchStatusText = $"全书搜索失败：{page.ErrorMessage}";
+                    BookSearchStatusText = UiText.Format("BookSearchFailed", page.ErrorMessage);
                     Status = BookSearchStatusText;
                     return;
                 }
@@ -4688,10 +4563,12 @@ public sealed partial class PdfWorkspaceViewModel
             } while (cursor is not null);
 
             ReplaceBookSearchResults(matches);
-            BookSearchStatusText = matches.Count == 0 ? "没有命中结果。" : $"{matches.Count} 处 · {matchedPages} 页";
+            BookSearchStatusText = matches.Count == 0
+                ? UiText.Get("NoMatches")
+                : UiText.Format("HitsPages", matches.Count, matchedPages);
             if (indexStatus != SearchIndexStatusValue.Current)
             {
-                BookSearchStatusText += $"（索引状态：{indexStatus}）";
+                BookSearchStatusText += UiText.Format("IndexStatus", indexStatus);
             }
 
             Status = BookSearchStatusText;

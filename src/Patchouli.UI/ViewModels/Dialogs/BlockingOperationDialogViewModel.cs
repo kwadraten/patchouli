@@ -17,9 +17,10 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
         ToggleDetailsCommand = new AsyncCommand(ToggleDetailsAsync);
     }
 
-    [ObservableProperty] public partial string Title { get; set; } = "正在处理";
+    [ObservableProperty] public partial string Title { get; set; } = UiText.Get("Processing");
 
-    [ObservableProperty] public partial string StatusMessage { get; set; } = "请等待操作完成...";
+    [ObservableProperty]
+    public partial string StatusMessage { get; set; } = UiText.Get("PleaseWaitForTheOperationToFinish");
 
     [ObservableProperty] public partial bool IsIndeterminate { get; set; } = true;
 
@@ -27,7 +28,7 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
 
     [ObservableProperty] public partial bool IsDetailsVisible { get; set; }
 
-    public string DetailsToggleText => IsDetailsVisible ? "隐藏详细信息" : "显示详细信息";
+    public string DetailsToggleText => IsDetailsVisible ? UiText.Get("HideDetails") : UiText.Get("ShowDetails");
 
     public ObservableCollection<string> Logs { get; } = new();
 
@@ -44,7 +45,7 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
 
     public bool IsTerminal => !IsRunning;
 
-    [ObservableProperty] public partial string OperationState { get; private set; } = "运行中";
+    [ObservableProperty] public partial string OperationState { get; private set; } = UiText.Get("RunningLabel");
 
     [ExcludeFromDerivedGeneration]
     public bool CanCancel
@@ -82,8 +83,8 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
         }
 
         CanCancel = false;
-        StatusMessage = "正在取消操作...";
-        AddLog("已请求取消操作。");
+        StatusMessage = UiText.Get("CancelingOperation");
+        AddLog(UiText.Get("CancellationRequested"));
         _cancel?.Invoke();
         return Task.CompletedTask;
     }
@@ -99,8 +100,8 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
         IsRunning = false;
         IsIndeterminate = false;
         ProgressValue = 100;
-        OperationState = "已成功";
-        StatusMessage = resultMessage ?? "操作已成功完成。";
+        OperationState = UiText.Get("Succeeded");
+        StatusMessage = resultMessage ?? UiText.Get("OperationCompletedSuccessfully");
         AddLog(StatusMessage);
     }
 
@@ -108,8 +109,8 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
     {
         IsRunning = false;
         IsIndeterminate = false;
-        OperationState = "已取消";
-        StatusMessage = "操作已取消。";
+        OperationState = UiText.Get("Canceled");
+        StatusMessage = UiText.Get("OperationCanceled");
         AddLog(StatusMessage);
     }
 
@@ -117,8 +118,8 @@ public sealed partial class BlockingOperationDialogViewModel : ViewModelBase
     {
         IsRunning = false;
         IsIndeterminate = false;
-        OperationState = "失败";
-        StatusMessage = $"操作失败：{message}";
+        OperationState = UiText.Get("FailedLabel");
+        StatusMessage = UiText.Format("OperationFailedFormat", message);
         AddLog(StatusMessage);
     }
 }

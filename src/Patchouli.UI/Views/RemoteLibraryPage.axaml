@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Patchouli.UI.ViewModels"
              xmlns:catalog="using:Patchouli.UseCases.Catalog"
@@ -10,20 +11,21 @@
         <DataTemplate x:DataType="vm:CatalogSharingViewModel">
           <Border BorderThickness="1" BorderBrush="{DynamicResource OutlineBrush}" CornerRadius="8" Padding="12">
             <StackPanel Spacing="8">
-              <TextBlock Text="共享本机书库给其他设备" FontSize="18" />
+              <TextBlock Text="{loc:Text ShareLocalLibraryWithOtherDevices}" FontSize="18" />
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <CheckBox Content="启用共享" IsChecked="{Binding Enabled, Mode=OneWay}" Command="{Binding ToggleCommand}" />
-                <TextBlock Text="本机端口" VerticalAlignment="Center" />
+                <CheckBox Content="{loc:Text EnableSharing}" IsChecked="{Binding Enabled, Mode=OneWay}"
+                          Command="{Binding ToggleCommand}" />
+                <TextBlock Text="{loc:Text LocalPort}" VerticalAlignment="Center" />
                 <NumericUpDown Width="100" Minimum="1" Maximum="65535" Value="{Binding Port}"
                                IsEnabled="{Binding !Enabled}" />
-                <Button Content="签发 15 分钟凭据" Command="{Binding IssueCommand}" />
-                <Button Content="撤销凭据" Command="{Binding RevokeCommand}" />
-                <Button Content="刷新状态" Command="{Binding RefreshCommand}" />
+                <Button Content="{loc:Text Issue15MinuteCredential}" Command="{Binding IssueCommand}" />
+                <Button Content="{loc:Text RevokeCredential}" Command="{Binding RevokeCommand}" />
+                <Button Content="{loc:Text RefreshStatus}" Command="{Binding RefreshCommand}" />
               </StackPanel>
               <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasSecret}">
                 <TextBox x:Name="IssuedCredentialTextBox" IsReadOnly="True" Text="{Binding IssuedSecret}"
-                         ToolTip.Tip="仅显示一次；刷新或关闭后无法再次显示。" />
-                <Button Grid.Column="1" Content="复制" Command="{Binding CopyCommand}" Margin="8,0,0,0" />
+                         ToolTip.Tip="{loc:Text OneTimeSecretHint}" />
+                <Button Grid.Column="1" Content="{loc:Text Copy}" Command="{Binding CopyCommand}" Margin="8,0,0,0" />
               </Grid>
               <TextBlock Text="{Binding ExpiresLabel}" />
               <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
@@ -33,18 +35,20 @@
       </ContentControl.ContentTemplate>
     </ContentControl>
     <StackPanel Grid.Row="1" Spacing="8">
-      <TextBlock Text="连接远程书库" FontSize="20" />
-      <TextBlock Text="仅浏览题录；编辑、文件与加工尚不可用。" />
+      <TextBlock Text="{loc:Text RemoteLibraryTitle}" FontSize="20" />
+      <TextBlock Text="{loc:Text BrowseItemsOnlyEditingFilesAndProcessing}" />
       <Grid ColumnDefinitions="*,*,Auto">
-        <TextBox Grid.Column="0" PlaceholderText="本机隧道端点" Text="{Binding Endpoint}" Margin="0,0,8,0" />
-        <TextBox Grid.Column="1" PlaceholderText="独立访问凭据" PasswordChar="●" Text="{Binding Credential}" Margin="0,0,8,0" />
-        <Button Grid.Column="2" Content="连接" Command="{Binding ConnectCommand}" />
+        <TextBox Grid.Column="0" PlaceholderText="{loc:Text LocalTunnelEndpoint}" Text="{Binding Endpoint}"
+                 Margin="0,0,8,0" />
+        <TextBox Grid.Column="1" PlaceholderText="{loc:Text SeparateAccessCredential}" PasswordChar="●"
+                 Text="{Binding Credential}" Margin="0,0,8,0" />
+        <Button Grid.Column="2" Content="{loc:Text Connect}" Command="{Binding ConnectCommand}" />
       </Grid>
     </StackPanel>
     <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="0,12,0,8">
-      <TextBox PlaceholderText="题录检索" Text="{Binding SearchText}" Margin="0,0,8,0" />
-      <Button Grid.Column="1" Content="刷新" Command="{Binding RefreshCommand}" Margin="0,0,8,0" />
-      <Button Grid.Column="2" Content="下一页" Command="{Binding LoadMoreCommand}" />
+      <TextBox PlaceholderText="{loc:Text SearchItems}" Text="{Binding SearchText}" Margin="0,0,8,0" />
+      <Button Grid.Column="1" Content="{loc:Text Refresh}" Command="{Binding RefreshCommand}" Margin="0,0,8,0" />
+      <Button Grid.Column="2" Content="{loc:Text NextPageLabel}" Command="{Binding LoadMoreCommand}" />
     </Grid>
     <TextBlock Grid.Row="3" Text="{Binding Status}" Margin="0,0,0,8" TextWrapping="Wrap" />
     <ListBox Grid.Row="4" ItemsSource="{Binding Items}" SelectionMode="Single">

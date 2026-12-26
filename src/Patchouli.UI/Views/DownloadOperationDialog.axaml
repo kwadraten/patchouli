@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Patchouli.UI.ViewModels.Dialogs"
         x:Class="Patchouli.UI.Views.DownloadOperationDialog"
@@ -48,11 +49,11 @@
       </ItemsControl>
     </ScrollViewer>
     <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="后台下载" Command="{Binding BackgroundCommand}"
+      <Button Content="{loc:Text DownloadInBackground}" Command="{Binding BackgroundCommand}"
               IsVisible="{Binding IsRunning}" />
-      <Button Content="取消下载" Command="{Binding CancelCommand}" Classes="Danger"
+      <Button Content="{loc:Text CancelDownload}" Command="{Binding CancelCommand}" Classes="Danger"
               IsVisible="{Binding IsRunning}" />
-      <Button Content="关闭" Command="{Binding CloseCommand}" Classes="Primary"
+      <Button Content="{loc:Text Close}" Command="{Binding CloseCommand}" Classes="Primary"
               IsVisible="{Binding !IsRunning}" IsDefault="True" />
     </StackPanel>
   </Grid>

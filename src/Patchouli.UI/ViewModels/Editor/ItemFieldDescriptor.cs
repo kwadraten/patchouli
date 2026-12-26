@@ -12,14 +12,21 @@ public sealed partial class ItemFieldDescriptor : ViewModelBase
 
     private static readonly IReadOnlyList<LanguageOption> KnownLanguages = Array.AsReadOnly(new LanguageOption[]
     {
-        new("", "未指定"),
-        new("ar", "阿拉伯语"), new("cs", "捷克语"), new("da", "丹麦语"), new("de", "德语"),
-        new("el", "希腊语"), new("en", "英语"), new("es", "西班牙语"), new("fi", "芬兰语"),
-        new("fr", "法语"), new("he", "希伯来语"), new("hi", "印地语"), new("hu", "匈牙利语"),
-        new("id", "印度尼西亚语"), new("it", "意大利语"), new("ja", "日语"), new("ko", "韩语"),
-        new("nl", "荷兰语"), new("no", "挪威语"), new("pl", "波兰语"), new("pt", "葡萄牙语"),
-        new("ro", "罗马尼亚语"), new("ru", "俄语"), new("sv", "瑞典语"), new("th", "泰语"),
-        new("tr", "土耳其语"), new("uk", "乌克兰语"), new("vi", "越南语"), new("zh", "中文")
+        new("", UiText.Get("Unspecified")),
+        new("ar", UiText.Get("Arabic")), new("cs", UiText.Get("Czech")), new("da", UiText.Get("Danish")),
+        new("de", UiText.Get("German")),
+        new("el", UiText.Get("Greek")), new("en", UiText.Get("English")), new("es", UiText.Get("Spanish")),
+        new("fi", UiText.Get("Finnish")),
+        new("fr", UiText.Get("French")), new("he", UiText.Get("Hebrew")), new("hi", UiText.Get("Hindi")),
+        new("hu", UiText.Get("Hungarian")),
+        new("id", UiText.Get("Indonesian")), new("it", UiText.Get("Italian")), new("ja", UiText.Get("Japanese")),
+        new("ko", UiText.Get("Korean")),
+        new("nl", UiText.Get("Dutch")), new("no", UiText.Get("Norwegian")), new("pl", UiText.Get("Polish")),
+        new("pt", UiText.Get("Portuguese")),
+        new("ro", UiText.Get("Romanian")), new("ru", UiText.Get("Russian")), new("sv", UiText.Get("Swedish")),
+        new("th", UiText.Get("Thai")),
+        new("tr", UiText.Get("Turkish")), new("uk", UiText.Get("Ukrainian")), new("vi", UiText.Get("Vietnamese")),
+        new("zh", UiText.Get("Chinese"))
     });
 
     [ObservableProperty] private string _value = "";
@@ -29,24 +36,16 @@ public sealed partial class ItemFieldDescriptor : ViewModelBase
     public string Label { get; }
 
     public string
-        Type
-    {
-        get;
-    } // "String", "MultilineString", "Note", "Language", "Date", "CreatorList", "IdentifierBacked", "ExtraCslBacked"
+        Type { get; }
 
-    /// <summary>The identifier scheme this field projects, when <see cref="Type" /> is "IdentifierBacked".</summary>
     public string? IdentifierScheme { get; }
 
-    /// <summary>The extra-CSL variable this field projects, when <see cref="Type" /> is "ExtraCslBacked".</summary>
     public string? ExtraCslVariableKey { get; }
 
-    /// <summary>Invoked after <see cref="Value" /> changes; used by identifier-backed projection fields.</summary>
     public Action<ItemFieldDescriptor, string>? ValueChanged { get; set; }
 
-    /// <summary>Set by the host on identifier-backed fields; only surfaced for the URL projection.</summary>
     public AsyncCommand? LookupFromUrlCommand { get; set; }
 
-    /// <summary>The URL projection field offers extracting an identifier from the URL and fetching metadata.</summary>
     [ExcludeFromDerivedGeneration]
     public bool ShowsLookupButton => IsIdentifierBacked &&
                                      string.Equals(IdentifierScheme, BuiltInIdentifierSchemes.URL,
@@ -127,8 +126,6 @@ public sealed partial class ItemFieldDescriptor : ViewModelBase
 
     partial void OnSelectedLanguageOptionChanged(LanguageOption? value)
     {
-        // Avalonia can clear SelectedItem while a ComboBox is being detached or refreshed. Only the
-        // explicit "未指定" row represents a user request to clear the stored language.
         if (!IsLanguage || _isUpdatingLanguageSelection)
         {
             return;
@@ -172,16 +169,13 @@ public sealed partial class ItemFieldDescriptor : ViewModelBase
         string? primaryLanguage = ItemLanguage.GetPrimaryLanguage(normalized);
         string? knownName = KnownLanguages.FirstOrDefault(option => option.Code == primaryLanguage)?.DisplayName;
         string displayName = knownName is null
-            ? $"保留原值（{value}）"
-            : $"{knownName}（{value}，保留原值）";
+            ? UiText.Format("KeepOriginal", value)
+            : UiText.Format("KeepOriginalFormat", knownName, value);
         return new LanguageOption(value, displayName);
     }
 
-    // specific for CreatorList
     public ObservableCollection<CreatorItemViewModel> Creators { get; } = new();
     public AsyncCommand? AddCreatorCommand { get; set; }
-
-    // specific for Date (could just use Value as string, but maybe later we need more)
 }
 
 public sealed record LanguageOption(string Code, string DisplayName);

@@ -15,17 +15,24 @@ public sealed class PdfWorkspaceDocumentExportTests(AvaloniaSharedSessionFixture
     [InlineData("原文", DocumentExportMode.Source)]
     [InlineData("译文", DocumentExportMode.Translation)]
     [InlineData("双语", DocumentExportMode.Bilingual)]
+    [InlineData("Original", DocumentExportMode.Source, "en")]
+    [InlineData("Translated", DocumentExportMode.Translation, "en")]
+    [InlineData("Bilingual", DocumentExportMode.Bilingual, "en")]
     public async Task Construct_and_export_use_only_text_contract_no_edit_session_snapshot_or_local_Library(
-        string label, DocumentExportMode mode)
+        string label, DocumentExportMode mode, string language = "zh-CN")
     {
-        await headless.Session.Dispatch(async () =>
+        await headless.Session.Dispatch<bool>(async () =>
         {
             using TemporaryAppSettingsFile settings = new();
             string destination = Path.Combine(Path.GetDirectoryName(settings.Path)!, "export.md");
             Picker picker = new(destination);
             MainWindowViewModel main = new(new Clipboard(), settingsPath: settings.Path, filePicker: picker);
             DocumentInstanceId document = DocumentInstanceId.New();
+            using IDisposable scope = UiCultureScope.Enter(language);
             using PdfWorkspaceViewModel page = new(main, Item(document.ToString()));
+            page.SelectedReadingContentMode = label;
+            page.ShowsTranslationOnly().Should().Be(mode == DocumentExportMode.Translation);
+            page.IsTranslationCompareVisible.Should().Be(mode == DocumentExportMode.Bilingual);
             int previews = 0;
             page.PageRenderPreviewHandler = (_, _) =>
             {

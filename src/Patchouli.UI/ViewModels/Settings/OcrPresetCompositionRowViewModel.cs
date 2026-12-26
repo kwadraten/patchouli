@@ -8,15 +8,6 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-///     One inline preset-composition row: preset name + image OCR engine + independent text-layer
-///     provider, with icon-only save/archive/refresh actions. Rows only compose components —
-///     component configuration itself stays in the component catalog's own dialogs. A save that
-///     changes the engine/provider captures the components' current resolved configuration into a
-///     new immutable version; a rename-only save never touches the frozen
-///     snapshot; the refresh action explicitly recaptures the selected components into a new
-///     version. Unsaved edits survive list refreshes: the owner never rewrites a dirty row.
-/// </summary>
 public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
 {
     private const string MissingTextPageOcr = "page-ocr";
@@ -33,7 +24,6 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     private string _persistedMissingTextPolicy = MissingTextPageOcr;
     private DeviceOcrPresetVersion? _baselineVersion;
 
-    /// <summary>A freshly added row: not yet persisted; the first save creates the preset.</summary>
     internal OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner,
         IReadOnlyList<OcrEngineOption> engines, IReadOnlyList<OcrTextLayerProviderOption> providers)
         : this(owner)
@@ -44,7 +34,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         SelectedEngine = EngineOptions.FirstOrDefault();
         SelectedProvider = ProviderOptions.FirstOrDefault();
         IsDirty = true;
-        StatusText = "新预设（尚未保存）";
+        StatusText = UiText.Get("NewPresetUnsaved");
     }
 
     internal OcrPresetCompositionRowViewModel(OcrProviderSettingsViewModel owner,
@@ -73,13 +63,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     [ObservableProperty] public partial OcrEngineOption? SelectedEngine { get; set; }
     [ObservableProperty] public partial OcrTextLayerProviderOption? SelectedProvider { get; set; }
 
-    /// <summary>
-    ///     When a text-layer provider reports no usable native text, the page falls back to
-    ///     whole-page image OCR by default; unchecking freezes the strict
-    ///     <c>fail</c> policy into the next version.
-    /// </summary>
-    [ObservableProperty]
-    public partial bool MissingTextFallback { get; set; } = true;
+    [ObservableProperty] public partial bool MissingTextFallback { get; set; } = true;
 
     [ObservableProperty] public partial string StatusText { get; set; } = "";
     [ObservableProperty] public partial bool IsBusy { get; set; }
@@ -95,10 +79,8 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     public AsyncCommand RefreshConfigCommand { get; }
     public AsyncCommand ArchiveCommand { get; }
 
-    /// <summary>Archived or externally removed rows stay visible but stop editing.</summary>
     public bool CanEdit => !IsArchived && !IsRemoved;
 
-    /// <summary>The fallback toggle is meaningful only while a real provider is selected.</summary>
     [ExcludeFromDerivedGeneration]
     public bool CanChooseMissingTextFallback => CanEdit && SelectedProvider is { IsUnavailable: false }
                                                         && !string.Equals(NormalizeProviderId(SelectedProviderId),
@@ -107,9 +89,7 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
 
     public bool CanSave => CanEdit && IsDirty;
 
-    /// <summary>Bumped on every user edit; the owner re-checks it before applying async results.</summary>
-    [ExcludeFromDerivedGeneration]
-    internal int EditRevision => _editRevision;
+    [ExcludeFromDerivedGeneration] internal int EditRevision => _editRevision;
 
     [ExcludeFromDerivedGeneration] internal OcrPresetVersionId? BaselineVersionId => _baselineVersion?.VersionId;
 
@@ -130,7 +110,6 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     internal string PersistedMissingTextPolicy =>
         _persistedMissingTextPolicy;
 
-    /// <summary>null and the explicit host-only "disabled" marker describe the same routing.</summary>
     internal static string NormalizeProviderId(string? providerId)
     {
         return string.IsNullOrWhiteSpace(providerId)
@@ -219,15 +198,10 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
                       StringComparison.Ordinal);
         if (IsDirty && !HasError)
         {
-            StatusText = "有未保存的更改";
+            StatusText = UiText.Get("UnsavedChanges");
         }
     }
 
-    /// <summary>
-    ///     Rebuilds the engine options around the persisted engine id: an engine the registry no
-    ///     longer offers stays visible as an explicit unavailable option — the row never silently
-    ///     re-selects another engine.
-    /// </summary>
     private void RebuildEngineOptions(IReadOnlyList<OcrEngineOption> engines, string? persistedEngineId)
     {
         EngineOptions.Clear();
@@ -262,10 +236,6 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    ///     Applies a persisted snapshot. An unreadable envelope retains the previous persisted
-    ///     provider and policy. A save can advance the baseline while keeping newer edits visible.
-    /// </summary>
     internal void ApplyPersisted(DeviceOcrPresetRow snapshot, IReadOnlyList<OcrEngineOption> engines,
         IReadOnlyList<OcrTextLayerProviderOption> providers, string? statusOverride = null, bool preserveEdits = false)
     {
@@ -320,23 +290,20 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         StatusText = statusOverride ?? ComposeStatus(version, composition);
     }
 
-    /// <summary>The preset vanished from the library listing — stays visible and actionable.</summary>
     internal void MarkRemoved()
     {
         IsRemoved = true;
         HasError = true;
-        StatusText = "预设已不在当前文献库中（可能已被移除）；请刷新或归档此行。";
+        StatusText = UiText.Get("PresetMissingFromLibrary");
     }
 
-    /// <summary>Archive committed server-side; the row freezes into its read-only state.</summary>
     internal void MarkArchived()
     {
         IsArchived = true;
         HasError = false;
-        StatusText = "已归档；历史版本保留。";
+        StatusText = UiText.Get("ArchivedVersionHistoryRetained");
     }
 
-    /// <summary>A failed save/refresh keeps every edit; the row only reports the failure.</summary>
     internal void MarkFailed(string message)
     {
         HasError = true;
@@ -344,7 +311,6 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
         UpdateDirty();
     }
 
-    /// <summary>The persisted baseline moved under this row — the stale row stays editable.</summary>
     internal void MarkConflict(string message)
     {
         HasError = true;
@@ -356,39 +322,39 @@ public sealed partial class OcrPresetCompositionRowViewModel : ViewModelBase
     {
         if (IsArchived)
         {
-            return "已归档";
+            return UiText.Get("Archived");
         }
 
         if (version is null)
         {
-            return "无可执行版本";
+            return UiText.Get("NoRunnableVersion");
         }
 
         if (composition is null)
         {
-            return $"版本 {ShortId(version.VersionId.ToString())}";
+            return UiText.Format("VersionFormat", ShortId(version.VersionId.ToString()));
         }
 
         if (!composition.IsValid)
         {
-            return $"配置损坏：{composition.ParseError}";
+            return UiText.Format("CorruptConfiguration", composition.ParseError);
         }
 
         if (!composition.EngineAvailable)
         {
-            return $"引擎 '{composition.EngineId}' 当前不可用";
+            return UiText.Format("EngineUnavailable", composition.EngineId);
         }
 
         if (!composition.ProviderAvailable)
         {
-            return $"文本层提供器 '{composition.TextLayerProviderId}' 当前不可用";
+            return UiText.Format("TextLayerProviderUnavailable", composition.TextLayerProviderId);
         }
 
         string provider = NormalizeProviderId(composition.TextLayerProviderId);
         string providerName = provider == OcrTextLayerProviderOption.Disabled.ProviderId
-            ? "无文本层"
+            ? UiText.Get("NoTextLayer")
             : provider;
-        return $"版本 {ShortId(version.VersionId.ToString())} · {providerName}";
+        return UiText.Format("VersionWithDetail", ShortId(version.VersionId.ToString()), providerName);
     }
 
     private static string ShortId(string id)

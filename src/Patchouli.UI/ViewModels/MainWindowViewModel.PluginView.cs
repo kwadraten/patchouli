@@ -8,12 +8,6 @@ using Patchouli.UI.Views;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// Plugin web-view opening entry: resolves the declared view through
-/// <see cref="IDevicePluginViews.FindView"/>, enforces the device "view" grant and dispatches to the
-/// declared container — a deduplicated workspace tab, a tracked non-modal window, or the PDF
-/// workspace's right sidebar (falling back to a tab when no PDF workspace exists).
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
     private const string PluginViewPlacementTab = "tab";
@@ -22,23 +16,13 @@ public sealed partial class MainWindowViewModel
 
     private readonly Dictionary<PluginViewWindowKey, IPluginViewWindow> _pluginViewWindows = [];
 
-    /// <summary>Test seam: replaces real window construction for routing tests.</summary>
     internal Func<PluginViewSession, IPluginViewWindow>? PluginViewWindowFactory { get; set; }
 
-    /// <summary>Test seam: supplies a plugin double for view routing or managed files.</summary>
     internal Func<object>? PluginApiProvider { get; set; }
 
-    /// <summary>
-    /// Test seam: replaces the <c>files/status</c> leaf for view doubles without managed files.
-    /// </summary>
     internal Func<string, CancellationToken, Task<Result<PluginManagedFilesView>>>?
         PluginFilesStatusOverride { get; set; }
 
-    /// <summary>
-    /// Test seam: replaces the <c>files/ensure</c> leaf — the real path calls
-    /// <c>HostPluginApi.EnsureManagedFilesAsync</c>, whose confirmation lives inside the
-    /// service's desktop interaction.
-    /// </summary>
     internal Func<string, CancellationToken, Task<Result<PluginManagedFilesView>>>?
         PluginFilesEnsureOverride { get; set; }
 
@@ -49,14 +33,6 @@ public sealed partial class MainWindowViewModel
             : (await ServicesAsync()).CreateDevicePluginViews();
     }
 
-    /// <summary>
-    /// Attaches the session's managed-files bridge surface (<c>files/status</c> and the
-    /// host-confirmed <c>files/ensure</c>) — called for every new
-    /// <see cref="PluginViewSession"/> by each container (tab, window, pdf-sidebar). The
-    /// callbacks route through <see cref="PluginManagedFileDialogs"/> so the session stays a
-    /// pure view-model and the host interaction's confirmation/modal-progress remains the
-    /// download authority.
-    /// </summary>
     internal void ConfigurePluginViewSession(PluginViewSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -66,20 +42,19 @@ public sealed partial class MainWindowViewModel
             PluginManagedFileDialogs.EnsureAsync(this, pluginId, cancellationToken);
     }
 
-    /// <summary>Opens a declared plugin view reached through patchouli://plugin/{id}/views/{view-id}.</summary>
     internal async Task OpenPluginViewAsync(string pluginId, string viewId)
     {
         IDevicePluginViews plugins = await DevicePluginViewsAsync();
         DevicePluginViewInfo? view = plugins.FindView(pluginId, viewId);
         if (view is null)
         {
-            ReportError("插件视图不存在或未启用");
+            ReportError(UiText.Get("PluginViewMissingOrDisabled"));
             return;
         }
 
         if (!plugins.AllowsVerb(pluginId, PluginViewSession.RequiredVerb))
         {
-            ReportError($"插件「{pluginId}」的视图权限未授予（view）。");
+            ReportError(UiText.Format("PluginLacksViewPermission", pluginId));
             return;
         }
 
@@ -95,12 +70,11 @@ public sealed partial class MainWindowViewModel
                 await OpenPluginViewSidebarAsync(pluginId, view);
                 return;
             default:
-                ReportError($"插件视图「{view.Title}」的放置位置不受支持：{view.Placement}");
+                ReportError(UiText.Format("UnsupportedPlacementForPluginView", view.Title, view.Placement));
                 return;
         }
     }
 
-    /// <summary>Tab placement: one retained workspace tab per (pluginId, viewId).</summary>
     private Task ActivatePluginViewTabAsync(string pluginId, DevicePluginViewInfo view)
     {
         return ActivateTabAsync(
@@ -112,10 +86,6 @@ public sealed partial class MainWindowViewModel
             () => new PluginViewViewModel(this, pluginId, view));
     }
 
-    /// <summary>
-    /// Window placement: a non-modal tracked popup per (pluginId, viewId); a second open
-    /// request reactivates the existing window instead of duplicating it.
-    /// </summary>
     private async Task OpenPluginViewWindowAsync(string pluginId, DevicePluginViewInfo view)
     {
         PluginViewWindowKey key = new(pluginId, view.ViewId);
@@ -135,11 +105,6 @@ public sealed partial class MainWindowViewModel
         await LoadPluginViewSessionAsync(session);
     }
 
-    /// <summary>
-    /// Sidebar placement: uses the active PDF workspace when the current tab is one, else the
-    /// first open PdfWorkspace tab, else falls back to the tab container (page context stays
-    /// null there — the view simply renders without a document attachment).
-    /// </summary>
     private async Task OpenPluginViewSidebarAsync(string pluginId, DevicePluginViewInfo view)
     {
         WorkspaceTabViewModel? pdfTab = Layout.ActiveTab is { Kind: WorkspaceTabKind.PdfWorkspace } active
@@ -173,11 +138,10 @@ public sealed partial class MainWindowViewModel
         }
         catch (OperationCanceledException)
         {
-            // Shutdown/switch canceled the load; the container keeps the session's error surface.
         }
         catch (Exception exception)
         {
-            ReportError($"插件视图加载失败：{exception.Message}");
+            ReportError(UiText.Format("PluginViewFailedToLoad", exception.Message));
         }
     }
 
@@ -234,7 +198,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>Shutdown path: close every tracked plugin window so its webview is released.</summary>
     internal void CloseAllPluginViewWindows()
     {
         foreach (IPluginViewWindow window in _pluginViewWindows.Values.ToArray())

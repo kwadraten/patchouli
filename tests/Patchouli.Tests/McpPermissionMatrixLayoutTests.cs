@@ -38,10 +38,10 @@ public sealed class McpPermissionMatrixLayoutTests
             .Single(element => element.Name.LocalName == "Grid" &&
                                element.Elements().FirstOrDefault() is { } first &&
                                first.Name.LocalName == "TextBlock" &&
-                               (string?)first.Attribute("Text") == "VFS 域")
+                               (string?)first.Attribute("Text") == "{loc:Text VFSDomain}")
             .Elements()
             .Select(element => (string?)element.Attribute("Text"))
-            .Where(text => text is not null && text != "VFS 域")
+            .Where(text => text is not null && text != "{loc:Text VFSDomain}")
             .OfType<string>()
             .ToArray();
 
@@ -60,7 +60,7 @@ public sealed class McpPermissionMatrixLayoutTests
         toggle.Attribute("Width")!.Value.Should().Be("20");
         toggle.Attribute("Height")!.Value.Should().Be("22");
         toggle.Attributes().Single(attribute => attribute.Name.LocalName == "AutomationProperties.Name")
-            .Value.Should().Be("展开 runs 子域权限");
+            .Value.Should().Be("{loc:Text ExpandRunsSubdomainPermissions}");
 
         XElement[] icons = toggle.Descendants().Where(element => element.Name.LocalName == "Lucide").ToArray();
         icons.Select(icon => ((string?)icon.Attribute("Icon"), (string?)icon.Attribute("IsVisible")))

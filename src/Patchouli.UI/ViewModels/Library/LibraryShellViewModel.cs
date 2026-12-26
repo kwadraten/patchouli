@@ -41,7 +41,7 @@ namespace Patchouli.UI.ViewModels;
 public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposable
 {
     internal const int LibraryPageSize = 100;
-    private const string LocalLibraryOnlyMessage = "此操作仅在本机书库中可用。";
+    private static string LocalLibraryOnlyMessage => UiText.Get("OnlyAvailableInALocalLibrary");
     private static readonly TimeSpan FilterSelectionThrottle = TimeSpan.FromMilliseconds(30);
 
     private static readonly TimeSpan SidebarEventThrottle = TimeSpan.Zero;
@@ -95,10 +95,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Register(Sidebar);
         Register(Inspector);
 
-
-        // The sidebar replaces its collection catalog on every reload, so the shell must re-raise
-        // the computed context-menu source and visibility flags or the item context menu keeps a
-        // stale ItemsSource reference.
         Register(Observable.FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                 handler => Sidebar.PropertyChanged += handler,
                 handler => Sidebar.PropertyChanged -= handler)
@@ -110,8 +106,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                     {
                         Raise(nameof(CollectionContextItems));
                         Raise(nameof(HasCollections));
-                        // LoadCollections replaces the collection item instances, so the context-menu
-                        // membership checkmarks must be recomputed for the new view models.
                         _collectionMembershipRefreshRequests.OnNext(Unit.Default);
                     }
                 },
@@ -142,9 +136,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             {
                 Interlocked.Increment(ref _filterSelectionGeneration);
                 Interlocked.Increment(ref _pagingGeneration);
-                // A generation bump supersedes any in-flight refresh: release waiters on the
-                // previous completion signal even if that refresh is stuck in a wait that does
-                // not observe the paging-session token.
                 Interlocked.Exchange(ref _refreshCompletion, NewRefreshCompletion(false))
                     .TrySetResult();
                 _pagingSession.Cancel();
@@ -157,10 +148,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             exception => UnexpectedExceptions.Sink.Report(exception, "library-shell-filter-refresh"),
             _operationLifetime));
 
-        // Rapid selection changes must not stack inspector loads: only the latest selection
-        // resolves, and the inspector pipeline cancels the superseded fetch. The selected row's
-        // device-local file location resolves in the same latest-wins pipeline: the catalog page
-        // is path-free, so the inspector asks the Host-owned lookup for exactly the selected id.
         Register(ReactiveUiFlow.SubscribeLatest(
             _selectionChangedRequests,
             SidebarEventThrottle,
@@ -206,8 +193,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 handler => Sidebar.AddToSelectionRequested -= handler),
             (collection, _) => AddSelectedItemsToCollectionAsync(collection.CollectionId));
 
-        // The batch-selection derived state is collection-driven: project it from
-        // CollectionChanged instead of raising it by hand at every mutation site.
         IObservable<Unit> selectedItemsChanged = Observable
             .FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 handler => SelectedItems.CollectionChanged += handler,
@@ -229,15 +214,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             .Select(_ => SelectedItems.Count == 2)
             .BindOutput(this, canMerge => CanMergeSelectedItems = canMerge, ImmediateScheduler.Instance, null, true,
                 false);
-        // The "add to collection" submenu checkmarks follow the batch selection; pushing the
-        // change into a latest-wins pipeline keeps rapid selection shifts from stacking queries.
         Register(selectedItemsChanged
             .Subscribe(
                 _ => _collectionMembershipRefreshRequests.OnNext(Unit.Default),
                 exception => UnexpectedExceptions.Sink.Report(exception, "library-shell-membership-trigger")));
 
-        // Committed-change reconciles reload sidebar state from a fresh snapshot; a latest-wins
-        // pipeline discards stale runs when commits arrive faster than the reload completes.
         Register(ReactiveUiFlow.SubscribeLatest(
             _tagReconcileRequests,
             SidebarEventThrottle,
@@ -254,8 +235,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             ReconcileCollectionsAfterCommittedChangeAsync,
             exception => UnexpectedExceptions.Sink.Report(exception, "library-shell-collection-reconcile"),
             _operationLifetime));
-        // Membership checkmarks in the item context menu are latest-wins: a superseded run is
-        // cancelled instead of racing the newer selection against N member-list queries.
         Register(ReactiveUiFlow.SubscribeLatest(
             _collectionMembershipRefreshRequests,
             CollectionMembershipThrottle,
@@ -285,8 +264,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         PurgeSelectedItemsWithLocalFilesCommand = CreateLocalCommand(PurgeSelectedItemsWithLocalFilesAsync);
         QuickFillOcrCommand = CreateLocalCommand(RunQuickFillOcrAsync);
 
-        // Sorting is a UI-layer concern: the persisted key selects one of the grid columns (empty
-        // means "database order", i.e. created_at descending), and unknown/stale keys are dropped.
         UiPreferences ui = _main.DeviceSettingsOwner.PresentedUiPreferences;
         SortColumnKey = IsSortableColumnKey(ui.LibraryGridSortColumn)
             ? ui.LibraryGridSortColumn
@@ -321,8 +298,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         IObservable<EventPattern<TEventArgs>> source,
         Func<TEventArgs, CancellationToken, Task> operation)
     {
-        // Command-style sidebar requests must all be handled in order (no latest-wins dropping),
-        // so they concatenate instead of switching.
         Register(source
             .Select(pattern =>
             {
@@ -352,7 +327,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
         catch (Exception exception)
         {
-            // The reporter is an error-boundary callback and must never escape into Rx OnError.
             try
             {
                 UnexpectedExceptions.Sink.Report(exception, "library-shell-sidebar-event");
@@ -371,11 +345,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         await RefreshItemsCoreAsync(cancellationToken);
     }
 
-    /// <summary>
-    /// Binds this shell to the revision stream for the currently open Library. The main window
-    /// owns Library lifetime and calls this again with <see langword="null"/> before switching
-    /// databases, so a notification from a previous Library cannot update the new shell.
-    /// </summary>
     internal void ObserveLibraryRevisions(ILibraryRevisionService? revisions)
     {
         ObserveSessionChanges(revisions is not null);
@@ -391,8 +360,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         _sessionChangesEnabled = enabled;
         if (!enabled)
         {
-            // The main window detaches before switching databases: cancel any metadata batch in
-            // flight so its completion cannot refresh the grid or editors against the next Library.
             CancelMetadataBatchForLibrarySwitch();
             Interlocked.Increment(ref _pagingGeneration);
             Interlocked.Increment(ref _filterSelectionGeneration);
@@ -461,7 +428,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             { TagCatalogChanged = changeSets.Any(changeSet => changeSet.TagCatalogChanged) };
     }
 
-    [ObservableProperty] public partial string LibraryName { get; set; } = "我的书库";
+    [ObservableProperty] public partial string LibraryName { get; set; } = UiText.Get("MyLibrary");
 
     [ExcludeFromDerivedGeneration] public bool CanUseLocalLibrary => !_main.IsRemoteSession;
 
@@ -517,7 +484,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Raise(nameof(LoadedItemCount));
         Raise(nameof(HasSelectedCollectionFilter));
         Raise(nameof(SelectedCollectionFilterName));
-        LibraryName = "远程书库";
+        LibraryName = UiText.Get("RemoteLibrary");
     }
 
     public LibrarySidebarViewModel Sidebar { get; }
@@ -540,12 +507,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ExcludeFromDerivedGeneration] public int LoadedItemCount => Items.Count;
 
-    /// <summary>
-    /// Replaces the current selection with the loaded items matching
-    /// <paramref name="itemIds"/> (CAYW <c>select</c> flag, issue #14). Must be
-    /// called on the UI thread. Returns how many items were selected; items
-    /// that are not part of the currently loaded list are skipped.
-    /// </summary>
     public int SelectItemsByIds(IReadOnlyList<ItemId> itemIds)
     {
         HashSet<string> wanted = itemIds.Select(static id => id.ToString()).ToHashSet(StringComparer.Ordinal);
@@ -582,9 +543,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     partial void OnSelectedItemChanged(LibraryItemViewModel? value)
     {
-        // The derived Inspector*/HasSelectedItem/NoSelectedItem notifications come from the
-        // derived-property generator; the inspector load goes through the latest-wins pipeline
-        // registered in the constructor so rapid selection changes cancel the superseded fetch.
         _pendingInspectorItemId = ParseItemIdOrNull(value?.ItemId);
         if (!CanUseLocalLibrary)
         {
@@ -638,9 +596,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ExcludeFromDerivedGeneration] public AsyncCommand RunSelectedItemOcrCommand => _main.RunSelectedItemOcrCommand;
 
-    /// <summary>Full-document translation for the selected item's main document (issue #20).</summary>
-    [ExcludeFromDerivedGeneration]
-    public AsyncCommand StartFullTranslationCommand => _main.StartFullTranslationCommand;
+    [ExcludeFromDerivedGeneration] public AsyncCommand StartFullTranslationCommand => _main.StartFullTranslationCommand;
 
     [ExcludeFromDerivedGeneration]
     public UiCommandDescriptor CopyCslBibliographyDescriptor => _main.CopyCslBibliographyDescriptor;
@@ -653,7 +609,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public bool ShowPdfWorkspace => IsReadingMode;
     public string InspectorTitle => SelectedItem?.Title ?? "";
 
-    public string InspectorStatus => SelectedItem?.OcrStatus ?? "未选择文档";
+    public string InspectorStatus => SelectedItem?.OcrStatus ?? UiText.Get("NoDocumentSelected");
     public string InspectorPath => SelectedItem?.SourcePath ?? "";
     public AsyncCommand RefreshCommand { get; }
     public AsyncCommand ShowRecentItemsCommand { get; }
@@ -670,7 +626,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public AsyncCommand RemoveSelectedItemsFromCurrentCollectionCommand { get; }
     public AsyncCommand CreateCollectionCommand { get; }
 
-    /// <summary>Collections offered as context-menu targets for the current selection.</summary>
     [ExcludeFromDerivedGeneration]
     public ObservableCollection<CollectionListItemViewModel> CollectionContextItems => Sidebar.Collections;
 
@@ -680,17 +635,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     [ExcludeFromDerivedGeneration] public string SelectedCollectionFilterName => Sidebar.SelectedCollectionName;
 
-    /// <summary>
-    /// Active-item commands apply either to the Library's active scope or to a borrowed full-text
-    /// search selection; search hits are always active items, whatever scope the sidebar shows.
-    /// </summary>
     [ExcludeFromDerivedGeneration]
     public bool CanModifyLibraryItems => _main.CanWriteLibraryItems &&
                                          (IsSearchSelectionActive || Sidebar.IsActiveSelected);
 
-    /// <summary>True while the full-text search tab owns <see cref="SelectedItems"/>.</summary>
-    [ObservableProperty]
-    public partial bool IsSearchSelectionActive { get; private set; }
+    [ObservableProperty] public partial bool IsSearchSelectionActive { get; private set; }
 
     partial void OnIsSearchSelectionActiveChanged(bool value)
     {
@@ -700,11 +649,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     private string? _librarySelectionPrimaryId;
     private HashSet<string>? _librarySelectionIds;
 
-    /// <summary>
-    /// Lets the full-text search tab drive the item commands with the exact hit instance. The
-    /// Library's own selection is remembered and restored by <see cref="EndSearchSelection"/>.
-    /// A hit without a resolvable active item (trashed, missing) clears the selection instead.
-    /// </summary>
     public void SelectSearchHit(LibraryItemViewModel? item)
     {
         if (!IsSearchSelectionActive)
@@ -720,7 +664,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         SetSelectedItems(target is null ? [] : [target]);
     }
 
-    /// <summary>Returns the selection to the Library grid; a no-op when search does not own it.</summary>
     public void EndSearchSelection()
     {
         if (!IsSearchSelectionActive)
@@ -737,7 +680,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         SetSelectedItems(Items.Where(item => selectedIds.Contains(item.ItemId)));
     }
 
-    /// <summary>Drops a borrowed search selection whose item is no longer an active item.</summary>
     internal void RemoveSearchSelection(IReadOnlySet<string> inactiveItemIds)
     {
         if (IsSearchSelectionActive && SelectedItems.Any(item => inactiveItemIds.Contains(item.ItemId)))
@@ -780,8 +722,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             SelectedItems.Add(item);
         }
 
-        // SelectedItemCount/HasBatchSelection/IsSingleSelectionOrNone/CanMergeSelectedItems are
-        // projected from CollectionChanged by the pipeline registered in the constructor.
         Raise(nameof(SelectedItems));
     }
 
@@ -895,9 +835,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         });
     }
 
-    // ---------- Grid sorting (UI layer only; the database query keeps ordering by created_at) ----------
-
-    // Column Tag values eligible for sorting; "" means the grid is not sorted.
     private static readonly string[] SortableColumnKeys =
         ["ItemType", "Year", "Author", "Title", "Source", "Status", "Pages", "File"];
 
@@ -910,8 +847,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return SortableColumnKeys.Contains(key, StringComparer.Ordinal);
     }
 
-    /// <summary>Header click cycle: unsorted -> ascending -> descending -> ascending; switching
-    /// columns always starts at ascending.</summary>
     public void ApplyColumnSort(string columnKey)
     {
         if (!IsSortableColumnKey(columnKey))
@@ -933,7 +868,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         ResortLoadedItems();
     }
 
-    /// <summary>Header double-click drops the sort and restores the created_at descending order.</summary>
     public void ClearColumnSort()
     {
         if (SortColumnKey.Length == 0)
@@ -990,8 +924,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     private static readonly Comparison<LibraryItemViewModel> CreatedAtDescendingComparison = (a, b) =>
     {
-        // created_at is ISO-8601 UTC, so ordinal comparison matches time order; ItemId keeps the
-        // order deterministic when two rows share a timestamp.
         int result = string.CompareOrdinal(b.CreatedAt, a.CreatedAt);
         return result != 0 ? result : string.CompareOrdinal(b.ItemId, a.ItemId);
     };
@@ -1001,8 +933,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Comparison<LibraryItemViewModel> primary = SortColumnKey switch
         {
             "ItemType" => (a, b) =>
-                CompareDisplayText(CslItemTypeDisplayNames.For(a.ItemType),
-                    CslItemTypeDisplayNames.For(b.ItemType), descending),
+                CompareDisplayText(BibliographyText.ItemType(a.ItemType),
+                    BibliographyText.ItemType(b.ItemType), descending),
             "Year" => (a, b) => CompareYear(a, b, descending),
             "Author" => (a, b) => CompareDisplayText(a.Authors, b.Authors, descending),
             "Title" => (a, b) => CompareDisplayText(a.Title, b.Title, descending),
@@ -1021,7 +953,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return (a, b) =>
         {
             int result = primary(a, b);
-            // Deterministic fallback so rows with equal keys keep a stable, reproducible order.
             return result != 0 ? result : CreatedAtDescendingComparison(a, b);
         };
     }
@@ -1042,7 +973,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             return descending ? -result : result;
         }
 
-        // Unparseable or empty years sink to the bottom in both directions.
         return hasA ? -1 : hasB ? 1 : 0;
     }
 
@@ -1085,8 +1015,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return low;
     }
 
-    /// <summary>Inserts a committed (new or re-appearing) row at the position dictated by the
-    /// active sort, or by created_at when the grid is unsorted.</summary>
     private void InsertItemByCurrentOrder(LibraryItemViewModel item)
     {
         if (!HasActiveSort)
@@ -1098,8 +1026,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Items.Insert(FindSortedInsertIndex(item), item);
     }
 
-    /// <summary>Refreshes the "add to collection" submenu checkmarks: a collection is checked when
-    /// every selected item belongs to it, and nothing is checked without a selection.</summary>
     private async Task RefreshCollectionMembershipAsync(CancellationToken cancellationToken)
     {
         ObservableCollection<CollectionListItemViewModel> collections = Sidebar.Collections;
@@ -1205,8 +1131,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         try
         {
             refreshToken.ThrowIfCancellationRequested();
-            // While search borrows the selection, the Library's own selection is the remembered one;
-            // this refresh may complete after the borrow ends.
             string? primaryItemId = IsSearchSelectionActive ? _librarySelectionPrimaryId : SelectedItem?.ItemId;
             HashSet<string> selectedItemIds = IsSearchSelectionActive
                 ? new HashSet<string>(_librarySelectionIds ?? [], StringComparer.Ordinal)
@@ -1247,7 +1171,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 }
                 else
                 {
-                    _main.ReportError($"无法加载远程标签或集合：{tags.ErrorMessage ?? collections.ErrorMessage}");
+                    _main.ReportError(UiText.Format("CannotLoadRemoteTagsOrCollections",
+                        tags.ErrorMessage ?? collections.ErrorMessage));
                 }
             }
             else if (loadSidebar)
@@ -1357,8 +1282,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 }
             }
 
-            // After the row application, one pass fills the resolved device-local file names
-            // for the rows that asked for them (a visible File column).
             ApplyLocalFileLocations(page, refreshedItems);
             SortRefreshedItems(refreshedItems);
             Items = new ObservableCollection<LibraryItemViewModel>(refreshedItems);
@@ -1376,10 +1299,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             Raise(nameof(RecentItems));
             Raise(nameof(RecentDocuments));
 
-            // Publish the new Items collection before restoring the selection. The DataGrid selection
-            // model only accepts items that belong to its current ItemsSource, and the ItemsSource
-            // binding still points at the previous collection until the notification above is processed.
-            // A borrowed search selection keeps ownership; the Library selection returns when it ends.
             if (!IsSearchSelectionActive)
             {
                 LibraryItemViewModel? selected =
@@ -1388,7 +1307,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                     Items.Where(item => selectedItemIds.Contains(item.ItemId)).ToList();
                 if (!isLocal && selected is not null && restoredSelection.Count == 0)
                 {
-                    // The grid synchronizes its batch selection with this list, including on the first page.
                     restoredSelection.Add(selected);
                 }
 
@@ -1405,7 +1323,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
                                                  pagingGeneration != Volatile.Read(ref _pagingGeneration))
         {
-            // A newer scope/filter refresh or a database switch owns publication now.
         }
         finally
         {
@@ -1419,20 +1336,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>
-    /// Completes when the paging refresh that was current at read time settles — whether it
-    /// published, was superseded by a newer generation, or faulted. A completed task means no
-    /// refresh was in flight; awaiters must re-check <see cref="GetPagingStatus"/> afterwards
-    /// because a newer refresh may already have started.
-    /// </summary>
-    [ExcludeFromDerivedGeneration]
-    public Task CurrentRefreshCompletion => Volatile.Read(ref _refreshCompletion).Task;
+    [ExcludeFromDerivedGeneration] public Task CurrentRefreshCompletion => Volatile.Read(ref _refreshCompletion).Task;
 
-    /// <summary>
-    /// Privacy-safe snapshot of paging/refresh state for bounded waits and diagnostics:
-    /// generation, loading flags, row count, and cursor presence/version only — never item
-    /// content or file system paths.
-    /// </summary>
     public LibraryPagingStatus GetPagingStatus()
     {
         return new LibraryPagingStatus(
@@ -1462,12 +1367,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return LoadNextPageAsync(CancellationToken.None);
     }
 
-    /// <summary>
-    /// Loads the next keyset page. The caller token is linked to the paging-session token, so
-    /// caller cancellation surfaces as <see cref="OperationCanceledException"/> while an
-    /// internal generation switch (a newer refresh, library switch, or disposal) quietly
-    /// abandons the superseded fetch without publishing it.
-    /// </summary>
     public Task LoadNextPageAsync(CancellationToken cancellationToken)
     {
         return _operationLifetime.RunAsync(() => LoadNextPageTrackedAsync(cancellationToken));
@@ -1519,8 +1418,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         catch (OperationCanceledException) when (sessionToken.IsCancellationRequested &&
                                                  !cancellationToken.IsCancellationRequested)
         {
-            // A newer paging generation or shell disposal superseded this page load; the
-            // caller itself was not cancelled, so this is not an error for the caller.
         }
         finally
         {
@@ -1529,13 +1426,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>
-    /// Fetches one visible page. The active scope goes through the session's catalog use case
-    /// (issue #84: in-process for a local session, pass-through for a remote one); the
-    /// trash scope keeps the legacy read-model query. When the File column is visible, the
-    /// page's ids also resolve through the device-local file location lookup — with the default
-    /// columns no such extra query is made, and the active list never has a second paging path.
-    /// </summary>
     private async Task<Result<LibraryVisiblePage>> FetchVisiblePageAsync(
         ILibraryUseCases useCases,
         LibraryPageQuery query,
@@ -1596,8 +1486,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 () => services.LocalFileLocations.LocateAsync(
                     page.Items.Select(static item => item.ItemId).ToArray(), cancellationToken),
                 cancellationToken);
-            // A failed auxiliary lookup leaves the column blank rather than failing the page:
-            // the catalog rows themselves are complete.
             localFiles = located.IsSuccess ? located.Value : null;
         }
 
@@ -1612,10 +1500,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             throw new InvalidOperationException(failure.ErrorMessage);
         }
 
-        _main.ReportError($"无法加载远程书库题录：{failure.ErrorMessage}");
+        _main.ReportError(UiText.Format("CannotLoadRemoteLibraryItems", failure.ErrorMessage));
     }
 
-    /// <summary>Appends a fetched page's rows, keeping the active sort order and the recent lists.</summary>
     private void AppendVisiblePage(LibraryVisiblePage page, HashSet<string> presentIds)
     {
         if (page.CatalogItems is { } catalogItems)
@@ -1651,13 +1538,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>Inserts one committed row at the position dictated by the active sort, or appends it.</summary>
     private void InsertLoadedItem(LibraryItemViewModel addedItem)
     {
         if (HasActiveSort)
         {
-            // The already-loaded rows are in sort order, so each new row lands at its
-            // sorted position and the whole list stays ordered.
             Items.Insert(FindSortedInsertIndex(addedItem), addedItem);
         }
         else
@@ -1673,10 +1557,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             : page.TrashRows!.Select(CreateItemViewModel).ToList();
     }
 
-    /// <summary>
-    /// Applies the page's resolved device-local file locations to the given rows. The catalog
-    /// page itself stays path-free; a null map means no consumer asked for locations.
-    /// </summary>
     private static void ApplyLocalFileLocations(LibraryVisiblePage page,
         IReadOnlyList<LibraryItemViewModel> targets)
     {
@@ -1695,10 +1575,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>
-    /// Recent document names from the page's resolved local locations, in page order. Without a
-    /// resolved map (File column hidden) this stays empty — no extra query is made for it.
-    /// </summary>
     private static IEnumerable<string> BuildRecentDocumentNames(LibraryVisiblePage page)
     {
         return page.CatalogItems is { } catalogItems && page.LocalFiles is { } localFiles
@@ -1709,11 +1585,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             : [];
     }
 
-    /// <summary>
-    /// Loads the inspector for the selected row, then resolves that row's device-local file
-    /// location — the selected-row consumer of the Host-owned lookup (ADR 0058). The catalog
-    /// page is path-free, so the path is resolved for exactly the selected id, latest-wins.
-    /// </summary>
     private async Task LoadInspectorWithLocationAsync(ItemId? itemId, CancellationToken cancellationToken)
     {
         if (!CanUseLocalLibrary)
@@ -1744,7 +1615,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!LibraryDataDelivery.ItemRead(useCases))
         {
-            Inspector.ShowUnavailableStatus("远程书库未提供题录详情。");
+            Inspector.ShowUnavailableStatus(UiText.Get("RemoteLibraryReturnedNoItemDetails"));
             return;
         }
 
@@ -1759,8 +1630,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (result.IsFailure || result.Value is not { State: LibraryItemReadState.Active, Metadata: { } metadata })
         {
             Inspector.ShowUnavailableStatus(result.IsFailure
-                ? $"无法加载题录详情：{result.ErrorMessage}"
-                : "题录已不可用。");
+                ? UiText.Format("CannotLoadItemDetails", result.ErrorMessage)
+                : UiText.Get("ItemUnavailable"));
             return;
         }
 
@@ -1789,7 +1660,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                     async cases => add
                         ? await cases.Taxonomy.AddTagToItemAsync(id, name)
                         : await cases.Taxonomy.RemoveTagFromItemAsync(id, name),
-                    add ? "添加标签失败" : "移除标签失败", generation)
+                    add ? UiText.Get("FailedToAddTag") : UiText.Get("FailedToRemoveTag"), generation)
                 : null);
     }
 
@@ -1808,7 +1679,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             () => services.LocalFileLocations.LocateAsync([selectedId], cancellationToken), cancellationToken);
         if (!_main.IsCurrentLibraryContext(services, generation) || located.IsFailure)
         {
-            // An unavailable lookup leaves the inspector path blank; the row itself stays intact.
             return;
         }
 
@@ -1820,11 +1690,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>
-    /// Resolves the device-local file locations an explicit OCR/open action needs, applying them
-    /// to the rows so the enqueue gate sees fresh paths. Only rows whose path is still unknown
-    /// are looked up, in bounded chunks; a failed lookup aborts the action explicitly.
-    /// </summary>
     private async Task<Dictionary<string, LocalFileLocation>?> ResolveActionFileLocationsAsync(
         IReadOnlyList<LibraryItemViewModel> items)
     {
@@ -1853,7 +1718,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             if (located.IsFailure)
             {
-                _main.ReportError($"无法确定所选题录的本地文件位置：{located.ErrorMessage}");
+                _main.ReportError(UiText.Format("CannotLocateLocalFilesForSelectedItems", located.ErrorMessage));
                 return null;
             }
 
@@ -1908,7 +1773,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
 
         LibraryId libraryId = LibraryId.Parse(loaded.Value.LibraryId);
-        // Sidebar navigation consumes only collection ids, names and counts.
         Collection[] collections = (loaded.Value.Collections ?? [])
             .Select(collection => new Collection(CollectionId.Parse(collection.CollectionId), libraryId,
                 collection.Name, collection.ItemCount, default, default))
@@ -1939,7 +1803,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             bool pinned = Sidebar.Tags.FirstOrDefault(item => item.Name == tag.Name)?.IsPinned ?? tag.IsPinned;
             await RunRemoteMutationAsync(async cases => await cases.Taxonomy.SetTagPinnedAsync(tag.Name, !pinned),
-                "更新标签置顶失败", _main.LibraryGeneration);
+                UiText.Get("FailedToUpdatePinnedTag"), _main.LibraryGeneration);
             return;
         }
 
@@ -1975,9 +1839,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int generation = _main.LibraryGeneration;
         ConfirmDialogResult? result = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "移除标签",
-                $"将从所有活动题录中移除标签“{tag.Name}”。",
-                "移除",
+                UiText.Get("RemoveTag"),
+                UiText.Format("RemoveTagFromAllActiveItems", tag.Name),
+                UiText.Get("Remove"),
                 confirmDanger: true));
         if (result != ConfirmDialogResult.Confirm || generation != _main.LibraryGeneration)
         {
@@ -1988,7 +1852,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             await RunRemoteMutationAsync(async cases => await cases.Taxonomy.DeleteTagAsync(name),
-                "移除标签失败", generation);
+                UiText.Get("FailedToRemoveTag"), generation);
             return;
         }
 
@@ -2001,7 +1865,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!deleteResult.IsSuccess)
         {
-            _main.ReportError($"移除标签失败：{deleteResult.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToRemoveTagFormat", deleteResult.ErrorMessage));
         }
     }
 
@@ -2015,9 +1879,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int generation = _main.LibraryGeneration;
         string? input = await _main.Dialogs.ShowDialogAsync<string?>(
             new TagNamePromptDialogViewModel(
-                "重命名标签",
-                $"将标签“{tag.Name}”重命名为：",
-                "重命名"));
+                UiText.Get("RenameTag"),
+                UiText.Format("RenameTagTo", tag.Name),
+                UiText.Get("Rename")));
         string? newName = TagNormalizer.Normalize(input);
         if (newName is null || generation != _main.LibraryGeneration)
         {
@@ -2035,9 +1899,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             ConfirmDialogResult? confirm = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
-                    "合并标签",
-                    $"标签“{newName}”已存在。是否将“{tag.Name}”合并到“{newName}”？",
-                    "合并",
+                    UiText.Get("MergeTags"),
+                    UiText.Format("TagExistsMergeInto", newName, tag.Name, newName),
+                    UiText.Get("Merge"),
                     confirmDanger: true));
             if (confirm != ConfirmDialogResult.Confirm || generation != _main.LibraryGeneration)
             {
@@ -2051,7 +1915,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             await RunRemoteMutationAsync(async cases => targetExists
                     ? await cases.Taxonomy.MergeTagsAsync(name, newName)
                     : await cases.Taxonomy.RenameTagAsync(name, newName),
-                "重命名标签失败", generation);
+                UiText.Get("FailedToRenameTag"), generation);
             return;
         }
 
@@ -2064,7 +1928,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"重命名标签失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToRenameTagFormat", result.ErrorMessage));
         }
     }
 
@@ -2078,9 +1942,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int generation = _main.LibraryGeneration;
         string? input = await _main.Dialogs.ShowDialogAsync<string?>(
             new TagNamePromptDialogViewModel(
-                "合并标签",
-                $"将标签“{tag.Name}”合并到：",
-                "合并"));
+                UiText.Get("MergeTags"),
+                UiText.Format("MergeTagInto", tag.Name),
+                UiText.Get("Merge")));
         string? targetName = TagNormalizer.Normalize(input);
         if (targetName is null || string.Equals(targetName, tag.Name, StringComparison.Ordinal) ||
             generation != _main.LibraryGeneration)
@@ -2090,9 +1954,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         ConfirmDialogResult? confirm = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "合并标签",
-                $"是否将标签“{tag.Name}”合并到“{targetName}”？",
-                "合并",
+                UiText.Get("MergeTags"),
+                UiText.Format("MergeTagIntoFormat", tag.Name, targetName),
+                UiText.Get("Merge"),
                 confirmDanger: true));
         if (confirm != ConfirmDialogResult.Confirm || generation != _main.LibraryGeneration)
         {
@@ -2103,7 +1967,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             await RunRemoteMutationAsync(async cases => await cases.Taxonomy.MergeTagsAsync(name, targetName),
-                "合并标签失败", generation);
+                UiText.Get("FailedToMergeTags"), generation);
             return;
         }
 
@@ -2116,13 +1980,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"合并标签失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToMergeTagsFormat", result.ErrorMessage));
         }
     }
 
-    /// <summary>
-    /// Drops the selected library items onto a tag, adding that tag to each item.
-    /// </summary>
     public async Task DropItemsOnTagAsync(IReadOnlyList<LibraryItemViewModel> items, string tagName)
     {
         if (!RequireLocalLibrary() || items.Count == 0)
@@ -2147,14 +2008,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"添加标签失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToAddTagFormat", result.ErrorMessage));
         }
     }
 
-    /// <summary>
-    /// Merges the two selected library items after previewing the field choices. The dialog can
-    /// swap which item is the source and which is the target.
-    /// </summary>
     private async Task MergeSelectedItemsAsync()
     {
         if (SelectedItems.Count != 2 || !CanModifyLibraryItems)
@@ -2188,7 +2045,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (previewResult.IsFailure)
         {
-            _main.ReportError($"无法预览合并：{previewResult.ErrorMessage}");
+            _main.ReportError(UiText.Format("CannotPreviewMerge", previewResult.ErrorMessage));
             return;
         }
 
@@ -2218,14 +2075,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!mergeResult.IsSuccess)
         {
-            _main.ReportError($"合并失败：{mergeResult.ErrorMessage}");
+            _main.ReportError(UiText.Format("MergeFailed", mergeResult.ErrorMessage));
         }
     }
 
-    /// <summary>
-    /// Drops the selected library items onto the "no tag" entry after confirmation,
-    /// clearing every tag from those items.
-    /// </summary>
     public async Task DropItemsOnNoTagAsync(IReadOnlyList<LibraryItemViewModel> items)
     {
         if (!RequireLocalLibrary() || items.Count == 0)
@@ -2235,9 +2088,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         ConfirmDialogResult? result = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "清空标签",
-                $"将清空 {items.Count} 个题录的全部标签。",
-                "清空",
+                UiText.Get("ClearTags"),
+                UiText.Format("ClearAllTagsFromItems", items.Count),
+                UiText.Get("ClearAll"),
                 confirmDanger: true));
         if (result != ConfirmDialogResult.Confirm)
         {
@@ -2255,13 +2108,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!clearResult.IsSuccess)
         {
-            _main.ReportError($"清空标签失败：{clearResult.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToClearTags", clearResult.ErrorMessage));
         }
     }
 
-    /// <summary>
-    /// Drops one tag onto another, merging the source tag into the target tag after confirmation.
-    /// </summary>
     public async Task DropTagOnTagAsync(string sourceTag, string targetTag)
     {
         if (!RequireLocalLibrary())
@@ -2279,9 +2129,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         ConfirmDialogResult? result = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "合并标签",
-                $"是否将标签“{normalizedSource}”合并到“{normalizedTarget}”？",
-                "合并",
+                UiText.Get("MergeTags"),
+                UiText.Format("MergeTagIntoFormat", normalizedSource, normalizedTarget),
+                UiText.Get("Merge"),
                 confirmDanger: true));
         if (result != ConfirmDialogResult.Confirm)
         {
@@ -2298,7 +2148,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!mergeResult.IsSuccess)
         {
-            _main.ReportError($"合并标签失败：{mergeResult.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToMergeTagsFormat", mergeResult.ErrorMessage));
         }
     }
 
@@ -2315,9 +2165,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int generation = _main.LibraryGeneration;
         string? name = await _main.Dialogs.ShowDialogAsync<string?>(
             new TagNamePromptDialogViewModel(
-                "新建集合",
-                "集合名称：",
-                "创建"));
+                UiText.Get("NewCollection"),
+                UiText.Get("CollectionName"),
+                UiText.Get("Create")));
         if (string.IsNullOrWhiteSpace(name) || generation != _main.LibraryGeneration)
         {
             return;
@@ -2326,7 +2176,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             await RunRemoteMutationAsync(async cases => await cases.Taxonomy.CreateCollectionAsync(name),
-                "创建集合失败", generation);
+                UiText.Get("FailedToCreateCollection"), generation);
             return;
         }
 
@@ -2339,7 +2189,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (result.IsFailure)
         {
-            _main.ReportError($"创建集合失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToCreateCollectionFormat", result.ErrorMessage));
             return;
         }
 
@@ -2351,9 +2201,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int generation = _main.LibraryGeneration;
         string? name = await _main.Dialogs.ShowDialogAsync<string?>(
             new TagNamePromptDialogViewModel(
-                "重命名集合",
-                $"将集合“{collection.Name}”重命名为：",
-                "重命名"));
+                UiText.Get("RenameCollection"),
+                UiText.Format("RenameCollectionTo", collection.Name),
+                UiText.Get("Rename")));
         if (string.IsNullOrWhiteSpace(name) || generation != _main.LibraryGeneration)
         {
             return;
@@ -2363,7 +2213,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             await RunRemoteMutationAsync(async cases => await cases.Taxonomy.RenameCollectionAsync(collectionId, name),
-                "重命名集合失败", generation);
+                UiText.Get("FailedToRenameCollection"), generation);
             return;
         }
 
@@ -2377,7 +2227,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (result.IsFailure)
         {
-            _main.ReportError($"重命名集合失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToRenameCollectionFormat", result.ErrorMessage));
             return;
         }
 
@@ -2389,9 +2239,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int generation = _main.LibraryGeneration;
         ConfirmDialogResult? confirm = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "解散集合",
-                $"将解散集合“{collection.Name}”。集合中的题录不会被删除。",
-                "解散",
+                UiText.Get("DissolveCollection"),
+                UiText.Format("DissolveAndKeepAllItsItems", collection.Name),
+                UiText.Get("Dissolve"),
                 confirmDanger: true));
         if (confirm != ConfirmDialogResult.Confirm || generation != _main.LibraryGeneration)
         {
@@ -2402,7 +2252,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             await RunRemoteMutationAsync(async cases => await cases.Taxonomy.DissolveCollectionAsync(collectionId),
-                "解散集合失败", generation);
+                UiText.Get("FailedToDissolveCollection"), generation);
             return;
         }
 
@@ -2415,7 +2265,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"解散集合失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToDissolveCollectionFormat", result.ErrorMessage));
             return;
         }
 
@@ -2451,7 +2301,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             await RunRemoteMutationAsync(
                 async cases => await cases.Taxonomy.RemoveItemsFromCollectionAsync(collectionId, itemIds),
-                "从集合移除失败", generation);
+                UiText.Get("FailedToRemoveFromCollection"), generation);
             return;
         }
 
@@ -2464,14 +2314,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"从集合移除失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToRemoveFromCollectionFormat", result.ErrorMessage));
             return;
         }
 
         await RefreshItemsAsync();
     }
 
-    /// <summary>Drops library items onto a collection, adding each item as a member.</summary>
     public async Task DropItemsOnCollectionAsync(IReadOnlyList<LibraryItemViewModel> items,
         CollectionId collectionId)
     {
@@ -2486,7 +2335,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             await RunRemoteMutationAsync(
                 async cases => await cases.Taxonomy.AddItemsToCollectionAsync(collectionId, itemIds),
-                "添加到集合失败", generation);
+                UiText.Get("FailedToAddToCollection"), generation);
             return;
         }
 
@@ -2499,7 +2348,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"添加到集合失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToAddToCollectionFormat", result.ErrorMessage));
             return;
         }
 
@@ -2528,7 +2377,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"{failureMessage}：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("LabelAndValue", failureMessage, result.ErrorMessage));
             return false;
         }
 
@@ -2536,9 +2385,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         return _main.IsCurrentSnapshotUseCases(useCases, generation);
     }
 
-    /// <summary>
-    /// Detects duplicate library items and lets the user process or skip each pair.
-    /// </summary>
     public async Task DetectDuplicatesAsync()
     {
         if (!CanUseLocalLibrary)
@@ -2584,7 +2430,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (result.IsFailure)
         {
-            _main.ReportError($"检测重复题录失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("DuplicateDetectionFailed", result.ErrorMessage));
             return;
         }
 
@@ -2612,9 +2458,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
-                    "检测重复题录",
-                    "未检测到重复题录。",
-                    "确定"));
+                    UiText.Get("FindDuplicates"),
+                    UiText.Get("NoDuplicateItemsFound"),
+                    UiText.Get("OK")));
             return;
         }
 
@@ -2633,9 +2479,9 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         while (true)
         {
             ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
-                new ConfirmDialogViewModel("合并题录",
-                    $"将“{sourceTitle}”合并到“{targetTitle}”。字段冲突时保留目标题录的值。",
-                    "合并", "交换合并方向", true, false));
+                new ConfirmDialogViewModel(UiText.Get("MergeItems"),
+                    UiText.Format("MergeIntoKeepTargetValuesForConflicting", sourceTitle, targetTitle),
+                    UiText.Get("Merge"), UiText.Get("ReverseMergeDirection"), true, false));
             if (generation != _main.LibraryGeneration)
             {
                 return false;
@@ -2657,14 +2503,15 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (_main.ItemHasUnsavedEdits(sourceId) || _main.ItemHasUnsavedEdits(targetId))
         {
-            _main.ReportError("请先处理待合并题录中未保存的编辑。");
+            _main.ReportError(UiText.Get("SaveOrDiscardEditsToTheItems"));
             return false;
         }
 
         ItemId survivor = targetId;
         ItemId source = sourceId;
         bool merged = await RunRemoteMutationAsync(
-            async cases => await cases.ItemLifecycle.MergeItemsAsync(survivor, [source]), "合并失败", generation);
+            async cases => await cases.ItemLifecycle.MergeItemsAsync(survivor, [source]),
+            UiText.Get("MergeFailedLabel"), generation);
         if (merged)
         {
             await _main.RefreshOpenItemEditorsAsync([source, survivor], null);
@@ -2688,7 +2535,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (preview.IsFailure)
         {
-            _main.ReportError($"无法预览合并：{preview.ErrorMessage}");
+            _main.ReportError(UiText.Format("CannotPreviewMerge", preview.ErrorMessage));
             return false;
         }
 
@@ -2718,18 +2565,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!mergeResult.IsSuccess)
         {
-            _main.ReportError($"合并失败：{mergeResult.ErrorMessage}");
+            _main.ReportError(UiText.Format("MergeFailed", mergeResult.ErrorMessage));
             return false;
         }
 
         return true;
     }
 
-    /// <summary>
-    /// Applies a host commit notification by fetching only the changed rows and updating the
-    /// collection by stable primary key. Never clears and reloads the whole Library, and never
-    /// runs a long database query synchronously on the UI dispatcher.
-    /// </summary>
     public Task ApplyChangeSetAsync(IReadOnlyCollection<ItemId> itemIds)
     {
         return ApplyChangeSetAsync(itemIds, CancellationToken.None);
@@ -2748,8 +2590,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                                Sidebar.GetSelectedTagNames().Count > 0;
         if (!CanUseLocalLibrary || Sidebar.SelectedScope == LibrarySidebarScope.Trash || hasActiveFilter)
         {
-            // Incremental row lookup returns active items by ID without applying the current
-            // current filters. Re-run the filtered query to keep membership correct after edits and imports.
             await DispatcherTasks.RunAsync(() => RefreshItemsCoreAsync(cancellationToken), cancellationToken);
             return;
         }
@@ -2829,9 +2669,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (selectedItemRemoved && SelectedItem is not null)
         {
-            // The selected row was deleted or merged away: drop it from the batch selection and
-            // clear the inspector instead of reloading it for an id that no longer resolves.
-            // The batch-selection derived properties update through the CollectionChanged pipeline.
             SelectedItems.Remove(SelectedItem);
             SelectedItem = null;
         }
@@ -2850,10 +2687,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>
-    /// Routes the complete host notification to its affected item rows. Both item and document
-    /// changes are projected by stable IDs; no full Library refresh is needed after a commit.
-    /// </summary>
     public Task ApplyChangeSetAsync(LibraryChangeSet changeSet)
     {
         return ApplyChangeSetAsync(changeSet, CancellationToken.None);
@@ -2878,27 +2711,15 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         cancellationToken.ThrowIfCancellationRequested();
         if (changeSet.ItemIds.Count > 0 || changeSet.DocumentInstanceIds.Count > 0 || changeSet.TagCatalogChanged)
         {
-            // An active tag filter is reconciled from one refreshed cache snapshot below. Avoid
-            // first projecting unfiltered rows by ID, which would expose a transient invalid grid
-            // state between the incremental update and the tag-membership pass. The reconcile is
-            // latest-wins: it runs on the pipeline registered in the constructor.
             _tagReconcileRequests.OnNext(Unit.Default);
         }
 
-        // Collection counts follow item lifecycle and membership changes; the catalog itself
-        // changes when a Collection is created, renamed, or dissolved. Reload it reactively so
-        // the sidebar and an active collection filter never observe a stale catalog.
         if (changeSet.CollectionIds.Count > 0)
         {
             _collectionReconcileRequests.OnNext(Unit.Default);
         }
     }
 
-    /// <summary>
-    /// Resolves the owning items of the given document instances and refreshes only those rows by
-    /// stable primary key, so a terminal OCR event updates just the affected row instead of
-    /// clearing and rebuilding the whole Library.
-    /// </summary>
     public Task ApplyDocumentChangeSetAsync(IReadOnlyCollection<DocumentInstanceId> documentInstanceIds)
     {
         return ApplyDocumentChangeSetAsync(documentInstanceIds, CancellationToken.None);
@@ -2930,19 +2751,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>
-    /// Reloads the sidebar tag list after a committed changeset and re-evaluates the active tag
-    /// filter so the grid follows tag edits published by write services (add/remove/rename/merge).
-    /// Pin state and selection survive the reload; a selected tag that no longer exists is dropped
-    /// by <see cref="LibrarySidebarViewModel.LoadTags"/>, and the filter re-run then reflects
-    /// the surviving selection. The pipeline discards stale runs when commits arrive faster than
-    /// the reload completes by cancelling the superseded run's token.
-    /// </summary>
     private async Task ReconcileTagsAfterCommittedChangeAsync(CancellationToken cancellationToken)
     {
         if (!CanUseLocalLibrary || Sidebar.SelectedScope == LibrarySidebarScope.Trash)
         {
-            // The trash path routes through RefreshItemsAsync, which already reloads tags.
             return;
         }
 
@@ -2965,20 +2777,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         Sidebar.ApplyPinnedOrder(pinnedTags);
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Re-run the filter whenever it was or still is active: item tag membership may have
-        // changed even though the sidebar selection did not.
         if (filterWasActive || Sidebar.IsNoTagSelected || Sidebar.GetSelectedTagNames().Count > 0)
         {
             await ApplyTagFilterMembershipAsync(cancellationToken);
         }
     }
 
-    /// <summary>
-    /// Reloads the sidebar collection catalog after a committed change so names, membership
-    /// counts, and the active collection filter follow writes published by any host surface. The
-    /// pipeline discards stale runs by cancelling the superseded run's token; the active filter
-    /// re-runs only when a collection is selected or the selected collection disappeared.
-    /// </summary>
     private async Task ReconcileCollectionsAfterCommittedChangeAsync(CancellationToken cancellationToken)
     {
         if (!CanUseLocalLibrary || Sidebar.SelectedScope == LibrarySidebarScope.Trash)
@@ -3006,15 +2810,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         CollectionId? currentSelection = Sidebar.SelectedCollection?.CollectionId;
         if (previousSelection != currentSelection || currentSelection is not null)
         {
-            // The filter selection changed or an active collection's membership may have changed.
             await RefreshItemsCoreAsync(cancellationToken, false);
         }
     }
 
-    /// <summary>
-    /// Re-runs the active tag filter through the same keyset-paged first-screen path. This keeps a
-    /// committed tag change from expanding the grid back to the cache's complete row snapshot.
-    /// </summary>
     private async Task ApplyTagFilterMembershipAsync(CancellationToken cancellationToken)
     {
         await RefreshItemsCoreAsync(cancellationToken, false);
@@ -3045,11 +2844,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             hasOcrText: row.HasOcrText);
     }
 
-    /// <summary>
-    /// Creates a row from the path-free catalog page (issue #84). The file columns stay empty
-    /// here on purpose: the device-local lookup fills them only for rows that are actually
-    /// being displayed with the File column visible, selected, or acted on.
-    /// </summary>
     private LibraryItemViewModel CreateItemViewModel(LibraryCatalogItem item)
     {
         return new LibraryItemViewModel(
@@ -3080,7 +2874,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int insertAt = Items.Count;
         for (int index = 0; index < Items.Count; index++)
         {
-            // created_at is stored as ISO-8601 UTC ("O"), so ordinal comparison matches time order.
             if (string.CompareOrdinal(Items[index].CreatedAt, item.CreatedAt) < 0)
             {
                 insertAt = index;
@@ -3121,8 +2914,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 return null;
             }
 
-            // Navigation can target an older item outside the loaded paging window. Do not insert
-            // that row into Items and corrupt its cursor/loaded-count invariants.
             item = CreateItemViewModel(resolved.Value[0]);
         }
 
@@ -3166,7 +2957,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             return visibleItem;
         }
 
-        // Search results and virtual links can target documents outside the current catalog page.
         int generation = _main.LibraryGeneration;
         ILibraryUseCases useCases = await _main.UseCasesAsync();
         if (!LibraryDataDelivery.DocumentPageRead(useCases))
@@ -3200,7 +2990,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     public Task RunOcrBatchAsync(IReadOnlyList<LibraryItemViewModel> items)
     {
-        return RunOcrForItemsAsync(items, OcrQueuePriority.BatchCollection, "所选题录 OCR");
+        return RunOcrForItemsAsync(items, OcrQueuePriority.BatchCollection, UiText.Get("OCRSelectedItems"));
     }
 
     private async Task RunQuickFillOcrAsync()
@@ -3208,12 +2998,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         IReadOnlyList<LibraryItemViewModel> candidates = SelectQuickFillOcrCandidates(Items);
         if (candidates.Count == 0)
         {
-            _main.Report("当前筛选结果中没有可快速补全 OCR 的文献。");
+            _main.Report(UiText.Get("NoItemsInTheCurrentFilterNeed"));
             return;
         }
 
-        // The candidate filter is path-free; the batch gate resolves the local documents, so
-        // quick fill only offers rows that actually have a usable local file.
         if (await ResolveActionFileLocationsAsync(candidates) is null)
         {
             return;
@@ -3224,17 +3012,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             .ToList();
         if (withLocalFile.Count == 0)
         {
-            _main.Report("当前筛选结果中没有可快速补全 OCR 的文献。");
+            _main.Report(UiText.Get("NoItemsInTheCurrentFilterNeed"));
             return;
         }
 
-        await RunOcrForItemsAsync(withLocalFile, OcrQueuePriority.BatchCollection, "快速补全 OCR");
+        await RunOcrForItemsAsync(withLocalFile, OcrQueuePriority.BatchCollection, UiText.Get("CompleteMissingOCR"));
     }
 
-    /// <summary>
-    /// OCR-eligible loaded rows: path-free by design (issue #84) — a document id is enough to
-    /// try; the local document source is resolved by the action that actually enqueues.
-    /// </summary>
     internal static IReadOnlyList<LibraryItemViewModel> SelectQuickFillOcrCandidates(
         IEnumerable<LibraryItemViewModel> items)
     {
@@ -3254,7 +3038,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (items.Count == 0)
         {
-            _main.Report("请先选择题录。");
+            _main.Report(UiText.Get("SelectAnItemFirst"));
             return;
         }
 
@@ -3264,8 +3048,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         string minerUToken = MinerUToken;
         try
         {
-            // The catalog rows are path-free: an explicit OCR action resolves the device-local
-            // document sources for exactly the rows it enqueues before building the batch.
             if (await ResolveActionFileLocationsAsync(selected) is null)
             {
                 return;
@@ -3277,11 +3059,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             ILibraryUseCases useCases = await _main.UseCasesAsync();
             int generation = _main.LibraryGeneration;
             LibraryImportOrchestrator orchestrator = await _main.ImportOrchestratorAsync();
-            // Issue #43: the per-library document-scope preset choice wins; without one the
-            // Library-owning Host ensures the implicit default from its own engine configuration.
-            // Stored ids are validated library-safely, so a preset UUID from another library
-            // errors instead of enqueueing silently. The use-case entry owns its worker boundary;
-            // results are applied below on the UI context.
             Result<OcrPresetId> preset = await useCases.OcrPresets.ResolvePresetForScopeAsync(
                 MainWindowViewModel.LibraryOcrPresetScope(OcrScope.Document));
             if (!_main.IsCurrentSnapshotUseCases(useCases, generation))
@@ -3291,7 +3068,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             if (preset.IsFailure)
             {
-                _main.ReportError($"OCR preset 不可用：{preset.ErrorMessage}");
+                _main.ReportError(UiText.Format("OCRPresetUnavailable", preset.ErrorMessage));
                 return;
             }
 
@@ -3312,12 +3089,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 if (result.ErrorCode == LibraryImportOrchestrator.MinerUTokenRequiredErrorCode)
                 {
                     await _main.OpenSettingsAsync("ocr_components",
-                        "运行 OCR 前需要 MinerU API token。请先在设置中完成配置。");
-                    _main.Report("运行 OCR 前需要 MinerU API token。请先在设置中完成配置。");
+                        UiText.Get("ConfigureAMinerUAPITokenInSettings"));
+                    _main.Report(UiText.Get("ConfigureAMinerUAPITokenInSettings"));
                     return;
                 }
 
-                _main.ReportError(result.ErrorMessage ?? "未知错误");
+                _main.ReportError(result.ErrorMessage ?? UiText.Get("UnknownError"));
                 return;
             }
 
@@ -3329,7 +3106,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             {
                 if (failures.TryGetValue(item.ItemId, out OcrEnqueueFailure? failure))
                 {
-                    _main.ReportError($"{item.Title} OCR 入队失败：{failure.Message}");
+                    _main.ReportError(UiText.Format("FailedToQueueOCR", item.Title, failure.Message));
                 }
                 else if (string.IsNullOrWhiteSpace(item.DocumentInstanceId) ||
                          string.IsNullOrWhiteSpace(item.SourcePath))
@@ -3344,7 +3121,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 }
             }
 
-            string text = $"{operation}：成功入队 {summary.Succeeded}，失败 {summary.Failed}，无可用文档源 {summary.Skipped}。";
+            string text = UiText.Format("QueuedFailedMissingSource", operation, summary.Succeeded, summary.Failed,
+                summary.Skipped);
             if (summary.Failed > 0)
             {
                 _main.ReportError(text);
@@ -3383,7 +3161,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         _metadataBatchCancellation = cancellation;
         IsMetadataBatchBusy = true;
         MetadataBatchProgress = 0;
-        MetadataBatchStatus = $"正在获取 0/{itemIds.Length} 个题录的元数据...";
+        MetadataBatchStatus = UiText.Format("FetchingMetadataFor0Items", itemIds.Length);
         MetadataLookupProgressInfo latest = new(0, itemIds.Length, 0, 0, null);
         HostServices services = await _main.ServicesAsync();
         int libraryGeneration = _main.LibraryGeneration;
@@ -3403,7 +3181,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                     latest = progress;
                     MetadataBatchProgress = progress.Total <= 0 ? 0 : 100d * progress.Completed / progress.Total;
                     MetadataBatchStatus =
-                        $"正在获取 {progress.Completed}/{Math.Max(progress.Total, itemIds.Length)} 个题录的元数据...";
+                        UiText.Format("FetchingMetadataForItems", progress.Completed,
+                            Math.Max(progress.Total, itemIds.Length));
                 },
                 cancellation.Token);
 
@@ -3423,8 +3202,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             MetadataBatchProgress = 100;
             MetadataBatchStatus = failed > 0
-                ? $"批量获取完成：成功 {succeeded} 个，失败 {failed} 个。{outcome.Message}"
-                : $"批量获取完成：成功 {Math.Max(succeeded, itemIds.Length)} 个。";
+                ? UiText.Format("BatchCompleteSucceededFailed", succeeded, failed, outcome.Message)
+                : UiText.Format("BatchCompleteSucceeded", Math.Max(succeeded, itemIds.Length));
             if (failed > 0)
             {
                 _main.ReportError(MetadataBatchStatus);
@@ -3440,7 +3219,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             {
                 await RefreshItemsOnUiThreadAsync();
                 await _main.RefreshOpenItemEditorsAsync(itemIds);
-                MetadataBatchStatus = $"批量获取已取消：已处理 {latest.Completed}/{itemIds.Length} 个。";
+                MetadataBatchStatus = UiText.Format("BatchCanceledProcessed", latest.Completed, itemIds.Length);
                 _main.Report(MetadataBatchStatus);
             }
         }
@@ -3448,7 +3227,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             if (!_cancelMetadataBatchForLibrarySwitch && _main.IsCurrentLibraryContext(services, libraryGeneration))
             {
-                MetadataBatchStatus = $"批量获取失败：{exception.Message}";
+                MetadataBatchStatus = UiText.Format("BatchLookupFailed", exception.Message);
                 _main.ReportError(MetadataBatchStatus);
             }
         }
@@ -3472,7 +3251,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             return;
         }
 
-        // The completion path must not refresh the grid or editors against the next Library.
         _cancelMetadataBatchForLibrarySwitch = true;
         _metadataBatchCancellation.Cancel();
     }
@@ -3484,7 +3262,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         _metadataBatchCancellation = cancellation;
         IsMetadataBatchBusy = true;
         MetadataBatchProgress = 0;
-        MetadataBatchStatus = $"正在获取 {itemIds.Length} 个题录的元数据…";
+        MetadataBatchStatus = UiText.Format("FetchingMetadataForItemsFormat", itemIds.Length);
         CancellationToken token = cancellation.Token;
         try
         {
@@ -3498,7 +3276,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             if (result.IsFailure)
             {
-                MetadataBatchStatus = $"批量获取失败：{result.ErrorMessage}";
+                MetadataBatchStatus = UiText.Format("BatchLookupFailed", result.ErrorMessage);
                 _main.ReportError(MetadataBatchStatus);
                 return;
             }
@@ -3517,7 +3295,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             LibraryMetadataLookupBatchResult outcome = result.Value;
             MetadataBatchProgress = 100;
-            MetadataBatchStatus = $"批量获取完成：更新 {outcome.UpdatedCount} 个，失败 {outcome.FailedCount} 个。{outcome.Summary}";
+            MetadataBatchStatus = UiText.Format("BatchCompleteUpdatedFailed", outcome.UpdatedCount, outcome.FailedCount,
+                outcome.Summary);
             if (outcome.FailedCount > 0)
             {
                 _main.ReportError(MetadataBatchStatus);
@@ -3531,7 +3310,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             if (!_cancelMetadataBatchForLibrarySwitch && generation == _main.LibraryGeneration)
             {
-                MetadataBatchStatus = "已取消等待批量获取元数据。";
+                MetadataBatchStatus = UiText.Get("StoppedWaitingForBatchMetadataLookup");
                 _main.Report(MetadataBatchStatus);
             }
         }
@@ -3575,7 +3354,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             if (!await RunRemoteMutationAsync(async cases => await cases.ItemLifecycle.SoftDeleteItemsAsync(itemIds),
-                    "删除题录失败", generation))
+                    UiText.Get("FailedToDeleteItems"), generation))
             {
                 return;
             }
@@ -3591,14 +3370,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             if (result.IsFailure)
             {
-                _main.ReportError($"删除题录失败：{result.ErrorMessage}");
+                _main.ReportError(UiText.Format("FailedToDeleteItemsFormat", result.ErrorMessage));
                 return;
             }
         }
 
         if (fromSearch)
         {
-            // Trashed hits leave the search results immediately so they cannot be operated on again.
             _main.SearchEvidence.RemoveHits(itemIds.Select(id => id.ToString()).ToHashSet(StringComparer.Ordinal));
         }
     }
@@ -3615,16 +3393,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
     private async Task PurgeSelectedItemsCoreAsync(bool deleteLocalFiles)
     {
-        // Search-hit selections are active items borrowed by the search tab; they can never be
-        // purge targets even when the Library sidebar happens to show the trash.
         if (SelectedItems.Count == 0 || Sidebar.SelectedScope != LibrarySidebarScope.Trash ||
             IsSearchSelectionActive)
         {
             return;
         }
 
-        // The original selection, not whatever is selected after the report/dialog awaits, owns
-        // the request. A dictionary makes title matching linear even for a very large batch.
         Dictionary<ItemId, string> titles = SelectedItems.DistinctBy(item => item.ItemId)
             .ToDictionary(item => ItemId.Parse(item.ItemId), item => item.Title);
         ItemId[] itemIds = titles.Keys.ToArray();
@@ -3637,12 +3411,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             }
 
             ConfirmDialogResult? confirm = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
-                new ConfirmDialogViewModel("永久删除", $"将永久删除所选 {itemIds.Length} 个题录，无法还原。",
-                    "永久删除", confirmDanger: true));
+                new ConfirmDialogViewModel(UiText.Get("DeletePermanently"),
+                    UiText.Format("PermanentlyDeleteSelectedItemsThisCannotBe", itemIds.Length),
+                    UiText.Get("DeletePermanently"), confirmDanger: true));
             if (confirm == ConfirmDialogResult.Confirm)
             {
                 await RunRemoteMutationAsync(async cases => await cases.ItemLifecycle.PurgeItemsAsync(itemIds),
-                    "永久删除失败", generation);
+                    UiText.Get("PermanentDeletionFailed"), generation);
             }
 
             return;
@@ -3664,7 +3439,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         bool purgeCommitted = false;
         try
         {
-            _main.Report("正在生成永久删除依赖报告...");
+            _main.Report(UiText.Get("PreparingDeletionDependencyReport"));
             Result<IReadOnlyList<ItemPurgeDependencyReport>> reportResult = await Task.Run(async () =>
             {
                 using IDisposable? lease = work.TryEnter();
@@ -3683,7 +3458,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             if (reportResult.IsFailure)
             {
-                _main.ReportError($"无法生成删除报告：{reportResult.ErrorMessage}");
+                _main.ReportError(UiText.Format("CannotGenerateDeletionReport", reportResult.ErrorMessage));
                 return;
             }
 
@@ -3693,13 +3468,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 reports.Select(report => report.ItemId).Distinct().Count() != itemIds.Length ||
                 reports.Any(report => !titles.ContainsKey(report.ItemId)))
             {
-                _main.ReportError("无法永久删除：依赖报告与原始选择不一致。");
+                _main.ReportError(UiText.Get("CannotDeletePermanentlyDependencyReportDiffersFrom"));
                 return;
             }
 
             if (reports.Any(report => report.HasActiveOcr))
             {
-                _main.ReportError("无法永久删除：选中题录存在活动 OCR 任务。");
+                _main.ReportError(UiText.Get("CannotDeletePermanentlyWhileOCRIsActive"));
                 return;
             }
 
@@ -3720,7 +3495,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             }
 
             Result result = await _main.ModalOperations.RunAsync(
-                new ModalOperationOptions("永久删除题录", "正在永久删除选中题录、页面树及全部正文历史...", true),
+                new ModalOperationOptions(UiText.Get("PermanentlyDeleteItems"),
+                    UiText.Get("DeletingItemsAndHistory"), true),
                 async context =>
                 {
                     using IDisposable? lease = work.TryEnter();
@@ -3740,15 +3516,13 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
             if (result.IsFailure)
             {
-                _main.ReportError($"永久删除失败：{result.ErrorMessage}");
+                _main.ReportError(UiText.Format("PermanentDeletionFailedFormat", result.ErrorMessage));
                 return;
             }
 
-            // The item purge is committed from here on: nothing below may report it as cancelled or
-            // failed, and the list must refresh even when the local-file pass does not complete.
             purgeCommitted = true;
             FileAssetId[] fileAssetIds = reports.SelectMany(report => report.FileAssetIds).Distinct().ToArray();
-            string completion = $"已永久删除 {itemIds.Length} 个题录；原始文件保留。";
+            string completion = UiText.Format("PermanentlyDeletedItemsOriginalFilesKept", itemIds.Length);
             bool localFilesIncomplete = false;
             if (deleteLocalFiles)
             {
@@ -3763,9 +3537,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             long uiUpdateStarted = Stopwatch.GetTimestamp();
             try
             {
-                // Include the real list projection in the UI timing, not just the status text.
-                // The revision stream may already have refreshed it while the result dialog was
-                // awaiting acknowledgment; this also provides a completion barrier for the command.
                 using IDisposable? lease = work.TryEnter();
                 if (lease is null)
                 {
@@ -3783,12 +3554,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
                 UnexpectedExceptions.Sink.Report(exception, "item-purge-ui-refresh");
                 if (_main.IsCurrentLibraryContext(services, generation) && !token.IsCancellationRequested)
                 {
-                    _main.ReportError($"{completion} 列表刷新失败：{exception.Message}");
+                    _main.ReportError(UiText.Format("ListRefreshFailed", completion, exception.Message));
                 }
             }
             catch (OperationCanceledException) when (_main.IsCurrentLibraryContext(services, generation))
             {
-                // A retired Library or shutdown cancels the refresh; the committed result still stands.
                 ReportPurgeCompletion(completion, localFilesIncomplete);
             }
             finally
@@ -3803,7 +3573,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         {
             if (_main.IsCurrentLibraryContext(services, generation))
             {
-                _main.Report("永久删除已取消。");
+                _main.Report(UiText.Get("PermanentDeletionCanceled"));
             }
         }
         finally
@@ -3817,7 +3587,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
     }
 
-    /// <summary>Test seam for the post-purge local-file deletion pass.</summary>
     internal Func<IFileAssetGcService, IFileAssetGcService>? FileAssetGcDecorator { get; set; }
 
     private async Task<(string Message, bool Incomplete)> DeleteLocalFilesAfterPurgeAsync(
@@ -3827,14 +3596,14 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         int itemCount,
         CancellationToken token)
     {
-        string purged = $"已永久删除 {itemCount} 个题录";
+        string purged = UiText.Format("PermanentlyDeletedItems", itemCount);
         if (fileAssetIds.Count == 0)
         {
-            return ($"{purged}；没有需要删除的本地文件。", false);
+            return (UiText.Format("NoLocalFilesToDelete", purged), false);
         }
 
         IFileAssetGcService gc = FileAssetGcDecorator?.Invoke(services.FileAssetGc) ?? services.FileAssetGc;
-        _main.Report($"{purged}，正在删除本地文件...");
+        _main.Report(UiText.Format("DeletingLocalFiles", purged));
         try
         {
             FileAssetGcResult result = await Task.Run(async () =>
@@ -3852,12 +3621,12 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         }
         catch (OperationCanceledException)
         {
-            return ($"{purged}；本地文件删除被中断，可能未全部删除。", true);
+            return (UiText.Format("LocalFileDeletionInterruptedSomeFilesMay", purged), true);
         }
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, "item-purge-local-files");
-            return ($"{purged}；本地文件删除失败：{exception.Message}", true);
+            return (UiText.Format("LocalFileDeletionFailed", purged, exception.Message), true);
         }
     }
 
@@ -3866,19 +3635,19 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         IReadOnlyList<FileAssetId> requested,
         FileAssetGcResult result)
     {
-        // Candidates that were neither deleted nor failed are still referenced (shared with another
-        // item or pinned by a snapshot) and were intentionally kept.
         HashSet<FileAssetId> handled = result.Deleted.Concat(result.Failed.Select(failure => failure.FileAssetId))
             .ToHashSet();
         int retained = requested.Distinct().Count(id => !handled.Contains(id));
-        string retainedText = retained > 0 ? $"，{retained} 个共享或快照引用的文件已保留" : "";
+        string retainedText = retained > 0 ? UiText.Format("SharedOrSnapshotLinkedFilesKept", retained) : "";
         if (result.Failed.Count > 0)
         {
-            return ($"{purged}，但 {result.Failed.Count} 个本地文件未能删除{retainedText}：{result.Failed[0].ErrorMessage}",
+            return (
+                UiText.Format("FailedToDeleteLocalFiles", purged, result.Failed.Count, retainedText,
+                    result.Failed[0].ErrorMessage),
                 true);
         }
 
-        return ($"{purged}；已删除 {result.Deleted.Count} 个本地文件{retainedText}。", false);
+        return (UiText.Format("DeletedLocalFiles", purged, result.Deleted.Count, retainedText), false);
     }
 
     private void ReportPurgeCompletion(string message, bool localFilesIncomplete)
@@ -3907,8 +3676,8 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         public void Report(ItemPurgeProgress update)
         {
             string? detail = update.IsCompleted
-                ? string.Create(CultureInfo.InvariantCulture,
-                    $"{update.Phase}: {update.ElapsedMilliseconds:F3} ms; FTS 重建={update.FtsCacheRebuilt}; SQLite={update.SqliteErrorCode}")
+                ? UiText.Format("MsFTSRebuildSQLite", update.Phase, update.ElapsedMilliseconds, update.FtsCacheRebuilt,
+                    update.SqliteErrorCode)
                 : null;
             context.Report(null, null, update.Message, detail);
         }
@@ -3926,7 +3695,7 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
         if (!CanUseLocalLibrary)
         {
             await RunRemoteMutationAsync(async cases => await cases.ItemLifecycle.RestoreItemsAsync(itemIds),
-                "还原题录失败", generation);
+                UiText.Get("FailedToRestoreItems"), generation);
             return;
         }
 
@@ -3939,14 +3708,10 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
 
         if (!result.IsSuccess)
         {
-            _main.ReportError($"还原题录失败：{result.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToRestoreItemsFormat", result.ErrorMessage));
         }
     }
 
-    /// <summary>
-    /// Fire-and-forget FileAsset GC scheduling shared by item purge and document removal:
-    /// both keep the FileAsset records and hand every payload-referenced asset id here.
-    /// </summary>
     internal static void ScheduleFileAssetGc(HostServices services, IReadOnlyList<FileAssetId> fileAssetIds)
     {
 #pragma warning disable CS4014
@@ -3980,12 +3745,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     public async Task ShowRecentItemsAsync()
     {
         await RefreshItemsAsync();
-        _main.Report("正在显示最近项目。");
+        _main.Report(UiText.Get("ShowingRecentItems"));
     }
 
     private async Task SwitchToReadingModeAsync()
     {
-        // ShowLibraryList/ShowPdfWorkspace follow IsReadingMode through the derived-property generator.
         IsReadingMode = true;
         await _main.ShowReadingAsync();
     }
@@ -4018,8 +3782,6 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
             pagingSession.Cancel();
             pagingSession.Dispose();
             _pagingSession.Dispose();
-            // Wake any completion awaiters so they can re-check the detached paging state
-            // instead of waiting for a refresh that disposal already superseded.
             Volatile.Read(ref _refreshCompletion).TrySetResult();
         }
 
@@ -4030,19 +3792,11 @@ public sealed partial class LibraryShellViewModel : ViewModelBase, IAsyncDisposa
     {
         await CancelAndDrainItemPurgeAsync();
         Dispose();
-        // Rx cancellation and latest-wins completion signals do not mean SQLite work that
-        // already reached the thread pool has returned its connection. Drain it before the
-        // host clears its pools or the owning runtime database can be removed.
         await Inspector.DisposeAsync();
         await _operationLifetime.DisposeAsync();
     }
 }
 
-/// <summary>
-/// Privacy-safe snapshot of <see cref="LibraryShellViewModel"/> paging state: generation,
-/// loading flags, row count, and cursor presence/version. Contains no item content or file
-/// system paths, so it can be embedded in bounded-wait diagnostics.
-/// </summary>
 public sealed record LibraryPagingStatus(
     int PagingGeneration,
     bool IsRefreshingItems,
@@ -4062,12 +3816,6 @@ internal sealed record LibraryPageQuery(
     int LibraryGeneration,
     int PagingGeneration);
 
-/// <summary>
-/// One fetched page for the shell. The active scope carries the catalog use case's path-free
-/// items plus the optional device-local file locations resolved for a visible File column; the
-/// trash scope keeps the legacy read-model rows until its own migration slice. Exactly one of
-/// the two row lists is non-null.
-/// </summary>
 internal sealed record LibraryVisiblePage(
     IReadOnlyList<LibraryItemRow>? TrashRows,
     IReadOnlyList<LibraryCatalogItem>? CatalogItems,
@@ -4099,8 +3847,8 @@ internal static class MetadataLookupUiBridge
         Result<Patchouli.Core.Bibliography.MetadataLookup.MetadataLookupOutcome> result =
             await services.MetadataLookup.LookupAndApplyAsync(itemId, identifier, cancellationToken);
         return result.IsFailure
-            ? new MetadataLookupOutcome(false, result.ErrorMessage ?? "元数据获取失败。")
-            : new MetadataLookupOutcome(true, $"已从 {result.Value.Candidate.SourceId} 获取元数据。");
+            ? new MetadataLookupOutcome(false, result.ErrorMessage ?? UiText.Get("MetadataLookupFailedMessage"))
+            : new MetadataLookupOutcome(true, UiText.Format("MetadataFetchedFrom", result.Value.Candidate.SourceId));
     }
 
     public static async Task<MetadataLookupOutcome> LookupBatchAsync(
@@ -4118,15 +3866,14 @@ internal static class MetadataLookupUiBridge
         Action<MetadataLookupProgressInfo> onProgress,
         CancellationToken cancellationToken)
     {
-        // Keep polling independent of the UI while delivering progress on the caller's context,
-        // when one exists. Non-UI consumers are invoked directly.
         SynchronizationContext? progressContext = SynchronizationContext.Current;
         cancellationToken.ThrowIfCancellationRequested();
         Result<MetadataBatchRunStatus> startResult =
             await metadataRuns.StartBatchAsync(itemIds, cancellationToken: cancellationToken);
         if (startResult.IsFailure)
         {
-            return new MetadataLookupOutcome(false, startResult.ErrorMessage ?? "批量元数据获取失败。");
+            return new MetadataLookupOutcome(false,
+                startResult.ErrorMessage ?? UiText.Get("BatchMetadataLookupFailed"));
         }
 
         Guid taskId = startResult.Value.TaskId;
@@ -4144,7 +3891,8 @@ internal static class MetadataLookupUiBridge
                     await metadataRuns.GetAsync(taskId, CancellationToken.None);
                 if (statusResult.IsFailure)
                 {
-                    return new MetadataLookupOutcome(false, statusResult.ErrorMessage ?? "获取元数据任务状态失败。");
+                    return new MetadataLookupOutcome(false,
+                        statusResult.ErrorMessage ?? UiText.Get("FailedToFetchMetadataTaskStatus"));
                 }
 
                 current = statusResult.Value;
@@ -4160,18 +3908,18 @@ internal static class MetadataLookupUiBridge
 
             if (current.State == MetadataRunState.Failed)
             {
-                return new MetadataLookupOutcome(false, current.ErrorMessage ?? "批量元数据获取失败。",
+                return new MetadataLookupOutcome(false, current.ErrorMessage ?? UiText.Get("BatchMetadataLookupFailed"),
                     current.Succeeded, current.Failed);
             }
 
             bool allSucceeded = current.Failed == 0;
-            string message = allSucceeded ? "" : current.ErrorMessage ?? $"{current.Failed} 个题录获取失败。";
+            string message = allSucceeded
+                ? ""
+                : current.ErrorMessage ?? UiText.Format("LookupFailedForItems", current.Failed);
             return new MetadataLookupOutcome(allSucceeded, message, current.Succeeded, current.Failed);
         }
         finally
         {
-            // Once accepted, the Host run belongs to this caller. Cancellation while posting
-            // progress or polling must cancel that run rather than leave it orphaned.
             if (cancellationToken.IsCancellationRequested && current.State == MetadataRunState.Running)
             {
                 await metadataRuns.CancelAsync(taskId, CancellationToken.None);
@@ -4283,8 +4031,6 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(SourceText))]
     public partial string? Publisher { get; set; }
 
-    // The resolver is a method call, so the derived-property generator cannot classify this
-    // getter; PublicationTitle/Publisher notify it through NotifyPropertyChangedFor instead.
     [ExcludeFromDerivedGeneration]
     public string SourceText => ItemSourceTextResolver.Resolve(ItemType, PublicationTitle, Publisher);
 
@@ -4304,8 +4050,6 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
 
     [ObservableProperty] public partial string IndexStatus { get; set; }
 
-    // PageCountDisplay calls ToString(), which the derived-property generator classifies as an
-    // unsafe method call; PageCount notifies it through NotifyPropertyChangedFor instead.
     [ExcludeFromDerivedGeneration] public string PageCountDisplay => PageCount <= 0 ? "-" : PageCount.ToString();
 
     public AsyncCommand RunOcrCommand { get; }
@@ -4314,8 +4058,6 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
 
     [ObservableProperty] public partial string OcrStatus { get; set; }
 
-    // These three read the mutable non-readonly backing field directly, so they stay manual and
-    // are raised by ApplyPrimaryDocumentOcrIndexState.
     [ExcludeFromDerivedGeneration] public string OcrIndexState => _primaryDocumentOcrIndexState.Value;
 
     [ExcludeFromDerivedGeneration] public string OcrIndexStateLabel => _primaryDocumentOcrIndexState.ChineseLabel;
@@ -4327,18 +4069,12 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
     public void ApplyPrimaryDocumentOcrIndexState(PrimaryDocumentOcrIndexState state)
     {
         _primaryDocumentOcrIndexState = state;
-        // OcrStatus notifies through its Toolkit setter; the index-state projections are
-        // excluded from derived generation and stay manual.
         OcrStatus = state.Detail;
         Raise(nameof(OcrIndexState));
         Raise(nameof(OcrIndexStateLabel));
         Raise(nameof(OcrIndexStateDetail));
     }
 
-    /// <summary>
-    /// Replaces every mutable display field from a fresh read-model row while keeping the
-    /// stable ItemId and the collection position, so selection and virtualization survive.
-    /// </summary>
     public void ApplyRow(LibraryItemRow row)
     {
         Title = row.Title;
@@ -4358,11 +4094,6 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
         ApplyPrimaryDocumentOcrIndexState(row.PrimaryDocumentOcrIndexState);
     }
 
-    /// <summary>
-    /// Replaces the domain fields from a path-free catalog row (issue #84). The file columns
-    /// reset to unknown: the catalog page cannot know them, and the device-local lookup is the
-    /// only source allowed to fill them for rows actually displayed or acted on.
-    /// </summary>
     public void ApplyCatalogItem(LibraryCatalogItem item)
     {
         Title = item.Title;
@@ -4382,7 +4113,6 @@ public sealed partial class LibraryItemViewModel : ViewModelBase
         ApplyPrimaryDocumentOcrIndexState(item.PrimaryDocumentOcrIndexState);
     }
 
-    /// <summary>Applies one device-local file location resolved by the Host-owned lookup.</summary>
     public void ApplyLocalFileLocation(string fileName, string sourcePath)
     {
         FileName = fileName;

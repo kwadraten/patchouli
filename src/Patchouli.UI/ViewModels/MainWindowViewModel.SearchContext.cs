@@ -9,8 +9,6 @@ namespace Patchouli.UI.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    // The tab kind whose default was last applied; a repeated ActiveTab raise for the same kind
-    // (rejected navigation confirm, same-kind switch) must not stomp a manual choice.
     private WorkspaceTabKind? _toolbarSearchContextKind;
     private int _toolbarSearchContextSuppressions;
     private Dictionary<string, string>? _toolbarSearchConfiguredModes;
@@ -30,11 +28,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>
-    /// Re-applies the per-kind default whenever the active workspace tab changes, and re-applies
-    /// it immediately when committed settings change the configured defaults themselves.
-    /// Explicit scope choices suspend page awareness until it is enabled again.
-    /// </summary>
     private void WireToolbarSearchContextDefaults()
     {
         Register(Observable
@@ -93,13 +86,6 @@ public sealed partial class MainWindowViewModel
         ToolbarSearchMode = SearchPageAwareness.GetModeOption(_settings.Ui, kind);
     }
 
-    /// <summary>
-    /// Called after every in-memory settings refresh (<see cref="UpdateAppOptionsDeferred"/>,
-    /// <see cref="UpdateAppOptions"/>, <see cref="UpdateAppOptionsAsync"/>, persisted reloads) and
-    /// for committed Ui changes delivered through <see cref="IAppSettingsStore.SettingsCommitted"/>.
-    /// Only an actual <see cref="UiPreferences.SearchPageModes"/> change re-derives the mode, so
-    /// unrelated preference writes keep a manual toolbar choice intact.
-    /// </summary>
     private void RefreshToolbarSearchContextForSettingsChange()
     {
         if (ModeMapsEqual(_toolbarSearchConfiguredModes, _settings.Ui.SearchPageModes))
@@ -118,10 +104,6 @@ public sealed partial class MainWindowViewModel
         ToolbarSearchMode = SearchPageAwareness.GetModeOption(_settings.Ui, kind);
     }
 
-    /// <summary>
-    /// Holds back the per-kind default while a toolbar action opens its own target tab — the mode
-    /// the user picked for this activation must stay in force through the programmatic switch.
-    /// </summary>
     private IDisposable EnterToolbarSearchContextSuppression()
     {
         _toolbarSearchContextSuppressions++;
@@ -152,30 +134,25 @@ public sealed partial class MainWindowViewModel
         return true;
     }
 
-    /// <summary>
-    /// Document-scoped search (全书全文检索): resolves the context item, opens its PDF workspace,
-    /// switches the sidebar to 全书搜索 and runs the query there. The global 全文搜索结果 tab is
-    /// deliberately not opened for document searches.
-    /// </summary>
     private async Task RunToolbarDocumentSearchAsync()
     {
         string query = ToolbarSearchQuery.Trim();
         if (query.Length == 0)
         {
-            Report("请输入搜索词。");
+            Report(UiText.Get("EnterASearchTerm"));
             return;
         }
 
         LibraryItemViewModel? item = await ResolveDocumentSearchItemAsync();
         if (item is null)
         {
-            Report("没有可搜索的文档。");
+            Report(UiText.Get("NoSearchableDocuments"));
             return;
         }
 
         if (string.IsNullOrWhiteSpace(item.DocumentInstanceId))
         {
-            Report("该题录暂无文档。");
+            Report(UiText.Get("ThisItemHasNoDocuments"));
             return;
         }
 
@@ -185,9 +162,6 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        // ShowSearchTabCommand routes through SwitchSidebarTabAsync, so a pending page edit
-        // resolves its save/discard/cancel prompt first. A cancelled guard leaves the sidebar on
-        // its current surface — verify the switch before executing the query.
         await workspace.ShowSearchTabCommand.ExecuteAsync();
         if (!workspace.IsSearchTabActive)
         {
@@ -208,18 +182,13 @@ public sealed partial class MainWindowViewModel
         await ShowReadingAsync(item);
         if (ActiveTab?.Content is not PdfWorkspaceViewModel workspace)
         {
-            Report("无法打开 PDF 工作台执行全书搜索。");
+            Report(UiText.Get("CannotOpenThePDFWorkspaceToSearch"));
             return null;
         }
 
         return workspace;
     }
 
-    /// <summary>
-    /// The item whose document a document-scoped search targets: the loaded item of an active PDF
-    /// workspace, the item an item editor is editing, or the library selection for every other
-    /// context.
-    /// </summary>
     private async Task<LibraryItemViewModel?> ResolveDocumentSearchItemAsync()
     {
         switch (ActiveTab?.Content)

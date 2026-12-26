@@ -52,7 +52,7 @@ public sealed class PdfWorkspaceLayoutTests
         string xaml =
             File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "PdfWorkspacePage.axaml"));
 
-        xaml.Should().Contain("Text=\"空\"");
+        xaml.Should().Contain("Text=\"{loc:Text Empty}\"");
         xaml.Should().Contain("IsVisible=\"{Binding HasNoPreviewBlocks}\"");
         xaml.Should().Contain("IsVisible=\"{Binding HasNoBoundingBoxes}\"");
     }
@@ -112,7 +112,7 @@ public sealed class PdfWorkspaceLayoutTests
             .And.Contain("Classes=\"continuationLink\"")
             .And.Contain("Classes=\"crossPageMark\"")
             .And.Contain("Classes.continuation=\"{Binding IsContinuation}\"")
-            .And.Contain("跳转到接续源框")
+            .And.Contain("{loc:Text GoToSourceBox}")
             .And.Contain("JumpToContinuationSourceCommand");
         codeBehind.Should().Contain("OnCrossPageMarkPressed");
         viewModel.Should().Contain("UpdateContinuationLinksAsync")
@@ -143,7 +143,8 @@ public sealed class PdfWorkspaceLayoutTests
             .And.Contain("_prefetchSubject")
             .And.Contain("_lastNavigationDirection")
             .And.Contain("_renderGeneration")
-            .And.Contain("never change the current page's");
+            .And.Contain("index != current")
+            .And.Contain("cancellationToken.ThrowIfCancellationRequested()");
     }
 
     [Fact]
@@ -298,16 +299,16 @@ public sealed class PdfWorkspaceLayoutTests
             "src", "Patchouli.UI", "Views", "PdfWorkspacePage.axaml.cs"));
 
         workspaceXaml.Should().NotContain("Classes=\"WizardCard\"")
-            .And.NotContain("Text=\"选择接续源框\"")
+            .And.NotContain("Text=\"{loc:Text SelectContinuationSourceBox}\"")
             .And.NotContain("ItemsSource=\"{Binding SplitDraftBoxes}\"");
-        dialogXaml.Should().Contain("Text=\"拆分边界框\"")
+        dialogXaml.Should().Contain("Text=\"{loc:Text SplitBoundingBox}\"")
             .And.Contain("x:Name=\"SplitScrollViewer\"")
             .And.Contain("x:Name=\"SplitDrawingSurface\"")
             .And.Contain("ItemsSource=\"{Binding SplitDraftBoxes}\"")
-            .And.Contain("Text=\"边界框 1\"")
-            .And.Contain("Text=\"边界框 2\"")
-            .And.Contain("Text=\"确认合并内容\"")
-            .And.Contain("Text=\"选择接续源框\"");
+            .And.Contain("Text=\"{loc:Text Box1}\"")
+            .And.Contain("Text=\"{loc:Text Box2}\"")
+            .And.Contain("Text=\"{loc:Text ConfirmMergedContent}\"")
+            .And.Contain("Text=\"{loc:Text SelectContinuationSourceBox}\"");
         codeBehind.Should().Contain("SynchronizeBoxOperationDialog")
             .And.Contain("_boxOperationDialog.Show(owner)");
     }

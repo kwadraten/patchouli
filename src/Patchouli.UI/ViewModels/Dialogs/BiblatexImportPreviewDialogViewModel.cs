@@ -28,7 +28,7 @@ public sealed partial class BiblatexImportPreviewDialogViewModel : ViewModelBase
         bool requireSelection,
         string summary)
     {
-        Title = "BibLaTeX 导入预览";
+        Title = UiText.Get("BibLaTeXImportPreview");
         Summary = summary;
         RequireSelection = requireSelection;
         foreach (BiblatexMappedItem entry in entries)

@@ -33,21 +33,21 @@ public sealed class PurgeConfirmDialogViewModel : ViewModelBase
     public bool HasHiddenPreviewItems => Titles.Count > PreviewLimit || Reports.Count > PreviewLimit;
 
     public string PreviewLimitMessage => HasHiddenPreviewItems
-        ? $"仅预览前 {PreviewLimit} 条；确认将删除完整选择中的全部 {Titles.Count} 个题录。"
+        ? UiText.Format("PreviewingTheFirstOnlyConfirmingDeletesAll", PreviewLimit, Titles.Count)
         : "";
 
-    /// <summary>Whether the purge also deletes the items' unshared local files.</summary>
     public bool DeleteLocalFiles { get; }
 
     public string SummaryMessage => DeleteLocalFiles
-        ? $"以下 {Titles.Count} 个题录及其页面树和全部正文历史将被永久删除。"
-        : $"以下 {Titles.Count} 个题录及其页面树和全部正文历史将被永久删除。原始文件不会删除，内部派生文件另行后台回收。";
+        ? UiText.Format("ConfirmPermanentItemDeletion", Titles.Count)
+        : UiText.Format("TheFollowingItemsTheirPageTreesAndFormat", Titles.Count);
 
     public string LocalFileWarning => DeleteLocalFiles
-        ? "同时删除其未共享的本地文件；云盘中的文件同样被真正删除，而非仅释放空间。被其他题录或快照引用的文件将保留。"
+        ? UiText.Get("AlsoPermanentlyDeleteUnsharedLocalFilesIncluding")
         : "";
 
-    public string ConfirmText => DeleteLocalFiles ? "永久删除并删除文件" : "永久删除";
+    public string ConfirmText =>
+        DeleteLocalFiles ? UiText.Get("DeleteItemsAndFilesPermanently") : UiText.Get("DeletePermanently");
 
     public int TotalSnapshotCount => Reports.Sum(report => report.SnapshotCount);
 
@@ -58,7 +58,8 @@ public sealed class PurgeConfirmDialogViewModel : ViewModelBase
     public bool AnyWorking => Reports.Any(report => report.HasWorking);
 
     public string DependencySummaryMessage =>
-        $"完整选择依赖：{TotalSnapshotCount} 个快照分片引用 | 活动 OCR: {AnyActiveOcr} | OCR 候选: {AnyOcrCandidates} | 工作版本: {AnyWorking}";
+        UiText.Format("SelectionDependenciesSnapshotShardReferencesActiveOCR", TotalSnapshotCount, AnyActiveOcr,
+            AnyOcrCandidates, AnyWorking);
 
     private bool _isDetailsVisible;
 
@@ -76,7 +77,7 @@ public sealed class PurgeConfirmDialogViewModel : ViewModelBase
         }
     }
 
-    public string DetailsToggleText => IsDetailsVisible ? "隐藏详细信息" : "显示详细信息";
+    public string DetailsToggleText => IsDetailsVisible ? UiText.Get("HideDetails") : UiText.Get("ShowDetails");
 
     public AsyncCommand ToggleDetailsCommand { get; }
 

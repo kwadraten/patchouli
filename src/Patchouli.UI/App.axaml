@@ -1,6 +1,7 @@
 <Application
   x:Class="Patchouli.UI.App"
   xmlns="https://github.com/avaloniaui"
+  xmlns:loc="using:Patchouli.UI.Localization"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:converters="using:Patchouli.UI.Converters">
   <Application.Styles>
@@ -38,9 +39,9 @@
                 Clicked="OnTrayIconClicked">
         <TrayIcon.Menu>
           <NativeMenu>
-            <NativeMenuItem Header="打开 Patchouli.NET" Click="OnOpenFromTrayClick" />
+            <NativeMenuItem Header="{loc:Text OpenPatchouliNET}" Click="OnOpenFromTrayClick" />
             <NativeMenuItemSeparator />
-            <NativeMenuItem Header="退出" Click="OnExitFromTrayClick" />
+            <NativeMenuItem Header="{loc:Text Quit}" Click="OnExitFromTrayClick" />
           </NativeMenu>
         </TrayIcon.Menu>
       </TrayIcon>

@@ -54,8 +54,8 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             ExclusionPatternsText = draft.ExclusionPatternsText;
             _isSyncing = false;
             ValidationState = SettingsValidationState.Invalid;
-            LastError = "请补全有效的排除规则。";
-            Status = "已恢复草稿，请补全有效的排除规则。";
+            LastError = UiText.Get("CompleteTheExclusionRules");
+            Status = UiText.Get("DraftRestoredCompleteTheExclusionRules");
         }
 
         await LoadFileSearchRootsAsync();
@@ -79,7 +79,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
 
         if (roots.IsFailure)
         {
-            SetStatus(roots.ErrorMessage ?? "无法读取文件搜索根。");
+            SetStatus(roots.ErrorMessage ?? UiText.Get("CannotReadFileSearchRoots"));
             return;
         }
 
@@ -147,7 +147,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         SaveState = SettingsSaveState.Clean;
-        SetStatus("已放弃更改");
+        SetStatus(UiText.Get("ChangesDiscarded"));
         return Task.CompletedTask;
     }
 
@@ -156,7 +156,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         long revision = _editRevision;
         LibraryDraft draft = new(ExclusionPatternsText);
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
         string[] patterns = draft.ExclusionPatternsText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries |
                                                                             StringSplitOptions.TrimEntries);
         if (!MainWindowViewModel.TryValidateDeviceExclusionPatterns(patterns, out string? error))
@@ -165,7 +165,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             _isDirty = revision != _editRevision;
             SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
             ValidationState = SettingsValidationState.Invalid;
-            SetStatus($"已保存草稿，请补全排除规则：{error}");
+            SetStatus(UiText.Format("DraftSavedCompleteExclusionRules", error));
             LastError = error;
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
@@ -181,13 +181,13 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             LastError = null;
             SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
             ValidationState = SettingsValidationState.Valid;
-            SetStatus("已保存");
+            SetStatus(UiText.Get("Saved"));
         }
         else
         {
             LastError = saved.ErrorMessage;
             SaveState = SettingsSaveState.Failed;
-            SetStatus($"保存失败：{saved.ErrorMessage}");
+            SetStatus(UiText.Format("SaveFailed", saved.ErrorMessage));
         }
 
         Raise(nameof(IsDirty));
@@ -211,7 +211,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
     }
 
     private async Task AddFileSearchRootAsync()
@@ -221,7 +221,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
             return;
         }
 
-        SetStatus("正在登记并扫描文件搜索根...");
+        SetStatus(UiText.Get("RegisteringAndScanningFileSearchRoot"));
         try
         {
             IDeviceLibrarySearchRoots searchRoots = await _main.DeviceLibrarySearchRootsAsync();
@@ -232,7 +232,7 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
                 (added.IsSuccess ? "registered" : $"{added.ErrorCode}: {added.ErrorMessage}"));
             if (added.IsFailure && added.ErrorCode != AppErrorCodes.InvalidState)
             {
-                SetStatus(added.ErrorMessage ?? "文件搜索根登记失败。");
+                SetStatus(added.ErrorMessage ?? UiText.Get("FileSearchRootRegistrationFailed"));
                 return;
             }
 
@@ -241,25 +241,28 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
 
             await LoadFileSearchRootsAsync();
             await _main.RefreshSidebarPathsAsync();
-            await _main.RescanDeviceFileSearchRootsAsync("文件搜索根已登记，重新扫描完成。",
+            await _main.RescanDeviceFileSearchRootsAsync(UiText.Get("SearchRootRegisteredAndRescanComplete"),
                 "add-root");
-            SetStatus(added.IsSuccess ? "文件搜索根已登记，扫描结果已记录。" : "文件搜索根已存在，已刷新状态。");
+            SetStatus(added.IsSuccess
+                ? UiText.Get("SearchRootRegisteredAndScanResultsRecorded")
+                : UiText.Get("SearchRootExistsStatusRefreshed"));
         }
         catch (Exception ex)
         {
-            SetStatus($"保存失败：{ex.Message}");
+            SetStatus(UiText.Format("SaveFailed", ex.Message));
         }
     }
 
     private async Task RescanFileSearchRootsAsync()
     {
         Result<DeviceFileSearchRootRescanSummary> result =
-            await _main.RescanDeviceFileSearchRootsAsync("手动重新扫描完成。");
+            await _main.RescanDeviceFileSearchRootsAsync(UiText.Get("ManualRescanComplete"));
         if (result.IsSuccess)
         {
             await LoadFileSearchRootsAsync();
             SetStatus(
-                $"手动重新扫描完成：新增 {result.Value.ImportedPdfCount} 个，已存在 {result.Value.SkippedKnownPdfCount} 个，失败 {result.Value.FailedPdfCount} 个。");
+                UiText.Format("RescanCompleteAddedExistingFailed", result.Value.ImportedPdfCount,
+                    result.Value.SkippedKnownPdfCount, result.Value.FailedPdfCount));
         }
     }
 
@@ -267,9 +270,9 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
     {
         ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "移除搜索目录",
-                $"将停止跟踪目录：\n{rootPath}\n\n已导入的文献不受影响。",
-                "移除",
+                UiText.Get("RemoveSearchDirectory"),
+                UiText.Format("StopTrackingThisFolderImportedItemsWill", rootPath),
+                UiText.Get("Remove"),
                 confirmDanger: true));
         if (choice != ConfirmDialogResult.Confirm)
         {
@@ -280,20 +283,15 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         Result deleted = await searchRoots.DeleteAsync(rootId);
         if (deleted.IsFailure)
         {
-            SetStatus(deleted.ErrorMessage ?? "文件搜索根删除失败。");
+            SetStatus(deleted.ErrorMessage ?? UiText.Get("FailedToRemoveFileSearchRoot"));
             return;
         }
 
         await LoadFileSearchRootsAsync();
         await _main.RefreshSidebarPathsAsync();
-        SetStatus($"已删除文件搜索根：{rootPath}");
+        SetStatus(UiText.Format("RemovedFileSearchRoot", rootPath));
     }
 
-    /// <summary>
-    /// Issue #11: moves a search root up or down in the stable order and persists the
-    /// new order via <c>SetSearchRootOrderAsync</c>. The first root is the move target
-    /// for "move to first file search root" import behavior, so the order has a UI echo.
-    /// </summary>
     internal async Task MoveFileSearchRootAsync(FileSearchRootId rootId, int direction)
     {
         int index = -1;
@@ -318,12 +316,12 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         Result reordered = await searchRoots.SetOrderAsync(orderedIds);
         if (reordered.IsFailure)
         {
-            SetStatus(reordered.ErrorMessage ?? "文件搜索根排序保存失败。");
+            SetStatus(reordered.ErrorMessage ?? UiText.Get("FailedToSaveSearchRootOrder"));
             return;
         }
 
         await LoadFileSearchRootsAsync();
-        SetStatus("文件搜索根顺序已更新：第一个目录是“移动到第一个文件搜索根”导入的目标。");
+        SetStatus(UiText.Get("SearchRootOrderChanged"));
     }
 }
 

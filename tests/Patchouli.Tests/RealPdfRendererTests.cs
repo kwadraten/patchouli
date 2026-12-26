@@ -166,7 +166,7 @@ public sealed class RealPdfRendererTests
     public void Product_shell_uses_literature_manager_preview_not_full_pdf_viewer()
     {
         File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "PdfWorkspacePage.axaml"))
-            .Should().Contain("工作台预览");
+            .Should().Contain("{loc:Text WorkspacePreview}");
     }
 
     [Fact]

@@ -2,11 +2,6 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Dialogs;
 
-/// <summary>
-/// Read-only confirmation surface for writing a generated Patchouli MCP connection file. It shows the
-/// exact content that will be written (including comments when the format supports them) and the
-/// permission/revocation notes. Closing the dialog without confirming returns false.
-/// </summary>
 public sealed class AgentMcpConfigDialogViewModel : ViewModelBase
 {
     public AgentMcpConfigDialogViewModel(
@@ -16,7 +11,7 @@ public sealed class AgentMcpConfigDialogViewModel : ViewModelBase
         IReadOnlyList<string> permissionNotes,
         string environmentNote)
     {
-        Title = $"写入 Patchouli MCP 配置 — {agentName}";
+        Title = UiText.Format("WritePatchouliMCPConfigurationFormat", agentName);
         FileName = fileName;
         Preview = preview;
         PermissionNotes = permissionNotes;

@@ -1,5 +1,6 @@
 <Window x:Class="Patchouli.UI.MainWindow"
         xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:Patchouli.UI.Views"
         xmlns:local="using:Patchouli.UI.ViewModels"
@@ -23,7 +24,6 @@
       <views:PdfWorkspacePage />
     </DataTemplate>
     <DataTemplate DataType="{x:Type editor:ItemEditorViewModel}">
-      <!-- DataType="{x:Type local:ItemEditorViewModel}" -->
       <views:ItemEditorPage />
     </DataTemplate>
     <DataTemplate DataType="{x:Type settings:SettingsViewModel}">
@@ -41,7 +41,6 @@
     <DataTemplate DataType="{x:Type agents:AgentWorkspaceViewModel}">
       <views:AgentWorkspacePage />
     </DataTemplate>
-    <!-- About tab content is AboutViewModel -->
     <DataTemplate DataType="{x:Type local:AboutViewModel}">
       <views:AboutPage />
     </DataTemplate>
@@ -92,30 +91,37 @@
             BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto" Margin="12,0">
         <Menu x:Name="MainMenu" Classes="toolbar" VerticalAlignment="Center" Background="Transparent">
-          <MenuItem Header="书库">
-            <MenuItem Header="打开其他书库…" Command="{Binding OpenOtherLibraryCommand}" />
-            <MenuItem Header="连接远程书库…" Command="{Binding OpenRemoteLibraryCommand}" />
-            <MenuItem Header="任务队列" Command="{Binding OpenOcrQueueCommand}" />
+          <MenuItem Header="{loc:Text Library}">
+            <MenuItem Header="{loc:Text OpenAnotherLibrary}" Command="{Binding OpenOtherLibraryCommand}" />
+            <MenuItem Header="{loc:Text ConnectToRemoteLibrary}" Command="{Binding OpenRemoteLibraryCommand}" />
+            <MenuItem Header="{loc:Text TaskQueue}" Command="{Binding OpenOcrQueueCommand}" />
             <Separator />
-            <MenuItem Header="侧边栏">
-              <MenuItem Header="左侧边栏" ToggleType="CheckBox"
+            <MenuItem Header="{loc:Text Sidebars}">
+              <MenuItem Header="{loc:Text LeftSidebar}" ToggleType="CheckBox"
                         IsChecked="{Binding ShowLibraryLeftSidebarPreference, Mode=TwoWay}" />
-              <MenuItem Header="右侧边栏" ToggleType="CheckBox"
+              <MenuItem Header="{loc:Text RightSidebar}" ToggleType="CheckBox"
                         IsChecked="{Binding ShowLibraryRightSidebarPreference, Mode=TwoWay}" />
             </MenuItem>
-            <MenuItem Header="书库列">
-              <MenuItem Header="题录类型" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowItemTypeColumn, Mode=TwoWay}" />
-              <MenuItem Header="年份" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowYearColumn, Mode=TwoWay}" />
-              <MenuItem Header="作者" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowAuthorColumn, Mode=TwoWay}" />
-              <MenuItem Header="标题" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowTitleColumn, Mode=TwoWay}" />
-              <MenuItem Header="来源" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowSourceColumn, Mode=TwoWay}" />
-              <MenuItem Header="OCR/索引状态" ToggleType="CheckBox"
+            <MenuItem Header="{loc:Text LibraryColumns}">
+              <MenuItem Header="{loc:Text ItemType}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowItemTypeColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text Year}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowYearColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text Author}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowAuthorColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text Title}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowTitleColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text Source}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowSourceColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text OCRIndexStatus}" ToggleType="CheckBox"
                         IsChecked="{Binding Shell.ShowStatusColumn, Mode=TwoWay}" />
-              <MenuItem Header="页数" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowPagesColumn, Mode=TwoWay}" />
-              <MenuItem Header="关联文件" ToggleType="CheckBox" IsChecked="{Binding Shell.ShowFileColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text Pages}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowPagesColumn, Mode=TwoWay}" />
+              <MenuItem Header="{loc:Text LinkedFiles}" ToggleType="CheckBox"
+                        IsChecked="{Binding Shell.ShowFileColumn, Mode=TwoWay}" />
             </MenuItem>
           </MenuItem>
-          <MenuItem Header="同步" IsEnabled="{Binding !IsRemoteSession}">
+          <MenuItem Header="{loc:Text Sync}" IsEnabled="{Binding !IsRemoteSession}">
             <MenuItem Header="{Binding CheckSyncStateDescriptor.Label}" Command="{Binding CheckSyncStateDescriptor}"
                       ToolTip.Tip="{Binding CheckSyncStateDescriptor.DisabledReason}" />
             <MenuItem Header="{Binding PublishSnapshotDescriptor.Label}" Command="{Binding PublishSnapshotDescriptor}"
@@ -129,31 +135,31 @@
                       Command="{Binding OpenSnapshotPackageDescriptor}"
                       ToolTip.Tip="{Binding OpenSnapshotPackageDescriptor.DisabledReason}" />
           </MenuItem>
-          <MenuItem Header="题录"
+          <MenuItem Header="{loc:Text Item}"
                     DataContext="{Binding $parent[Window].((local:MainWindowViewModel)DataContext).Shell, FallbackValue={x:Null}}"
                     x:DataType="local:LibraryShellViewModel">
-            <MenuItem Header="新建题录" Command="{Binding CreateItemMenuCommand}" />
-            <MenuItem Header="编辑元数据" Command="{Binding EditSelectedItemCommand}"
+            <MenuItem Header="{loc:Text NewItem}" Command="{Binding CreateItemMenuCommand}" />
+            <MenuItem Header="{loc:Text EditMetadata}" Command="{Binding EditSelectedItemCommand}"
                       IsEnabled="{Binding IsSingleSelectionOrNone}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="合并题录" Command="{Binding MergeSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text MergeItems}" Command="{Binding MergeSelectedItemsCommand}"
                       IsEnabled="{Binding CanMergeSelectedItems}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="检测重复题录"
+            <MenuItem Header="{loc:Text FindDuplicates}"
                       Command="{Binding DetectDuplicatesCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="获取所选题录元数据"
+            <MenuItem Header="{loc:Text FetchMetadataForSelectedItems}"
                       Command="{Binding LookupMetadataBatchCommand}"
                       IsEnabled="{Binding HasBatchSelection}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="取消批量获取元数据"
+            <MenuItem Header="{loc:Text CancelBatchMetadataLookup}"
                       Command="{Binding CancelMetadataBatchCommand}"
                       IsVisible="{Binding IsMetadataBatchBusy}" />
-            <MenuItem Header="打开文档" Command="{Binding ShowReadingCommand}"
+            <MenuItem Header="{loc:Text OpenDocument}" Command="{Binding ShowReadingCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}"
+            <MenuItem Header="{loc:Text RunOCR}" Command="{Binding RunSelectedItemOcrCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="添加到集合" IsVisible="{Binding Sidebar.IsActiveSelected}"
+            <MenuItem Header="{loc:Text AddToCollection}" IsVisible="{Binding Sidebar.IsActiveSelected}"
                       IsEnabled="{Binding HasCollections}"
                       ItemsSource="{Binding CollectionContextItems}"
                       x:CompileBindings="False">
@@ -170,20 +176,21 @@
                 </Style>
               </MenuItem.Styles>
             </MenuItem>
-            <MenuItem Header="从当前集合移除"
+            <MenuItem Header="{loc:Text RemoveFromCurrentCollection}"
                       Command="{Binding RemoveSelectedItemsFromCurrentCollectionCommand}"
                       IsVisible="{Binding HasSelectedCollectionFilter}" />
             <MenuItem Header="{Binding CopyCslBibliographyDescriptor.Label}"
                       Command="{Binding CopyCslBibliographyDescriptor}"
                       ToolTip.Tip="{Binding CopyCslBibliographyDescriptor.DisabledReason}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="删除" Command="{Binding DeleteSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text Delete}" Command="{Binding DeleteSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="还原" Command="{Binding RestoreSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text Restore}" Command="{Binding RestoreSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
-            <MenuItem Header="永久删除" Command="{Binding PurgeSelectedItemsCommand}"
+            <MenuItem Header="{loc:Text DeletePermanently}" Command="{Binding PurgeSelectedItemsCommand}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
-            <MenuItem Header="永久删除（含本地文件）" Command="{Binding PurgeSelectedItemsWithLocalFilesCommand}"
+            <MenuItem Header="{loc:Text DeletePermanentlyWithLocalFiles}"
+                      Command="{Binding PurgeSelectedItemsWithLocalFilesCommand}"
                       IsEnabled="{Binding CanUseLocalLibrary}"
                       IsVisible="{Binding Sidebar.IsTrashSelected}" />
             <Separator />
@@ -193,11 +200,11 @@
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
             <MenuItem Header="{Binding CopyBiblatexDescriptor.Label}" Command="{Binding CopyBiblatexDescriptor}"
                       IsVisible="{Binding Sidebar.IsActiveSelected}" />
-            <MenuItem Header="管理 CSL 样式" Command="{Binding OpenCslStyleManagerCommand}"
+            <MenuItem Header="{loc:Text ManageCSLStyles}" Command="{Binding OpenCslStyleManagerCommand}"
                       IsEnabled="{Binding CanUseLocalLibrary}" />
           </MenuItem>
-          <MenuItem Header="文献加工" IsSubMenuOpen="{Binding IsOcrMenuOpen, Mode=OneWayToSource}">
-            <MenuItem Header="运行 OCR" Command="{Binding RunSelectedItemOcrCommand}">
+          <MenuItem Header="{loc:Text DocumentProcessing}" IsSubMenuOpen="{Binding IsOcrMenuOpen, Mode=OneWayToSource}">
+            <MenuItem Header="{loc:Text RunOCR}" Command="{Binding RunSelectedItemOcrCommand}">
               <MenuItem.IsVisible>
                 <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
                   <Binding Path="Shell.CanModifyLibraryItems" />
@@ -205,10 +212,10 @@
                 </MultiBinding>
               </MenuItem.IsVisible>
             </MenuItem>
-            <MenuItem Header="快速补全 OCR" Command="{Binding Shell.QuickFillOcrCommand}"
+            <MenuItem Header="{loc:Text CompleteMissingOCR}" Command="{Binding Shell.QuickFillOcrCommand}"
                       IsVisible="{Binding Shell.CanModifyLibraryItems}" />
-            <MenuItem Header="选择 OCR 预设">
-              <MenuItem Header="文档级" Classes="ocrPresetScope"
+            <MenuItem Header="{loc:Text SelectOCRPreset}">
+              <MenuItem Header="{loc:Text Document}" Classes="ocrPresetScope"
                         ItemsSource="{Binding DocumentOcrPresetMenuEntries}"
                         x:CompileBindings="False">
                 <MenuItem.ItemTemplate>
@@ -225,7 +232,7 @@
                   </Style>
                 </MenuItem.Styles>
               </MenuItem>
-              <MenuItem Header="页面级" Classes="ocrPresetScope"
+              <MenuItem Header="{loc:Text Page}" Classes="ocrPresetScope"
                         ItemsSource="{Binding PageOcrPresetMenuEntries}"
                         x:CompileBindings="False">
                 <MenuItem.ItemTemplate>
@@ -242,7 +249,7 @@
                   </Style>
                 </MenuItem.Styles>
               </MenuItem>
-              <MenuItem Header="区域级" Classes="ocrPresetScope"
+              <MenuItem Header="{loc:Text Region}" Classes="ocrPresetScope"
                         ItemsSource="{Binding RegionOcrPresetMenuEntries}"
                         x:CompileBindings="False">
                 <MenuItem.ItemTemplate>
@@ -261,8 +268,8 @@
               </MenuItem>
             </MenuItem>
             <Separator />
-            <MenuItem Header="全文翻译" Command="{Binding StartFullTranslationCommand}"
-                      ToolTip.Tip="翻译当前所选题录主文档的全部页面">
+            <MenuItem Header="{loc:Text TranslateFullText}" Command="{Binding StartFullTranslationCommand}"
+                      ToolTip.Tip="{loc:Text TranslateAllPagesOfTheSelectedItem}">
               <MenuItem.IsVisible>
                 <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
                   <Binding Path="Shell.IsSearchSelectionActive" />
@@ -270,7 +277,7 @@
                 </MultiBinding>
               </MenuItem.IsVisible>
             </MenuItem>
-            <MenuItem Header="切换翻译引擎" Classes="translationEngine"
+            <MenuItem Header="{loc:Text SwitchTranslationEngine}" Classes="translationEngine"
                       IsVisible="{Binding !IsRemoteSession}"
                       ItemsSource="{Binding TranslationEngineMenuEntries}"
                       x:CompileBindings="False">
@@ -289,11 +296,11 @@
               </MenuItem.Styles>
             </MenuItem>
             <Separator />
-            <MenuItem Header="文献加工设置" Command="{Binding OpenProcessingSettingsCommand}"
+            <MenuItem Header="{loc:Text DocumentProcessingSettings}" Command="{Binding OpenProcessingSettingsCommand}"
                       IsEnabled="{Binding !IsRemoteSession}" />
           </MenuItem>
-          <MenuItem Header="搜索" IsEnabled="{Binding IsSearchEnabled}">
-            <MenuItem Header="执行搜索" Command="{Binding RunToolbarSearchCommand}" />
+          <MenuItem Header="{loc:Text Search}" IsEnabled="{Binding IsSearchEnabled}">
+            <MenuItem Header="{loc:Text RunSearch}" Command="{Binding RunToolbarSearchCommand}" />
             <MenuItem Header="{Binding ToolbarSearchModeOptions[0].Label}" ToggleType="Radio"
                       GroupName="MainSearchMode" IsChecked="{Binding IsToolbarBibliographicSearch, Mode=OneWay}"
                       Command="{Binding SelectToolbarSearchModeCommand}"
@@ -303,21 +310,21 @@
                       Command="{Binding SelectToolbarSearchModeCommand}"
                       CommandParameter="{Binding ToolbarSearchModeOptions[1]}" />
             <Separator />
-            <MenuItem Header="启用查询重写" ToggleType="CheckBox"
+            <MenuItem Header="{loc:Text EnableQueryRewriting}" ToggleType="CheckBox"
                       IsChecked="{Binding QueryRewriteEnabled, Mode=TwoWay}"
                       IsEnabled="{Binding HasOpenRuntimeDatabase}" />
-            <MenuItem Header="搜索重写设置…" Command="{Binding OpenSearchRewriteSettingsCommand}"
+            <MenuItem Header="{loc:Text QueryRewriteSettings}" Command="{Binding OpenSearchRewriteSettingsCommand}"
                       IsEnabled="{Binding !IsRemoteSession}" />
             <Separator />
-            <MenuItem Header="重建 FTS 索引" Command="{Binding RebuildSearchIndexCommand}" />
+            <MenuItem Header="{loc:Text RebuildFullTextIndex}" Command="{Binding RebuildSearchIndexCommand}" />
           </MenuItem>
-          <MenuItem Header="AI集成">
+          <MenuItem Header="{loc:Text AIIntegration}">
             <MenuItem Header="{Binding ToggleMcpServerLabel}" Command="{Binding ToggleMcpServerCommand}" />
-            <MenuItem Header="AI集成设置" Command="{Binding OpenMcpSettingsCommand}" />
+            <MenuItem Header="{loc:Text AIIntegrationSettings}" Command="{Binding OpenMcpSettingsCommand}" />
             <Separator />
-            <MenuItem Header="Agent 集成" Command="{Binding OpenAgentTabCommand}" />
+            <MenuItem Header="{loc:Text AgentIntegration}" Command="{Binding OpenAgentTabCommand}" />
           </MenuItem>
-          <MenuItem Header="扩展功能" SubmenuOpened="OnExtensionMenuOpened" Classes="extensionMenu"
+          <MenuItem Header="{loc:Text Extensions}" SubmenuOpened="OnExtensionMenuOpened" Classes="extensionMenu"
                     ItemsSource="{Binding ExtensionMenuEntries}" x:CompileBindings="False">
             <MenuItem.ItemTemplate>
               <DataTemplate x:DataType="local:ExtensionMenuEntryViewModel">
@@ -330,11 +337,11 @@
               </Style>
             </MenuItem.Styles>
           </MenuItem>
-          <MenuItem Header="设置">
-            <MenuItem Header="全局设置" Command="{Binding OpenSettingsCommand}" />
-            <MenuItem Header="检查更新" Command="{Binding CheckForUpdatesCommand}" />
-            <MenuItem Header="更新日志" Command="{Binding ShowChangelogCommand}" />
-            <MenuItem Header="关于" Command="{Binding ShowAboutCommand}" />
+          <MenuItem Header="{loc:Text Settings}">
+            <MenuItem Header="{loc:Text GeneralSettings}" Command="{Binding OpenSettingsCommand}" />
+            <MenuItem Header="{loc:Text CheckForUpdates}" Command="{Binding CheckForUpdatesCommand}" />
+            <MenuItem Header="{loc:Text Changelog}" Command="{Binding ShowChangelogCommand}" />
+            <MenuItem Header="{loc:Text About}" Command="{Binding ShowAboutCommand}" />
           </MenuItem>
         </Menu>
         <StackPanel x:Name="ToolbarSearchPanel" Grid.Column="1" Orientation="Horizontal"
@@ -371,7 +378,7 @@
                         Command="{Binding SelectToolbarSearchModeCommand}"
                         CommandParameter="{Binding ToolbarSearchModeOptions[3]}" />
               <Separator />
-              <MenuItem x:Name="ToolbarPageAwareMenuItem" Header="页面感知" ToggleType="CheckBox"
+              <MenuItem x:Name="ToolbarPageAwareMenuItem" Header="{loc:Text PageAwareness}" ToggleType="CheckBox"
                         IsChecked="{Binding IsToolbarSearchPageAware, Mode=TwoWay}" />
             </MenuItem>
           </Menu>
@@ -380,7 +387,7 @@
           <TextBox x:Name="ToolbarSearchTextBox" Width="220" Height="24" FontSize="12" CornerRadius="0"
                    BorderThickness="0"
                    Background="Transparent"
-                   PlaceholderText="搜索"
+                   PlaceholderText="{loc:Text Search}"
                    IsEnabled="{Binding IsSearchEnabled}" Text="{Binding ToolbarSearchQuery}"
                    VerticalContentAlignment="Center" KeyDown="OnToolbarSearchKeyDown">
             <TextBox.InnerLeftContent>
@@ -390,14 +397,14 @@
           </TextBox>
           <Button Command="{Binding RunToolbarSearchCommand}" Height="24" Width="28"
                   IsEnabled="{Binding IsSearchEnabled}"
-                  ToolTip.Tip="搜索" Background="Transparent" BorderThickness="0" Padding="0"
+                  ToolTip.Tip="{loc:Text Search}" Background="Transparent" BorderThickness="0" Padding="0"
                   HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
             <lucide:Lucide Icon="Search" Width="13" Height="13" StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
           </Button>
           <ToggleButton x:Name="ToolbarSearchFilterButton" Height="24" Width="28"
                         IsChecked="{Binding IsToolbarSearchFilterOpen, Mode=TwoWay}"
                         IsVisible="{Binding !IsToolbarDocumentFullTextSearch}" IsEnabled="{Binding IsSearchEnabled}"
-                        ToolTip.Tip="筛选条件" AutomationProperties.Name="筛选条件"
+                        ToolTip.Tip="{loc:Text Filters}" AutomationProperties.Name="{loc:Text Filters}"
                         Classes.hasActiveFilters="{Binding SearchFilters.HasActiveFilters}"
                         Background="Transparent" Padding="0"
                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
@@ -420,8 +427,8 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="local:SearchFilterRowViewModel">
                           <Grid ColumnDefinitions="30,120,*" ColumnSpacing="6" Margin="0,0,0,6">
-                            <Button Command="{Binding RemoveCommand}" ToolTip.Tip="删除筛选条件"
-                                    AutomationProperties.Name="删除筛选条件" Width="30" Height="30"
+                            <Button Command="{Binding RemoveCommand}" ToolTip.Tip="{loc:Text RemoveFilter}"
+                                    AutomationProperties.Name="{loc:Text RemoveFilter}" Width="30" Height="30"
                                     Background="Transparent" BorderThickness="0" Padding="0"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                               <lucide:Lucide Icon="Trash2" Width="13" Height="13"
@@ -429,7 +436,7 @@
                             </Button>
                             <ComboBox Grid.Column="1" ItemsSource="{x:Static local:SearchFilterKeyOption.All}"
                                       SelectedItem="{Binding Key}" FontSize="12" MinHeight="30"
-                                      HorizontalAlignment="Stretch" AutomationProperties.Name="筛选字段"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="{loc:Text FilterField}"
                                       IsVisible="{Binding !IsReadOnly}">
                               <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="local:SearchFilterKeyOption">
@@ -467,7 +474,7 @@
                   <StackPanel Orientation="Horizontal" Spacing="5">
                     <lucide:Lucide Icon="Plus" Width="12" Height="12" VerticalAlignment="Center"
                                    StrokeBrush="{DynamicResource OnSurfaceBrush}" />
-                    <TextBlock Text="添加筛选条件" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Text AddFilter}" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
               </Grid>
@@ -494,7 +501,7 @@
                 </ListBox>
                 <TextBlock Text="{Binding SettingsSearchStatus}" Classes="SettingsStatus"
                            IsVisible="{Binding SettingsSearchStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <TextBlock Text="↑↓ 选择 · Enter 打开 · Esc 关闭" FontSize="11"
+                <TextBlock Text="{loc:Text SelectEnterOpenEscClose}" FontSize="11"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}" />
               </StackPanel>
             </Border>
@@ -535,7 +542,7 @@
       <Grid ColumnDefinitions="Auto,*,Auto">
         <Button Grid.Column="0" Classes="statusBar" Command="{Binding OpenOcrQueueCommand}"
                 Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center"
-                AutomationProperties.Name="打开任务队列">
+                AutomationProperties.Name="{loc:Text OpenTaskQueue}">
           <controls:CatStatusIndicator x:Name="CatIndicator"
                                        IsBusy="{Binding IsActivityBusy}"
                                        ActivitySummary="{Binding ActivitySummary}"
@@ -577,7 +584,7 @@
               <Border Width="260" Padding="16">
                 <StackPanel Spacing="12">
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="状态" FontSize="13" Foreground="#999999" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Text Status}" FontSize="13" Foreground="#999999" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <Ellipse Width="8" Height="8" Fill="{Binding McpStatusBrush}" VerticalAlignment="Center" />
                       <TextBlock Text="{Binding McpStatusText}" FontSize="13" Foreground="#FFFFFF"
@@ -585,7 +592,7 @@
                     </StackPanel>
                   </Grid>
                   <StackPanel Spacing="4">
-                    <TextBlock Text="服务地址" FontSize="13" Foreground="#999999" />
+                    <TextBlock Text="{loc:Text ServiceAddress}" FontSize="13" Foreground="#999999" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                       <TextBox Text="{Binding McpEndpoint}" IsReadOnly="True" Background="#1E1E1E" Foreground="#FFFFFF"
                                BorderBrush="#444444" Height="26" FontSize="12" VerticalContentAlignment="Center">
@@ -601,14 +608,14 @@
                         </TextBox.Styles>
                       </TextBox>
                       <Button Grid.Column="1" Classes="mcpPopupAction" Width="26" Height="26" Padding="0"
-                              ToolTip.Tip="复制服务地址"
+                              ToolTip.Tip="{loc:Text CopyServiceAddress}"
                               Click="OnCopyMcpAddressClick">
                         <lucide:Lucide Icon="Copy" Width="12" Height="12" StrokeBrush="#FFFFFF" />
                       </Button>
                     </Grid>
                   </StackPanel>
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="详情" FontSize="13" Foreground="#999999" />
+                    <TextBlock Text="{loc:Text Details}" FontSize="13" Foreground="#999999" />
                     <TextBlock Grid.Column="1" Text="{Binding McpStatusDetail}" FontSize="13" Foreground="#FFFFFF"
                                FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="150" />
                   </Grid>

@@ -53,20 +53,18 @@ public class AboutViewModel : ViewModelBase
             }
             else
             {
-                LicenseText = "错误：未找到内嵌许可证资源。";
+                LicenseText = UiText.Get("ErrorEmbeddedLicenseMissing");
             }
         }
         catch (Exception ex)
         {
-            LicenseText = "加载许可证失败：" + ex.Message;
+            LicenseText = UiText.Get("FailedToLoadLicense") + ex.Message;
         }
 
         RelayCommand openUrlCommand = new(url =>
         {
             if (url is string s && !string.IsNullOrWhiteSpace(s))
             {
-                // Issue #21: third-party links go through the shared navigator, so the user
-                // confirms the actual target address before the system launcher opens it.
                 _links.NavigateAsync(s).Observe(nameof(AboutViewModel), "open-third-party-link");
             }
         });
@@ -113,7 +111,7 @@ public class AboutViewModel : ViewModelBase
                 openUrlCommand),
             new("typst/biblatex", "MIT / Apache-2.0", "https://github.com/typst/biblatex",
                 openUrlCommand),
-            new("NDL古典籍OCR-Lite", "CC-BY-4.0", "https://github.com/ndl-lab/ndlkotenocr-lite",
+            new(UiText.Get("NDLKotenOCRLite"), "CC-BY-4.0", "https://github.com/ndl-lab/ndlkotenocr-lite",
                 openUrlCommand),
             new("NDLOCR-Lite", "CC-BY-4.0", "https://github.com/ndl-lab/ndlocr-lite",
                 openUrlCommand),

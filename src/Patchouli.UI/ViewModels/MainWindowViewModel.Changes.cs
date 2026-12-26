@@ -18,7 +18,9 @@ public sealed partial class MainWindowViewModel
     private Task? _changePump;
     private TaskCompletionSource? _changeReady;
     private int _changeEpoch;
-    [ObservableProperty] public partial string LibraryChangeStatus { get; private set; } = "变更：已断开";
+
+    [ObservableProperty]
+    public partial string LibraryChangeStatus { get; private set; } = UiText.Get("ChangesDisconnected");
 
     private Task EnsureSessionChangeNotifications(ILibraryUseCases source)
     {
@@ -39,7 +41,6 @@ public sealed partial class MainWindowViewModel
         LibraryCatalogBrowseRequest request = source.Kind == LibrarySessionKind.Remote
             ? RemoteLibrary.ChangeSnapshotRequest()
             : new LibraryCatalogBrowseRequest(100);
-        // Local SubscribeAsync registers synchronously before its existing Catalog worker boundary.
         _changePump = PumpSessionChangesAsync(source, request, epoch, generation, stop, ready);
         _changePump.Observe("session-changes", "consume");
         return ready.Task;
@@ -55,7 +56,7 @@ public sealed partial class MainWindowViewModel
     private void DetachLibraryChangeNotifications(bool resetShell = true)
     {
         Interlocked.Increment(ref _changeEpoch);
-        _changeReady?.TrySetResult(); // Release page readers even if teardown interrupts baseline registration.
+        _changeReady?.TrySetResult();
         _observedChangeUseCases = null;
         CancellationTokenSource? stop = _changeStop;
         _changeStop = null;
@@ -71,7 +72,7 @@ public sealed partial class MainWindowViewModel
             Shell.ObserveSessionChanges(false);
         }
 
-        LibraryChangeStatus = "变更：已断开";
+        LibraryChangeStatus = UiText.Get("ChangesDisconnected");
     }
 
     private bool CurrentChangeConsumer(ILibraryUseCases source, int epoch, int generation)
@@ -103,8 +104,7 @@ public sealed partial class MainWindowViewModel
                 {
                     if (CurrentChangeConsumer(source, epoch, generation))
                     {
-                        LibraryChangeStatus = "变更：已断开 (" + opened.ErrorCode + ")";
-                        // A not-yet-initialized local Library has no baseline to subscribe to yet.
+                        LibraryChangeStatus = UiText.Get("ChangesDisconnectedPrefix") + opened.ErrorCode + ")";
                         if (source.Kind == LibrarySessionKind.Local &&
                             opened.ErrorCode != SessionErrorCodes.CapabilityUnavailable)
                         {
@@ -114,9 +114,6 @@ public sealed partial class MainWindowViewModel
 
                     return Task.CompletedTask;
                 }, stop.Token).ConfigureAwait(false);
-                // A failed baseline must still release anything waiting on it: a Library that is
-                // not initialized yet (first open, before creation) has nothing to subscribe to,
-                // and holding the barrier would stall the page load that legitimately runs later.
                 ready.TrySetResult();
                 return;
             }
@@ -130,8 +127,6 @@ public sealed partial class MainWindowViewModel
                     SetChangeStatus(baselineState);
                 }
 
-                // Local page readers await this baseline before their normal in-process query.
-                // Do not start a competing refresh that cancels an explicit/manual refresh.
                 return Task.CompletedTask;
             }, stop.Token).ConfigureAwait(false);
             ready.TrySetResult();
@@ -144,10 +139,6 @@ public sealed partial class MainWindowViewModel
                     break;
                 }
 
-                // Wait for an in-flight visible refresh off the dispatcher: awaiting it inside the
-                // UI-scheduled callback would hold the dispatcher queue and delay unrelated work
-                // (searches, selection) that needs the same thread. Only the application itself
-                // is scheduled on the UI thread, and it stays short.
                 if (source.Kind == LibrarySessionKind.Remote)
                 {
                     await RemoteLibrary.WaitForVisibleRefreshAsync(stop.Token).ConfigureAwait(false);
@@ -264,9 +255,9 @@ public sealed partial class MainWindowViewModel
     {
         LibraryChangeStatus = state switch
         {
-            LibraryChangeSubscriptionState.Subscribed => "变更：已订阅",
-            LibraryChangeSubscriptionState.ResyncRequired => "变更：需要完整刷新（点击刷新重新订阅）",
-            _ => "变更：已断开"
+            LibraryChangeSubscriptionState.Subscribed => UiText.Get("ChangesSubscribed"),
+            LibraryChangeSubscriptionState.ResyncRequired => UiText.Get("ChangesRequireFullRefresh"),
+            _ => UiText.Get("ChangesDisconnected")
         };
     }
 
@@ -304,7 +295,6 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        // Unknown/oversized scopes and resync never become a truncated item patch.
         await Shell.RefreshForSessionChangeAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         ItemId[] openIds = OpenTabs.Select(tab => tab.Content).OfType<ItemEditorViewModel>()

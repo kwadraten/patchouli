@@ -49,8 +49,8 @@ public sealed class SearchFiltersViewModel : ViewModelBase
             BibliographicSearchFilterKeys.CollectionId => _filterOptions?.Collections ?? [],
             BibliographicSearchFilterKeys.Citable =>
             [
-                new SearchFilterOption("true", "可引用"),
-                new SearchFilterOption("false", "不可引用")
+                new SearchFilterOption("true", UiText.Get("Citable")),
+                new SearchFilterOption("false", UiText.Get("NotCitable"))
             ],
             _ => []
         };
@@ -194,7 +194,7 @@ public sealed class SearchFiltersViewModel : ViewModelBase
 
         if (options.IsFailure)
         {
-            _main.ReportError($"筛选选项加载失败：{options.ErrorMessage}");
+            _main.ReportError(UiText.Format("FailedToLoadFilterOptions", options.ErrorMessage));
             return;
         }
 

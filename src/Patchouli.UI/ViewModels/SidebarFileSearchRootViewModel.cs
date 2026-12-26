@@ -27,7 +27,7 @@ public sealed record SidebarFileSearchRootViewModel(
     DateTimeOffset UpdatedAt,
     int FileCount)
 {
-    public string AvailabilityText => IsAvailable ? "可用" : "离线";
+    public string AvailabilityText => IsAvailable ? UiText.Get("Available") : UiText.Get("Offline");
     public string UpdatedAtText => UpdatedAt.ToLocalTime().ToString("g");
-    public string FileCountText => $"{FileCount} 个文件";
+    public string FileCountText => UiText.Format("FilesFormat", FileCount);
 }

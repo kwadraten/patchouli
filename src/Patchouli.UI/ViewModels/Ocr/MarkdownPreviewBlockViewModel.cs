@@ -29,7 +29,7 @@ public sealed partial class MarkdownPreviewBlockViewModel : ViewModelBase
     public DocumentBoxId? BoxId { get; }
     public bool IsHeading => Kind == "heading";
     public bool IsMedia => Kind is DocumentBoxType.Image or DocumentBoxType.Chart;
-    public string MediaLabel => Kind == DocumentBoxType.Chart ? "图表" : "图像";
+    public string MediaLabel => Kind == DocumentBoxType.Chart ? UiText.Get("Chart") : UiText.Get("Image");
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 

@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -6,7 +7,7 @@
         mc:Ignorable="d" d:DesignWidth="880" d:DesignHeight="560"
         x:Class="Patchouli.UI.Views.CitationPickerWindow"
         x:DataType="vm:CitationPickerViewModel"
-        Title="选择引用条目"
+        Title="{loc:Text SelectItemsToCite}"
         Icon="/Assets/AppIcon.ico"
         Width="880" Height="560" MinWidth="720" MinHeight="440"
         WindowStartupLocation="CenterOwner"
@@ -19,16 +20,15 @@
           CornerRadius="8" Background="{DynamicResource SurfaceBrush}">
     <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
       <StackPanel Spacing="4">
-        <TextBlock Text="选择引用条目" FontSize="16" FontWeight="SemiBold"
+        <TextBlock Text="{loc:Text SelectItemsToCite}" FontSize="16" FontWeight="SemiBold"
                    Foreground="{DynamicResource OnSurfaceBrush}" />
-        <TextBlock Text="搜索并添加条目，可调整顺序，并为每条设置定位符（页码）、标签、前缀、后缀与隐藏作者。确认后引用将按所选格式写回编辑器。"
+        <TextBlock Text="{loc:Text CitationItemsHint}"
                    FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
       </StackPanel>
 
       <Grid Grid.Row="1" ColumnDefinitions="*,12,340">
-        <!-- Search + results -->
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
-          <TextBox Text="{Binding SearchText}" PlaceholderText="搜索标题、作者、年份、刊物或引文键…"
+          <TextBox Text="{Binding SearchText}" PlaceholderText="{loc:Text SearchTitleAuthorYearPublicationOrCitation}"
                    x:Name="SearchBox" />
           <Border Grid.Row="1" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
                   CornerRadius="4" Background="{DynamicResource SurfaceContainerLowBrush}">
@@ -43,7 +43,7 @@
                         <TextBlock Text="{Binding MetaLine}" FontSize="12"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
                       </StackPanel>
-                      <Button Grid.Column="1" Content="添加" Command="{Binding AddCommand}"
+                      <Button Grid.Column="1" Content="{loc:Text Add}" Command="{Binding AddCommand}"
                               CommandParameter="{Binding}" IsEnabled="{Binding !IsPicked}"
                               VerticalAlignment="Center" />
                     </Grid>
@@ -52,11 +52,10 @@
               </ItemsControl>
             </ScrollViewer>
           </Border>
-          <Button Grid.Row="2" Content="加载更多" Command="{Binding LoadMoreCommand}"
+          <Button Grid.Row="2" Content="{loc:Text LoadMore}" Command="{Binding LoadMoreCommand}"
                   IsVisible="{Binding HasMore}" HorizontalAlignment="Left" />
         </Grid>
 
-        <!-- Picked entries -->
         <Grid Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="8">
           <TextBlock Text="{Binding PickedSummary}" FontSize="13" FontWeight="SemiBold"
                      Foreground="{DynamicResource OnSurfaceBrush}" />
@@ -78,37 +77,37 @@
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
                           </StackPanel>
                           <Button Grid.Column="1" Content="↑" Command="{Binding MoveUpCommand}"
-                                  CommandParameter="{Binding}" ToolTip.Tip="上移" Padding="6,2" />
+                                  CommandParameter="{Binding}" ToolTip.Tip="{loc:Text MoveUp}" Padding="6,2" />
                           <Button Grid.Column="2" Content="↓" Command="{Binding MoveDownCommand}"
-                                  CommandParameter="{Binding}" ToolTip.Tip="下移" Padding="6,2" />
-                          <Button Grid.Column="3" Content="移除" Command="{Binding RemoveCommand}"
+                                  CommandParameter="{Binding}" ToolTip.Tip="{loc:Text MoveDown}" Padding="6,2" />
+                          <Button Grid.Column="3" Content="{loc:Text Remove}" Command="{Binding RemoveCommand}"
                                   CommandParameter="{Binding}" Padding="6,2" />
                         </Grid>
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
                           <StackPanel Spacing="2">
-                            <TextBlock Text="定位符 (locator)" FontSize="11"
+                            <TextBlock Text="{loc:Text Locator}" FontSize="11"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                            <TextBox Text="{Binding Locator}" PlaceholderText="如 33 或 iv" />
+                            <TextBox Text="{Binding Locator}" PlaceholderText="{loc:Text EG33OrIv}" />
                           </StackPanel>
                           <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Text="标签 (label)" FontSize="11"
+                            <TextBlock Text="{loc:Text Label}" FontSize="11"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                            <TextBox Text="{Binding Label}" PlaceholderText="如 page、chapter" />
+                            <TextBox Text="{Binding Label}" PlaceholderText="{loc:Text EGPageChapter}" />
                           </StackPanel>
                         </Grid>
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
                           <StackPanel Spacing="2">
-                            <TextBlock Text="前缀 (prefix)" FontSize="11"
+                            <TextBlock Text="{loc:Text Prefix}" FontSize="11"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                            <TextBox Text="{Binding Prefix}" PlaceholderText="如 see" />
+                            <TextBox Text="{Binding Prefix}" PlaceholderText="{loc:Text EGSee}" />
                           </StackPanel>
                           <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Text="后缀 (suffix)" FontSize="11"
+                            <TextBlock Text="{loc:Text Suffix}" FontSize="11"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                            <TextBox Text="{Binding Suffix}" PlaceholderText="如 and passim" />
+                            <TextBox Text="{Binding Suffix}" PlaceholderText="{loc:Text EGAndPassim}" />
                           </StackPanel>
                         </Grid>
-                        <ToggleSwitch Content="隐藏作者 (suppress-author)" IsChecked="{Binding SuppressAuthor}" />
+                        <ToggleSwitch Content="{loc:Text SuppressAuthor}" IsChecked="{Binding SuppressAuthor}" />
                       </StackPanel>
                     </Border>
                   </DataTemplate>
@@ -123,8 +122,8 @@
                  Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
 
       <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Content="取消" Command="{Binding CancelCommand}" />
-        <Button Content="确认引用" Command="{Binding ConfirmCommand}" Classes="Primary" />
+        <Button Content="{loc:Text Cancel}" Command="{Binding CancelCommand}" />
+        <Button Content="{loc:Text ConfirmCitation}" Command="{Binding ConfirmCommand}" Classes="Primary" />
       </StackPanel>
     </Grid>
   </Border>

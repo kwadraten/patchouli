@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.SearchResultsPage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
              xmlns:vm="using:Patchouli.UI.ViewModels"
@@ -16,7 +17,8 @@
     </Style>
   </UserControl.Styles>
   <Grid>
-    <DataGrid x:Name="FullTextGrid" AutomationProperties.Name="全文搜索结果" ItemsSource="{Binding FullTextResults}"
+    <DataGrid x:Name="FullTextGrid" AutomationProperties.Name="{loc:Text FullTextResults}"
+              ItemsSource="{Binding FullTextResults}"
               RowDetailsVisibilityMode="Collapsed"
               SelectionMode="Single" CanUserReorderColumns="False" CanUserResizeColumns="True"
               CanUserSortColumns="False" IsReadOnly="True" GridLinesVisibility="Horizontal"
@@ -26,30 +28,27 @@
               RowBackground="Transparent" BorderThickness="0"
               Background="{DynamicResource SurfaceContainerLowestBrush}">
       <DataGrid.ContextMenu>
-        <!-- Item commands are the Library grid's active-scope menu, bound to the shared shell. Search
-             hits are always active items, so nothing here depends on the sidebar scope; trash-only
-             commands (restore, purge) are intentionally absent. -->
         <ContextMenu x:Name="FullTextContextMenu">
           <MenuItem Header="{Binding ToggleAllHitsExpandedText}" Command="{Binding ToggleAllHitsExpandedCommand}"
                     IsEnabled="{Binding HasResults}" />
           <Separator />
-          <MenuItem Header="编辑元数据" Command="{Binding Shell.EditSelectedItemCommand}"
+          <MenuItem Header="{loc:Text EditMetadata}" Command="{Binding Shell.EditSelectedItemCommand}"
                     IsEnabled="{Binding Shell.IsSingleSelectionOrNone}" />
-          <MenuItem Header="打开文档" Command="{Binding Shell.ShowReadingCommand}" />
-          <MenuItem Header="合并题录" Command="{Binding Shell.MergeSelectedItemsCommand}"
+          <MenuItem Header="{loc:Text OpenDocument}" Command="{Binding Shell.ShowReadingCommand}" />
+          <MenuItem Header="{loc:Text MergeItems}" Command="{Binding Shell.MergeSelectedItemsCommand}"
                     IsEnabled="{Binding Shell.CanMergeSelectedItems}" />
-          <MenuItem Header="获取所选题录元数据"
+          <MenuItem Header="{loc:Text FetchMetadataForSelectedItems}"
                     Command="{Binding Shell.LookupMetadataBatchCommand}"
                     IsEnabled="{Binding Shell.HasBatchSelection}" />
-          <MenuItem Header="取消批量获取元数据"
+          <MenuItem Header="{loc:Text CancelBatchMetadataLookup}"
                     Command="{Binding Shell.CancelMetadataBatchCommand}"
                     IsVisible="{Binding Shell.IsMetadataBatchBusy}" />
-          <MenuItem Header="文献加工">
-            <MenuItem Header="运行 OCR" Command="{Binding Shell.RunSelectedItemOcrCommand}" />
-            <MenuItem Header="全文翻译" Command="{Binding Shell.StartFullTranslationCommand}"
-                      ToolTip.Tip="翻译所选题录主文档的全部页面" />
+          <MenuItem Header="{loc:Text DocumentProcessing}">
+            <MenuItem Header="{loc:Text RunOCR}" Command="{Binding Shell.RunSelectedItemOcrCommand}" />
+            <MenuItem Header="{loc:Text TranslateFullText}" Command="{Binding Shell.StartFullTranslationCommand}"
+                      ToolTip.Tip="{loc:Text TranslateAllPagesInTheSelectedItem}" />
           </MenuItem>
-          <MenuItem Header="添加到集合" IsEnabled="{Binding Shell.HasCollections}"
+          <MenuItem Header="{loc:Text AddToCollection}" IsEnabled="{Binding Shell.HasCollections}"
                     ItemsSource="{Binding Shell.CollectionContextItems}" x:CompileBindings="False">
             <MenuItem.ItemTemplate>
               <DataTemplate x:DataType="vm:CollectionListItemViewModel">
@@ -64,7 +63,7 @@
               </Style>
             </MenuItem.Styles>
           </MenuItem>
-          <MenuItem Header="从当前集合移除"
+          <MenuItem Header="{loc:Text RemoveFromCurrentCollection}"
                     Command="{Binding Shell.RemoveSelectedItemsFromCurrentCollectionCommand}"
                     IsVisible="{Binding Shell.HasSelectedCollectionFilter}" />
           <MenuItem Header="{Binding Shell.CopyCslBibliographyDescriptor.Label}"
@@ -74,20 +73,17 @@
                     Command="{Binding Shell.ExportBiblatexDescriptor}" />
           <MenuItem Header="{Binding Shell.CopyBiblatexDescriptor.Label}"
                     Command="{Binding Shell.CopyBiblatexDescriptor}" />
-          <MenuItem Header="删除" Command="{Binding Shell.DeleteSelectedItemsCommand}" />
+          <MenuItem Header="{loc:Text Delete}" Command="{Binding Shell.DeleteSelectedItemsCommand}" />
           <Separator />
-          <MenuItem Header="新建题录" Command="{Binding Shell.CreateItemMenuCommand}" />
+          <MenuItem Header="{loc:Text NewItem}" Command="{Binding Shell.CreateItemMenuCommand}" />
           <MenuItem Header="{Binding Shell.ImportBiblatexBatchDescriptor.Label}"
                     Command="{Binding Shell.ImportBiblatexBatchDescriptor}" />
-          <MenuItem Header="检测重复题录" Command="{Binding Shell.DetectDuplicatesCommand}" />
-          <MenuItem Header="管理 CSL 样式" Command="{Binding Shell.OpenCslStyleManagerCommand}" />
+          <MenuItem Header="{loc:Text FindDuplicates}" Command="{Binding Shell.DetectDuplicatesCommand}" />
+          <MenuItem Header="{loc:Text ManageCSLStyles}" Command="{Binding Shell.OpenCslStyleManagerCommand}" />
         </ContextMenu>
       </DataGrid.ContextMenu>
       <DataGrid.RowDetailsTemplate>
         <DataTemplate x:DataType="vm:SearchHitItemViewModel">
-          <!-- ProDataGrid reconciles auto-sized details against arranged bounds during row
-               recycling. Size the root from its content so mixed-height
-               expanded rows cannot feed stale arranged heights back into layout. -->
           <Border Background="{DynamicResource SurfaceContainerLowBrush}" Padding="28,4,8,6"
                   Height="{Binding DetailsContainerHeight}">
             <ItemsControl ItemsSource="{Binding Snippets}">
@@ -102,9 +98,10 @@
                     <Grid Grid.Column="1" ColumnDefinitions="*,Auto,*" ToolTip.Tip="{Binding Unit.Text}">
                       <Grid.ContextMenu>
                         <ContextMenu>
-                          <MenuItem Header="复制证据引用" Click="OnCopySearchUnitEvidenceUriClick" />
-                          <MenuItem Header="复制证据 Markdown" Click="OnCopySearchUnitEvidenceMarkdownClick" />
-                          <MenuItem Header="导出 Markdown" Click="OnExportSearchUnitEvidenceMarkdownClick" />
+                          <MenuItem Header="{loc:Text CopyEvidenceReference}" Click="OnCopySearchUnitEvidenceUriClick" />
+                          <MenuItem Header="{loc:Text CopyEvidenceAsMarkdown}"
+                                    Click="OnCopySearchUnitEvidenceMarkdownClick" />
+                          <MenuItem Header="{loc:Text ExportMarkdown}" Click="OnExportSearchUnitEvidenceMarkdownClick" />
                         </ContextMenu>
                       </Grid.ContextMenu>
                       <TextBlock Text="{Binding Prefix}" VerticalAlignment="Center" HorizontalAlignment="Right"
@@ -117,12 +114,12 @@
                                  TextTrimming="CharacterEllipsis" />
                     </Grid>
                     <Button Grid.Column="2" Classes="EvidenceAction" Click="OnCopySearchUnitEvidenceUriClick"
-                            ToolTip.Tip="复制证据引用">
+                            ToolTip.Tip="{loc:Text CopyEvidenceReference}">
                       <lucide:Lucide Icon="Copy" Width="12" Height="12"
                                      StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
                     </Button>
                     <Button Grid.Column="3" Classes="EvidenceAction" Command="{Binding JumpCommand}"
-                            ToolTip.Tip="跳转到 PDF 位置">
+                            ToolTip.Tip="{loc:Text GoToPDFLocation}">
                       <lucide:Lucide Icon="ChevronRight" Width="13" Height="13"
                                      StrokeBrush="{DynamicResource PrimaryBrush}" />
                     </Button>
@@ -134,12 +131,12 @@
         </DataTemplate>
       </DataGrid.RowDetailsTemplate>
       <DataGrid.Columns>
-        <DataGridTemplateColumn Header="标题" Tag="Title" Width="*">
+        <DataGridTemplateColumn Header="{loc:Text Title}" Tag="Title" Width="*">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:SearchHitItemViewModel">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <Button Classes="EvidenceAction" Command="{Binding ToggleExpandedCommand}"
-                        IsVisible="{Binding HasSnippets}" ToolTip.Tip="展开/收起命中片段">
+                        IsVisible="{Binding HasSnippets}" ToolTip.Tip="{loc:Text ExpandOrCollapseMatchingPassages}">
                   <Panel>
                     <lucide:Lucide Icon="ChevronRight" Width="12" Height="12"
                                    StrokeBrush="{DynamicResource OnSurfaceVariantBrush}"
@@ -155,16 +152,17 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTextColumn Header="题录类型" Tag="ItemType"
+        <DataGridTextColumn Header="{loc:Text ItemType}" Tag="ItemType"
                             Binding="{Binding Item.ItemType, Converter={StaticResource ItemTypeDisplayConverter}}"
                             IsVisible="{Binding ShowItemTypeColumn}" Width="100" />
-        <DataGridTextColumn Header="年份" Tag="Year" Binding="{Binding Item.Year}"
+        <DataGridTextColumn Header="{loc:Text Year}" Tag="Year" Binding="{Binding Item.Year}"
                             IsVisible="{Binding ShowYearColumn}" Width="60" />
-        <DataGridTextColumn Header="作者" Tag="Author" Binding="{Binding Item.Authors}"
+        <DataGridTextColumn Header="{loc:Text Author}" Tag="Author" Binding="{Binding Item.Authors}"
                             IsVisible="{Binding ShowAuthorColumn}" Width="120" />
-        <DataGridTextColumn Header="来源" Tag="Source" Binding="{Binding Item.SourceText}"
+        <DataGridTextColumn Header="{loc:Text Source}" Tag="Source" Binding="{Binding Item.SourceText}"
                             IsVisible="{Binding ShowSourceColumn}" Width="150" />
-        <DataGridTemplateColumn Header="OCR/索引状态" Tag="Status" IsVisible="{Binding ShowStatusColumn}" Width="120">
+        <DataGridTemplateColumn Header="{loc:Text OCRIndexStatus}" Tag="Status" IsVisible="{Binding ShowStatusColumn}"
+                                Width="120">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:SearchHitItemViewModel">
               <TextBlock Text="{Binding Item.OcrIndexStateLabel}" ToolTip.Tip="{Binding Item.OcrIndexStateDetail}"
@@ -172,13 +170,13 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTextColumn Header="页数" Tag="Pages" Binding="{Binding Item.PageCountDisplay}"
+        <DataGridTextColumn Header="{loc:Text Pages}" Tag="Pages" Binding="{Binding Item.PageCountDisplay}"
                             IsVisible="{Binding ShowPagesColumn}" Width="80" />
-        <DataGridTextColumn Header="关联文件" Tag="File" Binding="{Binding Item.SourcePath}"
+        <DataGridTextColumn Header="{loc:Text LinkedFiles}" Tag="File" Binding="{Binding Item.SourcePath}"
                             IsVisible="{Binding ShowFileColumn}" Width="150" />
       </DataGrid.Columns>
     </DataGrid>
-    <TextBlock Text="没有命中结果。" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"
+    <TextBlock Text="{loc:Text NoMatches}" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"
                Foreground="{DynamicResource OnSurfaceVariantBrush}" IsHitTestVisible="False"
                IsVisible="{Binding HasNoResults}" />
     <ProgressBar IsIndeterminate="True" Height="2" VerticalAlignment="Top" IsVisible="{Binding IsSearching}" />

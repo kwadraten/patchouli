@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.ItemInspectorView"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
              xmlns:vm="using:Patchouli.UI.ViewModels"
@@ -14,7 +15,6 @@
         </ItemsControl.ItemsPanel>
         <ItemsControl.DataTemplates>
 
-          <!-- Field group card: gray header bar + bordered two-column label/value rows -->
           <DataTemplate DataType="vm:InspectorGroupViewModel">
             <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1" CornerRadius="4"
                     Background="{DynamicResource SurfaceContainerLowestBrush}">
@@ -48,7 +48,6 @@
             </Border>
           </DataTemplate>
 
-          <!-- Tags card: chips + a round add button in the header that toggles the input row -->
           <DataTemplate DataType="vm:InspectorTagsSectionViewModel">
             <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1" CornerRadius="4"
                     Background="{DynamicResource SurfaceContainerLowestBrush}">
@@ -62,14 +61,14 @@
                     <Button Grid.Column="1" Width="20" Height="20" Padding="0" CornerRadius="10"
                             HorizontalAlignment="Right" VerticalAlignment="Center"
                             Background="{DynamicResource PrimaryBrush}"
-                            Command="{Binding ToggleTagEditorCommand}" ToolTip.Tip="添加标签">
+                            Command="{Binding ToggleTagEditorCommand}" ToolTip.Tip="{loc:Text AddTag}">
                       <lucide:Lucide Icon="Plus" Width="11" Height="11"
                                      StrokeBrush="{DynamicResource OnPrimaryStrongBrush}" />
                     </Button>
                   </Grid>
                 </Border>
                 <StackPanel Grid.Row="1" Margin="12,10" Spacing="8">
-                  <TextBlock Text="无标签" FontSize="12"
+                  <TextBlock Text="{loc:Text NoTags}" FontSize="12"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}"
                              HorizontalAlignment="Center" Margin="0,4"
                              IsVisible="{Binding HasNoTags}" />
@@ -91,7 +90,7 @@
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                     Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                     Background="Transparent"
-                                    Command="{Binding RemoveCommand}" ToolTip.Tip="移除标签">
+                                    Command="{Binding RemoveCommand}" ToolTip.Tip="{loc:Text RemoveTag}">
                               <lucide:Lucide Icon="X" Width="12" Height="12"
                                              StrokeBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
@@ -102,15 +101,14 @@
                   </ItemsControl>
                   <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsTagEditorOpen}">
                     <TextBox Grid.Column="0" Text="{Binding NewTagName, UpdateSourceTrigger=PropertyChanged}"
-                             PlaceholderText="新标签" FontSize="12" />
-                    <Button Grid.Column="1" Content="添加" Command="{Binding AddTagCommand}" Margin="8,0,0,0" />
+                             PlaceholderText="{loc:Text NewTag}" FontSize="12" />
+                    <Button Grid.Column="1" Content="{loc:Text Add}" Command="{Binding AddTagCommand}" Margin="8,0,0,0" />
                   </Grid>
                 </StackPanel>
               </Grid>
             </Border>
           </DataTemplate>
 
-          <!-- Collections card: read-only chips naming the collections that hold the item -->
           <DataTemplate DataType="vm:InspectorCollectionsSectionViewModel">
             <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1" CornerRadius="4"
                     Background="{DynamicResource SurfaceContainerLowestBrush}">
@@ -122,7 +120,7 @@
                              Foreground="{DynamicResource OnSurfaceBrush}" />
                 </Border>
                 <StackPanel Grid.Row="1" Margin="12,10" Spacing="8">
-                  <TextBlock Text="无" FontSize="12"
+                  <TextBlock Text="{loc:Text None}" FontSize="12"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}"
                              HorizontalAlignment="Center" Margin="0,4"
                              IsVisible="{Binding HasNoCollections}" />

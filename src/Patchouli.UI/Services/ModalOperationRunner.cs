@@ -123,7 +123,7 @@ public sealed class ModalOperationRunner : IModalOperationRunner
         Task dialogTask = _dialogs.ShowDialogAsync(viewModel);
         if (dialogTask.IsFaulted || dialogTask.IsCanceled)
         {
-            await dialogTask; // A failed desktop dialog is not the intentional no-window fallback.
+            await dialogTask;
         }
 
         if (!dialogTask.IsCompleted)
@@ -142,7 +142,7 @@ public sealed class ModalOperationRunner : IModalOperationRunner
             }
             else if (result is IOperationOutcome { IsSuccess: false } outcome)
             {
-                viewModel.MarkFailed(outcome.ErrorMessage ?? "操作未完成。");
+                viewModel.MarkFailed(outcome.ErrorMessage ?? UiText.Get("OperationIncomplete"));
             }
             else
             {

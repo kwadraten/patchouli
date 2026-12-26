@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Patchouli.Core;
@@ -11,6 +12,47 @@ namespace Patchouli.Tests;
 
 public sealed class AlphaPackagingTests
 {
+    [Fact]
+    public async Task AppImage_launcher_restarts_inside_the_same_bundle_without_replaying_activation()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        string root = Directory.CreateTempSubdirectory("Patchouli AppDir ").FullName;
+        try
+        {
+            string launcher = Path.Combine(root, "AppRun");
+            File.Copy(TestPaths.FromRepositoryRoot("packaging", "linux", "assets", "AppRun"), launcher);
+            string bin = Directory.CreateDirectory(Path.Combine(root, "usr", "bin")).FullName;
+            string desktop = Path.Combine(bin, "Patchouli.UI");
+            File.WriteAllText(desktop, $$"""
+                                         #!/bin/sh
+                                         echo "$@"
+                                         if [ -f started ]; then exit 12; fi
+                                         touch started
+                                         exit {{UI.Program.RestartExitCode}}
+                                         """);
+            File.SetUnixFileMode(desktop, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            ProcessStartInfo start = new("/bin/sh")
+            {
+                WorkingDirectory = root,
+                ArgumentList = { launcher, "--open-uri", "patchouli://library" },
+                RedirectStandardOutput = true
+            };
+            using Process process = Process.Start(start)!;
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            process.ExitCode.Should().Be(12);
+            (await process.StandardOutput.ReadToEndAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Should().Equal("--restart-via-launcher --open-uri patchouli://library", "--restart-via-launcher");
+        }
+        finally
+        {
+            TestTempFileCleanup.DeleteDirectoryWithRetry(root);
+        }
+    }
+
     [Fact]
     public void BuildInfo_exposes_version()
     {
@@ -87,11 +129,21 @@ public sealed class AlphaPackagingTests
     }
 
     [Fact]
-    public void Runtime_code_does_not_read_environment_variables()
+    public void Runtime_environment_access_is_limited_to_the_linux_desktop_language()
     {
-        string[] files = Directory.GetFiles(TestPaths.FromRepositoryRoot("src"), "*.cs", SearchOption.AllDirectories);
-        string source = string.Join("\n", files.Select(File.ReadAllText));
-        source.Should().NotContain("GetEnvironmentVariable").And.NotContain("SetEnvironmentVariable");
+        string source = TestPaths.FromRepositoryRoot("src");
+        IEnumerable<(string File, string Line)> accesses = Directory
+            .EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
+            .SelectMany(file => File.ReadLines(file)
+                .Where(line => line.Contains("GetEnvironmentVariable") || line.Contains("SetEnvironmentVariable"))
+                .Select(line => (File: file, Line: line.Trim())));
+
+        (string File, string Line) access = accesses.Should().ContainSingle().Which;
+        access.File.Should().Be(Path.Combine(source, "Patchouli.UI", "Localization", "UiText.cs"));
+        const string language = "OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable(\"LANGUAGE\") : null";
+        access.Line.Should().Contain(language);
+        access.Line.Replace(language, "").Should().NotContain("GetEnvironmentVariable").And
+            .NotContain("SetEnvironmentVariable");
     }
 
     [Fact]

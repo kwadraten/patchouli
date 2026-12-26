@@ -15,8 +15,6 @@ namespace Patchouli.UI.Views;
 
 public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 {
-    // ProDataGrid 12.1 internal writer for its per-slot details-visibility table; used to repair
-    // stale slot entries left behind by recycled rows (see ApplyDetailsVisibility).
     private static readonly MethodInfo? s_detailsTableWriter = typeof(DataGrid).GetMethod(
         "OnRowDetailsVisibilityPropertyChanged",
         BindingFlags.Instance | BindingFlags.NonPublic);
@@ -31,10 +29,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 
     static SearchResultsPage()
     {
-        // ProDataGrid keeps the old DataContext on recycled row containers and retargets rows to
-        // new items without raising LoadingRow, so per-row event bookkeeping goes stale.
-        // DataContext assignment is the one transition that always fires first; converging the
-        // row on its own item here self-heals both recycling and in-place retargeting.
         DataContextProperty.Changed.AddClassHandler<DataGridRow>((row, _) =>
             ApplyDetailsVisibility(row));
     }
@@ -46,8 +40,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
             true);
     }
 
-    // The result context menu reuses the Library item commands: the clicked hit's own item instance
-    // becomes the shell selection while this tab is active.
     private void OnFullTextGridPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(FullTextGrid).Properties.IsRightButtonPressed ||
@@ -68,7 +60,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 
     private void OnFullTextGridContextRequested(object? sender, ContextRequestedEventArgs e)
     {
-        // Keyboard-opened menus and menus opened over empty space act on the grid's current hit.
         SelectHit(FullTextGrid.SelectedItem as SearchHitItemViewModel);
     }
 
@@ -79,8 +70,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
             return;
         }
 
-        // A cleared grid selection only matters once search owns the shell selection; otherwise the
-        // Library selection stays untouched.
         if (hit is null && !_search.Shell.IsSearchSelectionActive)
         {
             return;
@@ -186,15 +175,10 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
         }
     }
 
-    // Replacing the results reuses realized rows: ProDataGrid prepares them for the new items
-    // with RowDetailsVisibilityMode="Collapsed" after the DataContext handler already ran (the row
-    // has no slot index yet at that point), so the initial expansion of new hits is lost. Converge
-    // once the grid has finished preparing the rows.
     private void OnFullTextResultsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            // Slot entries of the previous result set must not leak into the new one.
             _pendingSlotReset = true;
         }
 
@@ -219,7 +203,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
             _rowsSyncScheduled = false;
             if (!_isActive || _isClosed)
             {
-                // OnTabActivated converges the rows when the page is shown again.
                 return;
             }
 
@@ -239,10 +222,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
         AttachSearch(DataContext as SearchEvidenceViewModel);
     }
 
-    // Row details visibility is driven imperatively from the view model: ProDataGrid applies
-    // AreDetailsVisible internally with suppressed callbacks and keeps a per-slot visibility
-    // table that survives row recycling, so style bindings get shadowed and stale slot entries
-    // resurrect expansion state for recycled rows.
     private void OnHitExpansionChanged(SearchHitItemViewModel hit)
     {
         if (!_isActive)
@@ -271,17 +250,12 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 
     private void ResetDetailsVisibilityTable()
     {
-        // Collapsing must also clear per-slot entries of unrealized slots: imperative
-        // row writes only cover realized rows and stale entries would resurrect on scrolling.
-        // Flipping the mode rewrites the table for every slot through the grid's own path.
         FullTextGrid.RowDetailsVisibilityMode = DataGridRowDetailsVisibilityMode.VisibleWhenSelected;
         FullTextGrid.RowDetailsVisibilityMode = DataGridRowDetailsVisibilityMode.Collapsed;
     }
 
     private void ApplyAllRealizedRows()
     {
-        // Parked recycled rows keep a stale DataContext but are hidden; only visible rows hold a
-        // slot index that is safe to converge.
         foreach (DataGridRow row in FullTextGrid.GetVisualDescendants().OfType<DataGridRow>())
         {
             if (row.IsVisible)
@@ -305,8 +279,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
         }
         else
         {
-            // A same-value write is a no-op and would leave a stale per-slot table entry behind;
-            // sync the table directly so the grid cannot resurrect it after row preparation.
             SyncDetailsTableEntry(row.OwningGrid, row.Index, hit.IsExpanded);
         }
     }
@@ -319,7 +291,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
         }
         catch (TargetInvocationException)
         {
-            // Degrades to a rare phantom expansion after recycling; never break row preparation.
         }
     }
 
@@ -415,12 +386,12 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 
         IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "导出证据 Markdown",
+            Title = UiText.Get("ExportEvidenceMarkdown"),
             SuggestedFileName = "evidence.md",
             DefaultExtension = "md",
             FileTypeChoices =
             [
-                new FilePickerFileType("Markdown 文件") { Patterns = ["*.md"] },
+                new FilePickerFileType(UiText.Get("MarkdownFile")) { Patterns = ["*.md"] },
                 FilePickerFileTypes.All
             ]
         });

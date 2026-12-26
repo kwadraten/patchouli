@@ -67,7 +67,7 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
     {
         if (string.IsNullOrWhiteSpace(value))
         {
-            return "（空）";
+            return UiText.Get("EmptyPlaceholder");
         }
 
         return fieldKey switch
@@ -83,7 +83,7 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
 
     private static string LocalizeItemType(string value)
     {
-        return CslItemTypeDisplayNames.For(value);
+        return BibliographyText.ItemType(value);
     }
 
     private static string FormatCreators(string value)
@@ -100,7 +100,9 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
                 .Select(FormatCreator)
                 .Where(static creator => creator.Length > 0)
                 .ToArray();
-            return creators.Length == 0 ? "（空）" : string.Join("；", creators);
+            return creators.Length == 0
+                ? UiText.Get("EmptyPlaceholder")
+                : string.Join(UiText.Get("ClauseSeparator"), creators);
         }
         catch (JsonException)
         {
@@ -112,8 +114,8 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
     {
         string roleKey = ReadString(creator, "role") ?? "";
         string role = ItemCreatorRoles.Supported.Contains(roleKey)
-            ? ItemCreatorRoles.DisplayLabelFor(roleKey)
-            : "责任者";
+            ? BibliographyText.CreatorRole(roleKey)
+            : UiText.Get("Creators");
         string? literal = ReadString(creator, "literal");
         string name = literal ?? string.Join(" ", new[]
             {
@@ -123,7 +125,7 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
                 ReadString(creator, "suffix")
             }
             .Where(static part => !string.IsNullOrWhiteSpace(part)));
-        return string.IsNullOrWhiteSpace(name) ? "" : $"{role}：{name}";
+        return string.IsNullOrWhiteSpace(name) ? "" : UiText.Format("LabelAndValue", role, name);
     }
 
     private static string FormatDates(string value)
@@ -140,7 +142,9 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
                 .Select(FormatDate)
                 .Where(static date => date.Length > 0)
                 .ToArray();
-            return dates.Length == 0 ? "（空）" : string.Join("；", dates);
+            return dates.Length == 0
+                ? UiText.Get("EmptyPlaceholder")
+                : string.Join(UiText.Get("ClauseSeparator"), dates);
         }
         catch (JsonException)
         {
@@ -152,17 +156,17 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
     {
         string role = ReadString(date, "role") switch
         {
-            ItemDateRoles.Issued => "出版日期",
-            ItemDateRoles.Accessed => "访问日期",
-            ItemDateRoles.OriginalDate => "原始日期",
-            ItemDateRoles.EventDate => "事件日期",
-            ItemDateRoles.Submitted => "提交日期",
-            _ => "日期"
+            ItemDateRoles.Issued => UiText.Get("PublicationDate"),
+            ItemDateRoles.Accessed => UiText.Get("AccessDate"),
+            ItemDateRoles.OriginalDate => UiText.Get("OriginalDate"),
+            ItemDateRoles.EventDate => UiText.Get("EventDate"),
+            ItemDateRoles.Submitted => UiText.Get("SubmissionDate"),
+            _ => UiText.Get("Date")
         };
         string? literal = ReadString(date, "literal");
         string? datePartsJson = ReadString(date, "date_parts_json");
         string display = literal ?? FormatDateParts(datePartsJson);
-        return string.IsNullOrWhiteSpace(display) ? "" : $"{role}：{display}";
+        return string.IsNullOrWhiteSpace(display) ? "" : UiText.Format("LabelAndValue", role, display);
     }
 
     private static string FormatDateParts(string? datePartsJson)
@@ -180,8 +184,9 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
                 return datePartsJson;
             }
 
-            return string.Join("；", document.RootElement.EnumerateArray().Select(static parts =>
-                string.Join("-", parts.EnumerateArray().Select(static part => part.ToString()))));
+            return string.Join(UiText.Get("ClauseSeparator"), document.RootElement.EnumerateArray()
+                .Select(static parts =>
+                    string.Join("-", parts.EnumerateArray().Select(static part => part.ToString()))));
         }
         catch (JsonException)
         {
@@ -194,7 +199,9 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
         try
         {
             string[]? values = JsonSerializer.Deserialize<string[]>(value);
-            return values is null || values.Length == 0 ? "（空）" : string.Join("、", values);
+            return values is null || values.Length == 0
+                ? UiText.Get("EmptyPlaceholder")
+                : string.Join(UiText.Get("ListSeparator"), values);
         }
         catch (JsonException)
         {
@@ -221,11 +228,13 @@ public sealed partial class ConflictFieldChoiceViewModel : ViewModelBase
                         ? ""
                         : string.IsNullOrWhiteSpace(scheme)
                             ? identifierValue
-                            : $"{scheme.ToUpperInvariant()}：{identifierValue}";
+                            : UiText.Format("LabelAndValue", scheme.ToUpperInvariant(), identifierValue);
                 })
                 .Where(static identifier => identifier.Length > 0)
                 .ToArray();
-            return identifiers.Length == 0 ? "（空）" : string.Join("；", identifiers);
+            return identifiers.Length == 0
+                ? UiText.Get("EmptyPlaceholder")
+                : string.Join(UiText.Get("ClauseSeparator"), identifiers);
         }
         catch (JsonException)
         {
@@ -279,14 +288,14 @@ public sealed partial class ConflictDialogActionViewModel : ViewModelBase
         ActionId = action.ActionId;
         Label = action.ActionId switch
         {
-            "choose_fields" => "应用字段选择",
-            "resolve_links" => "应用关联选择",
+            "choose_fields" => UiText.Get("ApplyFieldChoices"),
+            "resolve_links" => UiText.Get("ApplyLinkChoices"),
             _ => action.Label
         };
         Description = action.ActionId switch
         {
-            "choose_fields" => "逐项选择保留本地值或采用导入值，然后继续导入。",
-            "resolve_links" => "为每个源条目选择候选题录或新建题录。",
+            "choose_fields" => UiText.Get("ChooseLocalOrImportedValuesForEach"),
+            "resolve_links" => UiText.Get("ChooseAnExistingItemOrCreateOne"),
             _ => action.Description ?? ""
         };
         IsRecommended = action.IsRecommended;
@@ -318,7 +327,7 @@ public sealed partial class ConflictResolutionDialogViewModel : ViewModelBase
     public ConflictResolutionDialogViewModel()
         : this(new ConflictDescriptor(
             "unknown", ConflictDomain.SnapshotSync, ConflictSeverity.Blocking,
-            "unknown", "unknown", "本地版本与传入版本存在不一致。",
+            "unknown", "unknown", UiText.Get("LocalAndIncomingVersionsDiffer"),
             "", "", []))
     {
     }
@@ -331,35 +340,35 @@ public sealed partial class ConflictResolutionDialogViewModel : ViewModelBase
         ConflictCode = descriptor.ConflictCode;
         Title = descriptor.ConflictCode switch
         {
-            Patchouli.Core.Conflicts.ConflictCode.BiblatexItemFieldConflict => "处理题录字段冲突",
-            Patchouli.Core.Conflicts.ConflictCode.BiblatexBatchLinkCandidates => "处理题录关联冲突",
-            Patchouli.Core.Conflicts.ConflictCode.ItemLevelBranch => "处理 Item 分支状态冲突",
-            _ => "处理冲突"
+            Patchouli.Core.Conflicts.ConflictCode.BiblatexItemFieldConflict => UiText.Get("ResolveItemFieldConflicts"),
+            Patchouli.Core.Conflicts.ConflictCode.BiblatexBatchLinkCandidates => UiText.Get("ResolveItemLinkConflicts"),
+            Patchouli.Core.Conflicts.ConflictCode.ItemLevelBranch => UiText.Get("ResolveItemBranchStatusConflicts"),
+            _ => UiText.Get("ResolveConflicts")
         };
         ConflictDescription = descriptor.ConflictCode switch
         {
             Patchouli.Core.Conflicts.ConflictCode.BiblatexItemFieldConflict =>
-                "导入的 BibLaTeX 字段与目标题录不同，请逐项选择处理方式。",
+                UiText.Get("ImportedBibLaTeXFieldsDifferFromTheTarget"),
             Patchouli.Core.Conflicts.ConflictCode.BiblatexBatchLinkCandidates =>
-                "一个或多个 BibLaTeX 源条目存在候选题录，请明确选择关联现有题录或新建题录。",
+                UiText.Get("SomeBibLaTeXEntriesHavePotentialMatchesLink"),
             Patchouli.Core.Conflicts.ConflictCode.ItemLevelBranch =>
-                "Item 在分支间的生命周期状态不一致，请选择保留本地状态或采用传入状态。",
+                UiText.Get("ItemLifecycleStatesDifferAcrossBranchesChoose"),
             _ => descriptor.Summary
         };
         Severity = descriptor.Severity switch
         {
-            ConflictSeverity.Blocking => "必须处理",
-            ConflictSeverity.Warning => "警告",
-            _ => "提示"
+            ConflictSeverity.Blocking => UiText.Get("Required"),
+            ConflictSeverity.Warning => UiText.Get("Warning"),
+            _ => UiText.Get("Information")
         };
         SeverityDescription = descriptor.Severity switch
         {
-            ConflictSeverity.Blocking => "必须先处理此冲突，才能继续当前操作。",
-            ConflictSeverity.Warning => "可以继续，但风险和恢复操作会保留。",
-            _ => "此信息不阻止继续操作。"
+            ConflictSeverity.Blocking => UiText.Get("ResolveThisConflictToContinue"),
+            ConflictSeverity.Warning => UiText.Get("YouCanContinueRisksAndRecoveryActions"),
+            _ => UiText.Get("YouCanContinue")
         };
-        LocalContent = DescribeSnapshot(descriptor.LocalSnapshot, "无本地状态");
-        IncomingContent = DescribeSnapshot(descriptor.IncomingSnapshot, "无传入状态");
+        LocalContent = DescribeSnapshot(descriptor.LocalSnapshot, UiText.Get("NoLocalState"));
+        IncomingContent = DescribeSnapshot(descriptor.IncomingSnapshot, UiText.Get("NoIncomingState"));
         IsFieldChoiceMode = string.Equals(
             descriptor.ConflictCode,
             Patchouli.Core.Conflicts.ConflictCode.BiblatexItemFieldConflict,
@@ -398,7 +407,8 @@ public sealed partial class ConflictResolutionDialogViewModel : ViewModelBase
         }
 
         Actions.Add(new ConflictDialogActionViewModel(
-            new ConflictAction("leave_unresolved", "暂不处理", "保持冲突未解决。", false), this));
+            new ConflictAction("leave_unresolved", UiText.Get("Defer"), UiText.Get("LeaveConflictUnresolved"), false),
+            this));
 
         IObservable<Unit> optionsChanged = Observable
             .FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(

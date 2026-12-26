@@ -483,7 +483,7 @@ public sealed class PdfPageRenderingTests
     public void Product_ui_uses_pdf_preview_placeholder_not_legacy_batch_ocr_copy()
     {
         File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "PdfWorkspacePage.axaml"))
-            .Should().Contain("工作台预览").And.NotContain("batch PDF OCR");
+            .Should().Contain("{loc:Text WorkspacePreview}").And.NotContain("batch PDF OCR");
     }
 
     [Fact]

@@ -20,7 +20,6 @@ public sealed partial class OcrQueueViewModel
     private DownloadTaskService? _subscribedDownloads;
     private DownloadTaskService? _downloadService;
 
-    /// <summary>Explicitly blocked NON-OCR/device lanes, still on the current path; never a Library/peer contract.</summary>
     public interface IDeviceQueueContext
     {
         DownloadTaskService? DownloadTasks { get; }
@@ -164,7 +163,7 @@ public sealed partial class OcrQueueViewModel
 
         if (result.IsFailure)
         {
-            _owner.ReportError($"取消下载失败：{result.ErrorMessage}");
+            _owner.ReportError(UiText.Format("FailedToCancelDownload", result.ErrorMessage));
         }
 
         await RefreshAfterControlAsync();
@@ -192,7 +191,7 @@ public sealed partial class OcrQueueViewModel
             }
             else
             {
-                _owner.ReportError($"重试下载失败：{result.ErrorMessage}");
+                _owner.ReportError(UiText.Format("FailedToRetryDownload", result.ErrorMessage));
             }
 
             ApplyTaskFilter();

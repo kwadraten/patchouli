@@ -91,7 +91,7 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(request.SshTarget) || request.SshTarget[0] == '-' ||
             request.SshTarget.Any(char.IsWhiteSpace) || request.SshTarget.Any(char.IsControl))
         {
-            throw new ArgumentException("请输入有效的 SSH 主机或别名。", nameof(request.SshTarget));
+            throw new ArgumentException(UiText.Get("EnterAValidSSHHostOrAlias"), nameof(request.SshTarget));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -125,7 +125,7 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
             (int Port, string Token)? announcement = await ready.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
             if (announcement is not { } peer || remote.HasExited)
             {
-                throw new IOException("SSH 会话在远端书库就绪前已退出。");
+                throw new IOException(UiText.Get("SSHExitedBeforeTheRemoteLibraryWas"));
             }
 
             timeout.Token.ThrowIfCancellationRequested();
@@ -144,7 +144,7 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
                                                  timeout.IsCancellationRequested)
         {
-            throw new TimeoutException("SSH 连接超时。");
+            throw new TimeoutException(UiText.Get("SSHConnectionTimedOut"));
         }
         finally
         {
@@ -164,7 +164,7 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
     {
         if (value.Any(character => char.IsControl(character) || character is '\u2028' or '\u2029'))
         {
-            throw new ArgumentException("远端路径不能包含换行或控制字符。", parameterName);
+            throw new ArgumentException(UiText.Get("InvalidRemotePathCharacters"), parameterName);
         }
 
         return "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
@@ -180,7 +180,6 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        // Keep both connections owned by their respective processes even for aliases that use SSH multiplexing.
         startInfo.ArgumentList.Add("-o");
         startInfo.ArgumentList.Add("BatchMode=yes");
         startInfo.ArgumentList.Add("-o");
@@ -192,11 +191,11 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
 
         try
         {
-            return Process.Start(startInfo) ?? throw new IOException("无法启动 SSH 客户端。");
+            return Process.Start(startInfo) ?? throw new IOException(UiText.Get("CannotStartSSHClient"));
         }
         catch (Win32Exception exception)
         {
-            throw new IOException("无法启动 SSH 客户端。", exception);
+            throw new IOException(UiText.Get("CannotStartSSHClient"), exception);
         }
     }
 
@@ -223,7 +222,7 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
             await Task.Delay(100, cancellationToken).ConfigureAwait(false);
         }
 
-        throw new IOException("SSH 端口转发未能建立。");
+        throw new IOException(UiText.Get("SSHPortForwardingFailed"));
     }
 
     private static async Task StopAsync(Process? process)
@@ -245,7 +244,6 @@ public sealed class RemoteSshTunnelSession : IAsyncDisposable
             catch (Exception exception) when (exception is InvalidOperationException or Win32Exception &&
                                               process.HasExited)
             {
-                // SSH exited between the check and the kill request.
             }
 
             await process.WaitForExitAsync().ConfigureAwait(false);

@@ -11,21 +11,19 @@ public sealed partial class MainWindowViewModel
     {
         if (!DesktopUriActivation.TryParse(uri, _virtualAddresses, out DeviceVirtualAddress? target))
         {
-            ReportError("无法解析文献虚拟链接。");
+            ReportError(UiText.Get("CannotParseReferenceLink"));
             return;
         }
 
-        // Same parsed value crosses hydration. Unsupported page kinds reject in the switch without starting a Library.
         await NavigateToParsedVfsUriAsync(uri, target!, true);
     }
 
-    /// <summary>Opens canonical VFS links, whose physical page numbers are one-based.</summary>
     public async Task NavigateToVfsUriAsync(string uri)
     {
         Result<DeviceVirtualAddress> parsed = _virtualAddresses.Parse(uri);
         if (parsed.IsFailure)
         {
-            ReportError(parsed.ErrorMessage ?? "无法解析 Patchouli VFS URI。");
+            ReportError(parsed.ErrorMessage ?? UiText.Get("CannotParsePatchouliVFSURI"));
             return;
         }
 
@@ -41,7 +39,6 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            // Services publish before Library hydration finishes; supported protocol navigation waits for the whole startup.
             await RunStartupAsync(false);
             await ServicesAsync(false);
         }
@@ -98,13 +95,11 @@ public sealed partial class MainWindowViewModel
                 await Shell.RefreshItemsAsync();
                 return;
             default:
-                ReportError($"此 VFS 资源没有对应页面：{uri}");
+                ReportError(UiText.Format("NoPageForThisVFSResource", uri));
                 return;
         }
     }
 
-    /// <summary>Whether a plugin-relative path addresses exactly one declared view resource —
-    /// "views/{view-id}" at one level deep (bare "views" and deeper paths are unsupported).</summary>
     private static bool IsPluginViewPath(string? path, out string? viewId)
     {
         viewId = null;

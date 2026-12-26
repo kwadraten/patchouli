@@ -8,7 +8,6 @@ namespace Patchouli.UI.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    /// <summary>Issue #21: shared link navigation service, usable by every page.</summary>
     public LinkNavigator Links { get; }
 
     private LinkNavigator CreateLinkNavigator()
@@ -21,14 +20,13 @@ public sealed partial class MainWindowViewModel
             ReportRejectedLinkAsync);
     }
 
-    /// <summary>Always shows the actual target address; only an explicit confirm opens it.</summary>
     private async Task<bool> ConfirmExternalLinkAsync(Uri uri)
     {
         ConfirmDialogResult? choice = await Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "打开外部链接",
-                $"即将使用系统默认应用打开以下链接：\n\n{uri.AbsoluteUri}\n\n请确认该地址来源可信，再决定是否打开。",
-                "打开链接"));
+                UiText.Get("OpenExternalLink"),
+                UiText.Format("YourDefaultApplicationWillOpenThisLink", uri.AbsoluteUri),
+                UiText.Get("OpenLink")));
         return choice == ConfirmDialogResult.Confirm;
     }
 
@@ -41,18 +39,18 @@ public sealed partial class MainWindowViewModel
 
     private async Task ReportExternalLinkFailureAsync(Uri uri)
     {
-        ReportError($"无法打开链接：{uri.AbsoluteUri}");
+        ReportError(UiText.Format("CannotOpenLink", uri.AbsoluteUri));
         await Dialogs.ShowDialogAsync<bool>(
-            new InfoDialogViewModel("打开链接",
-                $"无法打开链接：\n\n{uri.AbsoluteUri}\n\n请确认系统存在可处理该链接的默认应用。"));
+            new InfoDialogViewModel(UiText.Get("OpenLink"),
+                UiText.Format("CannotOpenLinkCheckThatADefault", uri.AbsoluteUri)));
     }
 
     private async Task ReportRejectedLinkAsync(string url)
     {
-        string display = string.IsNullOrWhiteSpace(url) ? "（空地址）" : url;
-        ReportError($"链接无效或协议不受支持：{display}");
+        string display = string.IsNullOrWhiteSpace(url) ? UiText.Get("EmptyAddress") : url;
+        ReportError(UiText.Format("InvalidLinkOrUnsupportedProtocol", display));
         await Dialogs.ShowDialogAsync<bool>(
-            new InfoDialogViewModel("无法识别的链接",
-                $"以下链接无效或使用了不支持的协议，不会被打开：\n\n{display}\n\n仅支持 patchouli://、http:// 与 https:// 链接。"));
+            new InfoDialogViewModel(UiText.Get("UnrecognizedLink"),
+                UiText.Format("InvalidOrUnsupportedLink", display)));
     }
 }

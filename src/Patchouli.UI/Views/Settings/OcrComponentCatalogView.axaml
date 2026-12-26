@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:settings="using:Patchouli.UI.ViewModels.Settings"
              xmlns:controls="using:Patchouli.UI.Controls"
@@ -9,10 +10,12 @@
                          Hint="{Binding Description}" Status="{Binding Status}">
     <controls:SettingsCard.Actions>
       <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button Command="{Binding RefreshCommand}" ToolTip.Tip="刷新列表" AutomationProperties.Name="刷新列表">
+        <Button Command="{Binding RefreshCommand}" ToolTip.Tip="{loc:Text RefreshList}"
+                AutomationProperties.Name="{loc:Text RefreshList}">
           <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
         </Button>
-        <Button Click="AddExtensionClicked" ToolTip.Tip="添加扩展" AutomationProperties.Name="添加扩展">
+        <Button Click="AddExtensionClicked" ToolTip.Tip="{loc:Text AddExtension}"
+                AutomationProperties.Name="{loc:Text AddExtension}">
           <lucide:Lucide Icon="Plus" Width="16" Height="16" />
         </Button>
       </StackPanel>
@@ -36,11 +39,12 @@
               </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Button Command="{Binding ShowSourceCommand}" IsVisible="{Binding CanShowSource}"
-                        ToolTip.Tip="查看/编辑 FSX 源码" AutomationProperties.Name="扩展源码">
+                        ToolTip.Tip="{loc:Text ViewOrEditFSXSource}"
+                        AutomationProperties.Name="{loc:Text ExtensionSource}">
                   <lucide:Lucide Icon="BookOpen" Width="16" Height="16" />
                 </Button>
                 <Button x:Name="ConfigureComponentButton" Command="{Binding ConfigureCommand}"
-                        ToolTip.Tip="配置" AutomationProperties.Name="配置">
+                        ToolTip.Tip="{loc:Text Configure}" AutomationProperties.Name="{loc:Text Configure}">
                   <lucide:Lucide Icon="Settings" Width="16" Height="16" />
                 </Button>
               </StackPanel>

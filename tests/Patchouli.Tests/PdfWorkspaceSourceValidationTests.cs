@@ -657,7 +657,7 @@ public sealed class PdfWorkspaceSourceValidationTests : IDisposable
             "src", "Patchouli.UI", "ViewModels", "Ocr", "PdfWorkspaceViewModel.cs"));
 
         xaml.Should().Contain("IsVisible=\"{Binding IsSourceValidating}\"");
-        xaml.Should().Contain("Text=\"正在验证源文件...\"");
+        xaml.Should().Contain("Text=\"{loc:Text VerifyingSourceFile}\"");
         xaml.Should().Contain("IsVisible=\"{Binding HasSourceWarning}\"");
         xaml.Should().Contain("Text=\"{Binding SourceWarning}\"");
         xaml.Should().NotContain("IsModal", "source validation must never block the UI with a modal");

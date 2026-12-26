@@ -10,14 +10,6 @@ using Patchouli.UI.Diagnostics;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-/// The MinerU engine-row configuration dialog: real model version, polling timeout and masked
-/// credential backed by the existing <see cref="MainWindowViewModel"/> MinerU persistence paths.
-/// MinerU is built-in and has no extension package, so this dialog deliberately exposes no FSX
-/// source surface. The <see cref="HostServices"/> and library generation captured at load time
-/// guard every read/apply — a library switch while the dialog is open makes edits and saves
-/// report honestly instead of persisting into the new context.
-/// </summary>
 public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -70,16 +62,13 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
     public IReadOnlyList<string> MinerUModelVersionOptions { get; } =
         new ReadOnlyCollection<string>(["vlm", "pipeline"]);
 
-    /// <summary>Persisted credential fact — independent of whatever the input currently shows.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool HasPersistedCredential => !string.IsNullOrWhiteSpace(_persistedToken);
+    [ExcludeFromDerivedGeneration] public bool HasPersistedCredential => !string.IsNullOrWhiteSpace(_persistedToken);
 
-    /// <summary>Credential display: the persisted fact plus a pending-replacement hint.</summary>
     [ExcludeFromDerivedGeneration]
     public string MinerUCredentialStatus =>
-        (HasPersistedCredential ? "已配置 ProviderCredential" : "未配置 ProviderCredential") +
+        (HasPersistedCredential ? UiText.Get("ProviderCredentialConfigured") : UiText.Get("NoProviderCredential")) +
         (MinerUTokenInput.Trim().Length > 0 && MinerUTokenInput.Trim() != _persistedToken
-            ? " · 已输入新 token，保存后生效"
+            ? UiText.Get("NewTokenEnteredSaveToApply")
             : "");
 
     [ExcludeFromDerivedGeneration] public bool CanEdit => !IsBusy;
@@ -94,7 +83,6 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
     public AsyncCommand SaveCommand { get; }
     public AsyncCommand RemoveCredentialCommand { get; }
 
-    /// <summary>Closing signal for the dialog window: true after a successful save.</summary>
     public Action<bool>? RequestClose { get; set; }
 
     [ExcludeFromDerivedGeneration]
@@ -104,14 +92,13 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
     public async Task LoadAsync()
     {
         HostServices services = await _main.ServicesAsync();
-        // Credential reads stay off the dispatcher; SQLite async often completes synchronously.
         Result<string> secret =
             await Task.Run(() => services.Credentials.GetActiveSecretForProviderAsync(ProviderIds.MinerU));
         _services = services;
         _libraryGeneration = _main.LibraryGeneration;
         if (IsStaleContext)
         {
-            Status = "书库已切换，请重新打开 MinerU 配置。";
+            Status = UiText.Get("LibraryChangedReopenMinerUSettings");
             return;
         }
 
@@ -180,8 +167,8 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
 
         if (IsStaleContext)
         {
-            LastError = "书库已切换；请重新打开 MinerU 配置窗口后再保存。";
-            Status = "无法保存";
+            LastError = UiText.Get("LibraryChangedReopenMinerUSettingsBeforeSaving");
+            Status = UiText.Get("CannotSave");
             return;
         }
 
@@ -190,8 +177,6 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
         int editVersion = _editVersion;
         try
         {
-            // An empty token field never authorizes a credential removal: model-only saves keep
-            // the persisted secret; only the explicit remove command deletes it.
             string token = MinerUTokenInput.Trim();
             string modelVersion = NormalizeModelVersion(MinerUModelVersion);
             int pollingTimeout = Math.Clamp(MinerUPollingTimeoutSeconds, 30, 3600);
@@ -200,13 +185,11 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
                 : await _main.SaveMinerUModelSettingsAsync(modelVersion, pollingTimeout);
             if (!saved)
             {
-                LastError = "MinerU 设置保存失败。";
-                Status = "保存失败";
+                LastError = UiText.Get("FailedToSaveMinerUSettings");
+                Status = UiText.Get("SaveFailedLabel");
                 return;
             }
 
-            // Persisted facts update unconditionally — the host call already committed them;
-            // token facts only change when a token was actually supplied.
             _persistedModelVersion = modelVersion;
             _persistedPollingTimeoutSeconds = pollingTimeout;
             if (token.Length > 0)
@@ -216,25 +199,23 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
 
             if (IsStaleContext)
             {
-                Status = "已保存；书库已切换，请重新打开窗口确认。";
+                Status = UiText.Get("SettingsSavedLibraryChanged");
                 return;
             }
 
             if (_editVersion == editVersion)
             {
                 _isSyncing = true;
-                // An empty-token model-only save keeps the stored secret — mirror the real
-                // persisted credential back into the masked input instead of leaving it blank.
                 MinerUTokenInput = _persistedToken;
                 MinerUModelVersion = modelVersion;
                 MinerUPollingTimeoutSeconds = pollingTimeout;
                 _isSyncing = false;
-                Status = "已保存";
+                Status = UiText.Get("Saved");
                 RequestClose?.Invoke(true);
             }
             else
             {
-                Status = "已保存；检测到保存期间的新修改，请再次保存。";
+                Status = UiText.Get("SavedNewEditsDetectedSaveAgain");
             }
 
             Raise(nameof(HasPersistedCredential));
@@ -244,7 +225,7 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
         {
             UnexpectedExceptions.Sink.Report(exception, "mineru-config-dialog", nameof(SaveAsync));
             LastError = exception.Message;
-            Status = "保存失败：" + exception.Message;
+            Status = UiText.Get("SaveFailedPrefix") + exception.Message;
         }
         finally
         {
@@ -261,8 +242,8 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
 
         if (IsStaleContext)
         {
-            LastError = "书库已切换；请重新打开 MinerU 配置窗口后再移除凭据。";
-            Status = "无法移除凭据";
+            LastError = UiText.Get("LibraryChangedReopenMinerUSettingsBeforeRemoving");
+            Status = UiText.Get("CannotRemoveCredentials");
             return;
         }
 
@@ -271,18 +252,17 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
         int editVersion = _editVersion;
         try
         {
-            // The host path runs its own confirmation dialog; a declined removal is not an error.
             bool removed = await _main.RemoveMinerUCredentialAsync();
             if (!removed)
             {
-                Status = "未移除凭据。";
+                Status = UiText.Get("CredentialsRetained");
                 return;
             }
 
             _persistedToken = "";
             if (IsStaleContext)
             {
-                Status = "MinerU 凭据已移除；书库已切换，请重新打开窗口确认。";
+                Status = UiText.Get("MinerUCredentialRemovalLibraryChanged");
                 return;
             }
 
@@ -293,7 +273,7 @@ public sealed partial class MinerUConfigurationDialogViewModel : ViewModelBase
                 _isSyncing = false;
             }
 
-            Status = "MinerU 凭据已移除。";
+            Status = UiText.Get("MinerUCredentialsRemoved");
             Raise(nameof(HasPersistedCredential));
             Raise(nameof(MinerUCredentialStatus));
         }

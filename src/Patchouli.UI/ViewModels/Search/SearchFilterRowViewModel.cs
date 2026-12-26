@@ -25,7 +25,6 @@ public sealed record SearchModeOption
     public string Hint { get; }
 }
 
-/// <summary>One selectable key in the advanced-search filter row.</summary>
 public sealed record SearchFilterKeyOption
 {
     public SearchFilterKeyOption(string key, string label, bool isText)
@@ -41,15 +40,15 @@ public sealed record SearchFilterKeyOption
 
     public static readonly SearchFilterKeyOption[] All =
     [
-        new(BibliographicSearchFilterKeys.Title, "题名", true),
-        new(BibliographicSearchFilterKeys.Author, "作者", true),
-        new(BibliographicSearchFilterKeys.Identifier, "标识符", true),
-        new(BibliographicSearchFilterKeys.ItemType, "题录类型", false),
-        new(BibliographicSearchFilterKeys.ItemStatus, "条目状态", false),
-        new(BibliographicSearchFilterKeys.PrimaryDocumentOcrIndexStatus, "OCR 索引状态", false),
-        new(BibliographicSearchFilterKeys.Citable, "可引用", false),
-        new(BibliographicSearchFilterKeys.Tag, "标签（精确）", true),
-        new(BibliographicSearchFilterKeys.CollectionId, "集合", false)
+        new(BibliographicSearchFilterKeys.Title, UiText.Get("BibliographicTitle"), true),
+        new(BibliographicSearchFilterKeys.Author, UiText.Get("Author"), true),
+        new(BibliographicSearchFilterKeys.Identifier, UiText.Get("Identifiers"), true),
+        new(BibliographicSearchFilterKeys.ItemType, UiText.Get("ItemType"), false),
+        new(BibliographicSearchFilterKeys.ItemStatus, UiText.Get("ItemStatus"), false),
+        new(BibliographicSearchFilterKeys.PrimaryDocumentOcrIndexStatus, UiText.Get("OCRIndexState"), false),
+        new(BibliographicSearchFilterKeys.Citable, UiText.Get("Citable"), false),
+        new(BibliographicSearchFilterKeys.Tag, UiText.Get("TagExact"), true),
+        new(BibliographicSearchFilterKeys.CollectionId, UiText.Get("Collections"), false)
     ];
 
     public static SearchFilterKeyOption For(string key)
@@ -58,7 +57,6 @@ public sealed record SearchFilterKeyOption
     }
 }
 
-/// <summary>A dynamic filter row in the advanced-search form; rows combine with AND.</summary>
 public sealed partial class SearchFilterRowViewModel : ViewModelBase
 {
     private readonly SearchFiltersViewModel _owner;

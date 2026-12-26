@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Patchouli.UI.ViewModels.Dialogs"
         x:Class="Patchouli.UI.Views.TaskQueueErrorsDialog"
@@ -24,7 +25,7 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
     </ScrollViewer>
-    <Button Grid.Row="1" Content="关闭" Command="{Binding ConfirmCommand}" Classes="Primary"
+    <Button Grid.Row="1" Content="{loc:Text Close}" Command="{Binding ConfirmCommand}" Classes="Primary"
             HorizontalAlignment="Right" IsDefault="True" />
   </Grid>
 </Window>

@@ -1,0 +1,22 @@
+#!/bin/sh
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)" || exit 1
+export PATH="$HERE/usr/bin:$PATH"
+
+terminate() {
+    trap '' TERM INT
+    if [ -n "$!" ]; then
+        kill -TERM "$!" 2>/dev/null
+        wait "$!"
+    fi
+    exit 143
+}
+
+trap terminate TERM INT
+exec 3<&0
+while true; do
+    "$HERE/usr/bin/Patchouli.UI" --restart-via-launcher "$@" <&3 3<&- &
+    wait "$!"
+    status=$?
+    [ "$status" -eq 75 ] || exit "$status"
+    set --
+done

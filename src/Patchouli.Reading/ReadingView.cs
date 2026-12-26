@@ -17,17 +17,6 @@ using Patchouli.Core.Ids;
 
 namespace Patchouli.Reading;
 
-/// <summary>
-/// A read-only, single-visual reading surface for one or two <see cref="ReadingScene"/> columns.
-/// Every block is laid out once per (content, width) and drawn with cached TextLayouts; Render
-/// culls blocks outside the hosting ScrollViewer's viewport. With a <see cref="TranslationScene"/>
-/// set, source and translation blocks pair up by index in one of the two compare layouts
-/// (<see cref="ReadingCompareMode"/>); a missing translation partner renders the muted 未翻译
-/// placeholder instead of falling back to source text. Text selection spans blocks inside one
-/// column and never crosses columns; the context menu copies the selection and (source column,
-/// when <see cref="CanEditSelection"/>) raises <see cref="EditSelectionRequested"/>. Media blocks
-/// draw their normalized page region as a source sub-rect of an in-memory page bitmap.
-/// </summary>
 public sealed class ReadingView : Control, ICustomHitTest
 {
     private const double BodyBlockGap = 8;
@@ -76,18 +65,12 @@ public sealed class ReadingView : Control, ICustomHitTest
     public static readonly StyledProperty<DocumentBoxId?> SelectedBoxIdProperty =
         AvaloniaProperty.Register<ReadingView, DocumentBoxId?>(nameof(SelectedBoxId));
 
-    // Optional resolver for media block page bitmaps. Without one, media blocks stay placeholders.
     public static readonly StyledProperty<IReadingImageSource?> ImageSourceProperty =
         AvaloniaProperty.Register<ReadingView, IReadingImageSource?>(nameof(ImageSource));
 
-    // Selection accent injected by the call site (e.g. {DynamicResource PrimaryBrush}) so the
-    // highlight follows the global palette. The control derives the translucent fill and the
-    // opaque marker bar from this brush; nothing is drawn while it is unset or not solid.
     public static readonly StyledProperty<IBrush?> SelectionAccentBrushProperty =
         AvaloniaProperty.Register<ReadingView, IBrush?>(nameof(SelectionAccentBrush));
 
-    // Whether the source column's context menu offers 编辑选中文本. The host turns it on only for
-    // surfaces where opening the box editor makes sense; translation selections never get it.
     public static readonly StyledProperty<bool> CanEditSelectionProperty =
         AvaloniaProperty.Register<ReadingView, bool>(nameof(CanEditSelection));
 
@@ -179,31 +162,18 @@ public sealed class ReadingView : Control, ICustomHitTest
         set => SetValue(CanEditSelectionProperty, value);
     }
 
-    /// <summary>Raised after <see cref="MeasureOverride"/> has refreshed the block layout, so a host
-    /// can apply scroll anchoring once the reading surface has a real measured width.</summary>
     public event EventHandler? Measured;
 
-    /// <summary>Raised on a press with the clicked block's column and source box linkage (null on
-    /// empty space or unlinked content).</summary>
     public event EventHandler<ReadingBlockActivation>? BlockClicked;
 
-    /// <summary>Raised by the source column's 编辑选中文本 command with the selected boxes in
-    /// reading order, the selected text, and the first selected block's page index.</summary>
     public event EventHandler<ReadingEditSelectionRequest>? EditSelectionRequested;
 
-    /// <summary>Raised when a hyperlink span (paragraph inline or table cell) is clicked without
-    /// a drag selection: press and release land on the same link and the selection stays empty.
-    /// The view never navigates itself; the host receives the actual target URL.</summary>
     public event EventHandler<ReadingLinkActivation>? LinkClicked;
 
-    /// <summary>The active selection, or null when none was started. Selection never spans
-    /// columns.</summary>
     public ReadingSelection? Selection => _selection;
 
     public bool HasSelection => _selection is { IsEmpty: false };
 
-    // Theme-resolved brushes/pens; replaced in OnAttachedToVisualTree. Kept immutable so they can be
-    // shared freely across render passes without allocating.
     private ImmutableSolidColorBrush _foreground = FallbackForeground;
     private ImmutableSolidColorBrush _muted = FallbackMuted;
     private ImmutableSolidColorBrush _surfaceHigh = FallbackSurfaceHigh;
@@ -213,8 +183,6 @@ public sealed class ReadingView : Control, ICustomHitTest
     private ImmutablePen _gridPen = new(FallbackOutline, 1);
     private ImmutablePen _dividerPen = new(FallbackOutline, 1);
 
-    // Derived from SelectionAccentBrush on demand; keyed by color so a live palette switch (which
-    // mutates the shared brush instance in place) is picked up on the next render pass.
     private ImmutableSolidColorBrush? _selectionFill;
     private ImmutableSolidColorBrush? _selectionBar;
     private Color _selectionAccentColor;
@@ -229,18 +197,12 @@ public sealed class ReadingView : Control, ICustomHitTest
 
     private bool _selecting;
 
-    // The link under the pointer at press time; a click activates it only when the release lands
-    // on the same link and no drag selection happened in between.
     private string? _pressedLinkUrl;
 
     private readonly MenuFlyout _contextFlyout = new();
-    private readonly MenuItem _copyItem = new() { Header = "复制" };
-    private readonly MenuItem _editItem = new() { Header = "编辑选中文本" };
+    private readonly MenuItem _copyItem = new() { Header = ReadingText.Get("Copy") };
+    private readonly MenuItem _editItem = new() { Header = ReadingText.Get("EditSelection") };
 
-    // Decoded page bitmaps keyed by image key, plus the load bookkeeping that keeps one key from
-    // being requested twice. All are touched on the UI thread only. The host layer above decides
-    // retention (e.g. visible pages ±1 for whole-book reading) and drops keys from its cache; the
-    // view only ever holds what its current blocks reference.
     private readonly Dictionary<string, IImage> _images = new(StringComparer.Ordinal);
     private readonly HashSet<string> _imagesInFlight = new(StringComparer.Ordinal);
     private readonly HashSet<string> _imagesFailed = new(StringComparer.Ordinal);
@@ -249,23 +211,15 @@ public sealed class ReadingView : Control, ICustomHitTest
     private int _imageGeneration;
     private ScrollViewer? _imageScrollViewer;
 
-    /// <inheritdoc/>
     public bool HitTest(Point point)
     {
-        // Bounded to the control's own rect: the composition hit tester defers entirely to this
-        // method for the whole visual (no bounds pre-check, ClipToBounds is off), so an
-        // unconditional true would swallow every press inside the hosting ScrollViewer's clip —
-        // including the page badge rail beside the view. Anywhere inside the bounds (including
-        // below the last block) still reaches OnPointerPressed so empty space clears selection.
         return new Rect(Bounds.Size).Contains(point);
     }
 
-    /// <inheritdoc/>
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         ResolveThemeBrushes();
-        // Foreground/background are baked into TextLayout, so a theme change invalidates the cache.
         _layoutValid = false;
         if (IsActive)
         {
@@ -286,7 +240,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
     }
 
-    /// <inheritdoc/>
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
@@ -302,9 +255,6 @@ public sealed class ReadingView : Control, ICustomHitTest
 
     private void OnImageScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        // Render culls blocks to the viewport and scrolling does not re-invoke Render on its own,
-        // so without a repaint freshly exposed content stays blank until a click or a completed
-        // image load happens to invalidate the view.
         InvalidateVisual();
         if (IsActive)
         {
@@ -312,7 +262,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
     }
 
-    /// <inheritdoc/>
     protected override Size MeasureOverride(Size availableSize)
     {
         base.MeasureOverride(availableSize);
@@ -322,20 +271,18 @@ public sealed class ReadingView : Control, ICustomHitTest
         return new Size(width, _totalHeight);
     }
 
-    /// <inheritdoc/>
     public override void Render(DrawingContext context)
     {
         double width = NormalizeWidth(Bounds.Width);
         EnsureLayout(width);
         EnsureImageLoads();
-        // Transparent fill makes the transparent gaps between blocks hit-testable.
         context.FillRectangle(TransparentBrush, new Rect(Bounds.Size));
         (double visibleTop, double visibleBottom) = VisibleRange();
         foreach (BlockLayout layout in AllBlocks())
         {
             if (layout.Top + layout.Height < visibleTop || layout.Top > visibleBottom)
             {
-                continue; // off-screen: advance nothing, issue no draw commands
+                continue;
             }
 
             DrawSelection(context, layout);
@@ -343,8 +290,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
     }
 
-    /// <summary>Measured block rectangles in reading order per column, after layout. Exposes the
-    /// block geometry the drawing pass uses (page rails, hit testing, tests).</summary>
     public IReadOnlyList<ReadingMeasuredBlock> GetMeasuredBlocks()
     {
         EnsureLayout(_layoutWidth > 0 ? _layoutWidth : NormalizeWidth(Bounds.Width));
@@ -354,9 +299,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             measured.Add(new ReadingMeasuredBlock(layout.Column, layout.BlockIndex,
                 new Rect(layout.Left, layout.Top, layout.Width, layout.Height),
                 layout.Source.Kind, layout.Source.BoxId, layout.Source.PageIndex));
-            // A logical continuation still occupies geometry on every contributing page. Expose
-            // its page/box anchors to page rails and navigation without fabricating separate text
-            // blocks (selection and links continue to use the single logical block).
             if (layout.Source.Segments is { Count: > 0 } segments)
             {
                 foreach (ReadingBlockSegment segment in segments.Skip(1))
@@ -375,9 +317,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return measured;
     }
 
-    /// <summary>Hit-tests a view point to the column, block and character position under it.
-    /// Character positions map to the block's displayed text; composite blocks (tables, media,
-    /// dividers) resolve to the start or end of their plain text by vertical midpoint.</summary>
     public bool TryHitTestPosition(
         Point point, out ReadingColumnRole column, out int blockIndex, out int characterIndex)
     {
@@ -402,9 +341,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return false;
     }
 
-    /// <summary>Hit-tests a view point against the hyperlink spans recorded during layout
-    /// (paragraph inline links and table cell links). Returns the actual target URL, never the
-    /// display text.</summary>
     public bool TryGetLinkAt(Point point, out string url)
     {
         return TryGetLinkAt(point, out _, out url);
@@ -458,8 +394,6 @@ public sealed class ReadingView : Control, ICustomHitTest
                     continue;
                 }
 
-                // The cell text is drawn inset by the cell padding, so the link spans (offsets
-                // into the cell text) are hit-tested against the inset origin.
                 Point local = new(point.X - cellX - TableCellPadX, point.Y - cellY - TableCellPadY);
                 if (TryHitLinkSpan(cell.Text, local, links, out url))
                 {
@@ -475,9 +409,6 @@ public sealed class ReadingView : Control, ICustomHitTest
     private static bool TryHitLinkSpan(
         TextLayout text, Point local, IReadOnlyList<ReadingLinkSpan> links, out string url)
     {
-        // HitTestPoint returns the leading edge of the glyph under the point; a span owns
-        // [Start, Start+Length), so a trailing-edge hit on the last link character still lands
-        // inside while the first character after the link does not.
         int index = text.HitTestPoint(local).TextPosition;
         foreach (ReadingLinkSpan span in links)
         {
@@ -492,7 +423,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return false;
     }
 
-    /// <summary>Starts (or collapses) the selection at a position in the given column.</summary>
     public void BeginSelection(ReadingColumnRole column, int blockIndex, int characterIndex)
     {
         ReadingTextPosition position = ClampPosition(column, blockIndex, characterIndex);
@@ -500,8 +430,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         InvalidateVisual();
     }
 
-    /// <summary>Extends the selection's focus to a position. A position in the other column is
-    /// clamped to this column's boundary: a selection never crosses columns.</summary>
     public void ExtendSelection(ReadingColumnRole column, int blockIndex, int characterIndex)
     {
         if (_selection is not { } selection)
@@ -526,8 +454,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
     }
 
-    /// <summary>The selected text: the covered blocks' displayed text in reading order, joined by
-    /// line breaks, trimmed to the selection's character bounds in the boundary blocks.</summary>
     public string GetSelectedText()
     {
         if (_selection is not { } selection || selection.IsEmpty)
@@ -553,8 +479,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return string.Join("\n", parts);
     }
 
-    /// <summary>The distinct source boxes covered by the selection, in reading order. The host
-    /// opens the first one for editing.</summary>
     public IReadOnlyList<DocumentBoxId> GetSelectedBoxIds()
     {
         if (_selection is not { } selection)
@@ -591,7 +515,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return ids;
     }
 
-    /// <summary>Plain text of both columns for accessibility (see <see cref="ReadingAutomationPeer"/>).</summary>
     public string GetPlainText()
     {
         StringBuilder builder = new();
@@ -604,8 +527,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return builder.ToString();
     }
 
-    /// <summary>Copies the selection to the platform clipboard. Returns false when there is no
-    /// selection or no clipboard is available.</summary>
     public async Task<bool> CopySelectionAsync()
     {
         if (!HasSelection)
@@ -623,13 +544,11 @@ public sealed class ReadingView : Control, ICustomHitTest
         return true;
     }
 
-    /// <inheritdoc/>
     protected override AutomationPeer OnCreateAutomationPeer()
     {
         return new ReadingAutomationPeer(this);
     }
 
-    /// <inheritdoc/>
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -658,7 +577,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         e.Pointer.Capture(this);
     }
 
-    /// <inheritdoc/>
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
@@ -679,16 +597,12 @@ public sealed class ReadingView : Control, ICustomHitTest
         Cursor = overLink || overBox ? HandCursor : Cursor.Default;
     }
 
-    /// <inheritdoc/>
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
         bool wasSelecting = _selecting;
         _selecting = false;
         e.Pointer.Capture(null);
-        // A link activates on a plain click: same link under press and release, and no drag
-        // selection in between (selecting link text must not navigate). One release raises the
-        // event at most once.
         string? pressedLink = _pressedLinkUrl;
         _pressedLinkUrl = null;
         if (wasSelecting &&
@@ -702,14 +616,12 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
     }
 
-    /// <inheritdoc/>
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
         Cursor = Cursor.Default;
     }
 
-    /// <inheritdoc/>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -725,8 +637,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         e.Handled = true;
         _copyItem.IsEnabled = HasSelection;
         _editItem.IsVisible = CanEditSelection && _selection?.Column == ReadingColumnRole.Source && HasSelection;
-        // Show at the pointer (like a ContextFlyout), not anchored to the control: the menu must
-        // appear on the selection the user just made, wherever it is inside the reading surface.
         _contextFlyout.ShowAt(this, true);
     }
 
@@ -740,8 +650,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         RaiseEditSelection();
     }
 
-    /// <summary>Raises <see cref="EditSelectionRequested"/> for the active source-column selection.
-    /// Invoked by the context menu's 编辑选中文本 item and by tests.</summary>
     public void RaiseEditSelection()
     {
         if (_selection is not { Column: ReadingColumnRole.Source } selection || selection.IsEmpty)
@@ -899,8 +807,6 @@ public sealed class ReadingView : Control, ICustomHitTest
                     : ReadingBlock.Untranslated(sourceBlock.BoxId, sourceBlock.PageIndex);
                 BlockLayout left = BuildBlock(sourceBlock, columnWidth);
                 BlockLayout right = BuildBlock(translationBlock, columnWidth);
-                // Matched tops: both sides of a pair start at the same y; the row is as tall as
-                // its taller side, so the next pair's top lines up across columns again.
                 double top = y + Math.Max(TopGap(sourceBlock.Kind), TopGap(translationBlock.Kind));
                 left.Column = ReadingColumnRole.Source;
                 left.BlockIndex = index;
@@ -926,8 +832,6 @@ public sealed class ReadingView : Control, ICustomHitTest
                     : ReadingBlock.Untranslated(sourceBlock.BoxId, sourceBlock.PageIndex);
                 BlockLayout above = BuildBlock(sourceBlock, width);
                 BlockLayout below = BuildBlock(translationBlock, Math.Max(1, width - StackedTranslationIndent));
-                // Stacked: the translation sits underneath its source inside the same paired
-                // block, slightly indented so the pair reads as one unit.
                 double top = y + TopGap(sourceBlock.Kind);
                 above.Column = ReadingColumnRole.Source;
                 above.BlockIndex = index;
@@ -1062,10 +966,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             Math.Max(1, maxWidth));
     }
 
-    // Inline markup is flattened into one string plus per-range run-property overrides, so a single
-    // TextLayout wraps bold/italic/code/link spans across lines the way flowing text should. Link
-    // ranges (character offsets into the flattened string plus the actual target URL) are collected
-    // into <paramref name="links"/> for hit testing.
     private TextLayout BuildInlineLayout(
         IReadOnlyList<MarkdownInlineModel> inlines,
         IBrush foreground,
@@ -1136,9 +1036,6 @@ public sealed class ReadingView : Control, ICustomHitTest
                         links);
                     break;
                 case "link":
-                    // The link destination lives in Text; Children carry the display runs. Nested
-                    // styles (strong/em around or inside the link) keep LinkUrl flowing down so
-                    // every display character is attributed to the link.
                     AppendChildren(inline, style with { Link = true, LinkUrl = inline.Text }, foreground,
                         bodySize, builder, spans, links);
                     break;
@@ -1225,10 +1122,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             style.Baseline, null, null);
     }
 
-    // TextDecorations.Underline/Strikethrough are static AvaloniaObjects owned by the first thread
-    // that touches them; sharing them across headless sessions (each with its own dispatcher
-    // thread) throws cross-thread access errors on render. Fresh instances render identically
-    // (only Location is set, same as the statics) and stay on the calling thread.
     private static TextDecorationCollection CreateDecorations(params TextDecorationLocation[] locations)
     {
         TextDecorationCollection decorations = [];
@@ -1256,7 +1149,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             .ToArray();
         double[] natural = new double[columns];
         Array.Fill(natural, MinColumnWidth);
-        // Pass 1: each column's natural width from unshaped wrapping ("no wrap" measurement).
         for (int column = 0; column < columns; column++)
         {
             foreach (ReadingTableCell cell in cells.Where(cell => cell.Column == column && cell.ColumnSpan == 1))
@@ -1289,7 +1181,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             }
         }
 
-        // Cap each column, then share the full width proportionally so the grid spans the viewport.
         double total = 0;
         double cap = Math.Max(80, available * 0.55);
         for (int column = 0; column < columns; column++)
@@ -1316,7 +1207,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             }
         }
 
-        // Pass 2: build the wrapped cell layouts at the assigned widths.
         TableLayout result = new()
         {
             Rows = rows,
@@ -1367,8 +1257,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return result;
     }
 
-    // A linked cell draws its link ranges underlined in the link brush, like paragraph links. The
-    // span offsets index into the cell's own text, so they ride along with wrapping unchanged.
     private TextLayout BuildCellTextLayout(ReadingTableCell cell, double bodySize, double maxWidth)
     {
         Typeface typeface = cell.IsHeader ? BodyBoldTypeface() : BodyTypeface();
@@ -1420,8 +1308,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         BlockLayout layout = new()
         {
             Source = block,
-            // Media blocks are built here rather than by BuildBlock's initializer, so the block
-            // width has to be carried over: DrawMedia centres the image with (Width - DestWidth)/2.
             Width = Math.Max(1, width),
             PlainText = block.Kind == "equation"
                 ? block.Text
@@ -1431,7 +1317,7 @@ public sealed class ReadingView : Control, ICustomHitTest
         };
         double innerWidth = Math.Max(1, width - 2 * MediaPadding);
         layout.MediaLabel = BuildRawLayout(
-            block.MediaLabel ?? "媒体", BodyBoldTypeface(), bodySize, _foreground, innerWidth,
+            block.MediaLabel ?? ReadingText.Get("Media"), BodyBoldTypeface(), bodySize, _foreground, innerWidth,
             TextAlignment.Center);
         layout.Text = block.Kind == "equation" || string.IsNullOrWhiteSpace(block.Text)
             ? null
@@ -1443,13 +1329,10 @@ public sealed class ReadingView : Control, ICustomHitTest
             : null;
         if (image is null || block.Image is not { } imageRegion)
         {
-            // No image (yet): the placeholder card keeps the block's height stable.
             layout.Height = 2 * MediaPadding + captionHeight;
             return layout;
         }
 
-        // The normalized region is drawn straight out of the in-memory page bitmap: no cropped
-        // image file is ever produced.
         (Rect source, Size destination) = ReadingMediaGeometry.ComputeDrawRects(
             image.Size, imageRegion.Region, innerWidth, MaxMediaImageHeight);
         layout.MediaImage = image;
@@ -1512,7 +1395,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             return;
         }
 
-        // Composite blocks (tables, media, dividers) highlight as a whole rectangle.
         context.FillRectangle(fill, new Rect(layout.Left, layout.Top, layout.Width, layout.Height));
     }
 
@@ -1648,8 +1530,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         layout.Text?.Draw(context, new Point(layout.Left + MediaPadding, y));
     }
 
-    // Loads one page bitmap exactly once, then hands the result back to the UI thread. A faulted
-    // load is treated like a missing image: the placeholder card stays and no retry is scheduled.
     private void EnsureImageLoads()
     {
         IReadingImageSource? source = ImageSource;
@@ -1706,7 +1586,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
         catch (OperationCanceledException)
         {
-            // Scene replacement and detach cancel pending loads.
         }
         catch (Exception exception)
         {
@@ -1714,7 +1593,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         }
         finally
         {
-            // The source may complete on a pool thread, so the cache is only touched on the UI thread.
             if (Dispatcher.UIThread.CheckAccess())
             {
                 ApplyImage(imageKey, image, source, generation);
@@ -1772,7 +1650,6 @@ public sealed class ReadingView : Control, ICustomHitTest
             cancellation.Dispose();
         }
 
-        // Cancelled keys drop out of the in-flight set so a later attach retries them.
         _imagesInFlight.Clear();
     }
 
@@ -1880,7 +1757,6 @@ public sealed class ReadingView : Control, ICustomHitTest
     {
         if (layout.Text is not { } text)
         {
-            // Composite blocks resolve to their plain-text start or end by vertical midpoint.
             return point.Y < layout.Top + layout.Height / 2 ? 0 : layout.PlainText.Length;
         }
 
@@ -1903,8 +1779,6 @@ public sealed class ReadingView : Control, ICustomHitTest
         return new ReadingTextPosition(clampedBlock, clampedCharacter);
     }
 
-    // Cross-column drags clamp to the selection column's far boundary instead of entering the
-    // other column.
     private ReadingTextPosition ClampToColumnBounds(
         ReadingColumnRole column, int blockIndex, int characterIndex, ReadingTextPosition inColumnStart)
     {
@@ -2020,8 +1894,6 @@ public sealed class ReadingView : Control, ICustomHitTest
 
         public TextLayout? Text;
 
-        // Hyperlink spans over PlainText for inline-laid-out blocks (offsets match the flattened
-        // TextLayout string); null when the block has no links.
         public List<ReadingLinkSpan>? Links;
         public TextLayout? MediaLabel;
         public TableLayout? Table;

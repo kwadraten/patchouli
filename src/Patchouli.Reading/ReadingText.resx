@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Chart" xml:space="preserve"><value>图表</value></data>
+  <data name="Copy" xml:space="preserve"><value>复制</value></data>
+  <data name="EditSelection" xml:space="preserve"><value>编辑选中文本</value></data>
+  <data name="Equation" xml:space="preserve"><value>公式</value></data>
+  <data name="Image" xml:space="preserve"><value>图像</value></data>
+  <data name="Media" xml:space="preserve"><value>媒体</value></data>
+  <data name="ReadingContent" xml:space="preserve"><value>阅读内容</value></data>
+  <data name="Untranslated" xml:space="preserve"><value>未翻译</value></data>
+</root>

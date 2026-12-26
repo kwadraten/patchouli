@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Patchouli.UI.ViewModels.Dialogs"
         xmlns:lucide="using:Patchouli.Lucide.Avalonia"
@@ -20,16 +21,16 @@
         <StackPanel Orientation="Horizontal" Spacing="8">
           <lucide:Lucide Icon="Server" Width="18" Height="18"
                          StrokeBrush="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" />
-          <TextBlock Text="Patchouli MCP 连接配置" FontSize="17" FontWeight="SemiBold"
+          <TextBlock Text="{loc:Text PatchouliMCPConnection}" FontSize="17" FontWeight="SemiBold"
                      Foreground="{DynamicResource OnSurfaceBrush}" VerticalAlignment="Center" />
         </StackPanel>
-        <TextBlock Text="{Binding FileName, StringFormat='目标文件：{0}（仅写入当前 Library 的 Agent 工作目录）'}"
+        <TextBlock Text="{Binding FileName, StringFormat={loc:Text TargetFileInTheCurrentLibraryS}}"
                    FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-        <TextBlock Text="写入成功后将自动重启当前 Agent，当前终端中的任务会被中断。Patchouli 不会修改你的全局 Agent 配置。"
+        <TextBlock Text="{loc:Text AgentRestartConfirmation}"
                    FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
       </StackPanel>
 
-      <TextBlock Grid.Row="1" Text="配置内容（只读预览）" FontSize="13" FontWeight="SemiBold"
+      <TextBlock Grid.Row="1" Text="{loc:Text ConfigurationPreviewReadOnly}" FontSize="13" FontWeight="SemiBold"
                  Foreground="{DynamicResource OnSurfaceBrush}" />
       <Border Grid.Row="2" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
               CornerRadius="6" Background="{DynamicResource SurfaceContainerLowestBrush}" Padding="1">
@@ -39,7 +40,7 @@
       </Border>
 
       <StackPanel Grid.Row="3" Spacing="6">
-        <TextBlock Text="权限与撤销说明" FontSize="13" FontWeight="SemiBold"
+        <TextBlock Text="{loc:Text PermissionsAndRevocation}" FontSize="13" FontWeight="SemiBold"
                    Foreground="{DynamicResource OnSurfaceBrush}" />
         <ItemsControl ItemsSource="{Binding PermissionNotes}">
           <ItemsControl.ItemTemplate>
@@ -56,7 +57,7 @@
 
       <Border Grid.Row="4" Background="{DynamicResource SurfaceContainerBrush}" CornerRadius="6" Padding="10">
         <StackPanel Spacing="4">
-          <TextBlock Text="临时 Token 说明" FontSize="12" FontWeight="SemiBold"
+          <TextBlock Text="{loc:Text TemporaryTokenDetails}" FontSize="12" FontWeight="SemiBold"
                      Foreground="{DynamicResource OnSurfaceBrush}" />
           <TextBlock Text="{Binding EnvironmentNote}" FontSize="12" TextWrapping="Wrap"
                      Foreground="{DynamicResource OnSurfaceVariantBrush}" />
@@ -64,8 +65,8 @@
       </Border>
 
       <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-        <Button Content="取消" Command="{Binding CancelCommand}" />
-        <Button Content="写入并重启" Classes="Primary" Command="{Binding ConfirmCommand}" />
+        <Button Content="{loc:Text Cancel}" Command="{Binding CancelCommand}" />
+        <Button Content="{loc:Text SaveAndRestart}" Classes="Primary" Command="{Binding ConfirmCommand}" />
       </StackPanel>
     </Grid>
   </Border>

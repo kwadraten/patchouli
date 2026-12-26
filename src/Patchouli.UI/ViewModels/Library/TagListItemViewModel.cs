@@ -3,10 +3,6 @@ using Patchouli.UI.ViewModels.Core;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// A single entry in the library sidebar tag list. A normal entry represents a tag;
-/// <see cref="IsNoTagEntry"/> represents the fixed "no tag" filter item.
-/// </summary>
 public sealed partial class TagListItemViewModel : ViewModelBase
 {
     public TagListItemViewModel(
@@ -33,13 +29,12 @@ public sealed partial class TagListItemViewModel : ViewModelBase
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
-    public string DisplayText => IsNoTagEntry ? "无标签" : Name;
+    public string DisplayText => IsNoTagEntry ? UiText.Get("NoTags") : Name;
 
     [ExcludeFromDerivedGeneration] public string CountText => Count > 0 ? Count.ToString() : "";
 
     [ExcludeFromDerivedGeneration] public bool HasCount => Count > 0;
 
-    /// <summary>"无标签" is a fixed filter entry, not a real tag, so pinning is not offered.</summary>
     public bool CanPin => !IsNoTagEntry;
 
     public AsyncCommand TogglePinCommand { get; }

@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.PdfWorkspacePage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
              xmlns:reading="using:Patchouli.Reading"
@@ -21,27 +22,25 @@
         </ControlTemplate>
       </Setter>
     </ControlTheme>
-    <!-- Shared context menu for canvas boxes and the edit-mode box tree.
-         DataContext is the PdfBBoxViewModel of the control the flyout is attached to. -->
     <MenuFlyout x:Key="BBoxContextMenu" x:DataType="vm:PdfBBoxViewModel">
-      <MenuItem Header="编辑" Click="OnOpenBoxEditor" />
-      <MenuItem Header="跳转到接续源框" Command="{Binding JumpToContinuationSourceCommand}"
+      <MenuItem Header="{loc:Text Edit}" Click="OnOpenBoxEditor" />
+      <MenuItem Header="{loc:Text GoToSourceBox}" Command="{Binding JumpToContinuationSourceCommand}"
                 IsVisible="{Binding IsContinuation}" />
-      <MenuItem Header="建立/更改接续…" Command="{Binding BeginSetContinuationCommand}" />
-      <MenuItem Header="解除接续" Command="{Binding ClearContinuationCommand}"
+      <MenuItem Header="{loc:Text SetOrChangeContinuation}" Command="{Binding BeginSetContinuationCommand}" />
+      <MenuItem Header="{loc:Text UnlinkContinuation}" Command="{Binding ClearContinuationCommand}"
                 IsVisible="{Binding IsContinuation}" />
-      <MenuItem Header="局部 OCR" Command="{Binding Workspace.RunLocalOcrCommand}"
+      <MenuItem Header="{loc:Text RegionOCR}" Command="{Binding Workspace.RunLocalOcrCommand}"
                 IsVisible="{Binding Workspace.IsSingleSelection}" />
-      <MenuItem Header="拆分" Command="{Binding Workspace.SplitSelectedCommand}"
+      <MenuItem Header="{loc:Text Split}" Command="{Binding Workspace.SplitSelectedCommand}"
                 IsVisible="{Binding Workspace.IsSingleSelection}" />
-      <MenuItem Header="合并选中" Command="{Binding Workspace.MergeSelectedCommand}"
+      <MenuItem Header="{loc:Text MergeSelected}" Command="{Binding Workspace.MergeSelectedCommand}"
                 IsVisible="{Binding Workspace.IsMultiSelection}" />
-      <MenuItem Header="上移" Command="{Binding Workspace.MoveSelectedUpCommand}" />
-      <MenuItem Header="下移" Command="{Binding Workspace.MoveSelectedDownCommand}" />
-      <MenuItem Header="移入为上方兄弟的子级" Command="{Binding Workspace.IndentSelectedCommand}" />
-      <MenuItem Header="移出到上一级" Command="{Binding Workspace.OutdentSelectedCommand}" />
-      <MenuItem Header="从文档流排除/纳入" Command="{Binding Workspace.ToggleSuppressedCommand}" />
-      <MenuItem Header="删除" Command="{Binding Workspace.DeleteSelectedCommand}" />
+      <MenuItem Header="{loc:Text MoveUp}" Command="{Binding Workspace.MoveSelectedUpCommand}" />
+      <MenuItem Header="{loc:Text MoveDown}" Command="{Binding Workspace.MoveSelectedDownCommand}" />
+      <MenuItem Header="{loc:Text NestUnderPreviousSibling}" Command="{Binding Workspace.IndentSelectedCommand}" />
+      <MenuItem Header="{loc:Text MoveUpOneLevel}" Command="{Binding Workspace.OutdentSelectedCommand}" />
+      <MenuItem Header="{loc:Text ToggleInclusionInDocumentFlow}" Command="{Binding Workspace.ToggleSuppressedCommand}" />
+      <MenuItem Header="{loc:Text Delete}" Command="{Binding Workspace.DeleteSelectedCommand}" />
     </MenuFlyout>
   </UserControl.Resources>
   <FlyoutBase.AttachedFlyout>
@@ -60,8 +59,6 @@
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Padding" Value="6" />
     </Style>
-    <!-- Fluent's disabled state only recolors string content; toolbar icons and text carry
-         explicit theme brushes, so fade the whole control to grey out chrome and content. -->
     <Style Selector="Button.ToolbarButton:disabled">
       <Setter Property="Opacity" Value="0.4" />
     </Style>
@@ -77,9 +74,6 @@
       <Setter Property="Background" Value="{DynamicResource PrimaryContainerBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource OnPrimaryBrush}" />
     </Style>
-    <!-- The Fluent ControlTheme paints the checked template part with the system accent; that
-         triggered value beats the control Background via TemplateBinding, so the checked
-         chrome is re-themed at the template-part level (hover included). -->
     <Style Selector="ToggleButton.ToolbarToggle:checked /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource PrimaryContainerBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource OnPrimaryBrush}" />
@@ -196,12 +190,10 @@
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="44,*">
-    <!-- Toolbar -->
     <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,0,1" Padding="12,0"
             Background="{DynamicResource SurfaceContainerLowBrush}" IsVisible="{Binding !IsBookReadingMode}">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <!-- Page navigation -->
           <Button Classes="ToolbarButton" Command="{Binding PreviousPageCommand}">
             <lucide:Lucide Icon="ChevronLeft" Width="14" Height="14"
                            StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
@@ -219,7 +211,6 @@
           </Button>
         </StackPanel>
 
-        <!-- Zoom and Tools Controls -->
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
           <Button Classes="ToolbarButton" Command="{Binding ZoomOutCommand}">
             <TextBlock Text="-" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource OnSurfaceVariantBrush}"
@@ -229,64 +220,65 @@
                    BorderThickness="1"
                    BorderBrush="{DynamicResource OutlineVariantBrush}" CornerRadius="3"
                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Padding="0"
-                   AutomationProperties.Name="缩放比例" ToolTip.Tip="缩放比例（1%–400%）"
+                   AutomationProperties.Name="{loc:Text Zoom}" ToolTip.Tip="{loc:Text ZoomRange}"
                    KeyDown="OnZoomInputKeyDown" GotFocus="OnZoomInputGotFocus" LostFocus="OnZoomInputLostFocus" />
           <Button Classes="ToolbarButton" Command="{Binding ZoomInCommand}">
             <TextBlock Text="+" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        VerticalAlignment="Center" />
           </Button>
           <Button Classes="ToolbarButton" Command="{Binding CycleFitModeCommand}" MinWidth="40"
-                  ToolTip.Tip="显示大小：自由 / 适合高度 / 适合宽度" AutomationProperties.Name="切换显示大小">
+                  ToolTip.Tip="{loc:Text SizingFreeFitHeightFitWidth}"
+                  AutomationProperties.Name="{loc:Text SwitchSizingMode}">
             <TextBlock Text="{Binding FitModeText}" FontSize="12" Foreground="{DynamicResource OnSurfaceBrush}"
                        VerticalAlignment="Center" HorizontalAlignment="Center" />
           </Button>
           <Button Classes="ToolbarButton" Command="{Binding RotatePageCommand}"
-                  ToolTip.Tip="顺时针旋转 90°" AutomationProperties.Name="旋转页面">
+                  ToolTip.Tip="{loc:Text Rotate90Clockwise}" AutomationProperties.Name="{loc:Text RotatePage}">
             <lucide:Lucide Icon="RotateCw" Width="14" Height="14"
                            StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
           </Button>
           <ToggleButton Classes="ToolbarToggle" IsChecked="{Binding ShowBoundingBoxes}"
-                        ToolTip.Tip="显示/隐藏边界框" AutomationProperties.Name="边界框显示">
+                        ToolTip.Tip="{loc:Text ShowOrHideBoxes}" AutomationProperties.Name="{loc:Text BoundingBoxes}">
             <lucide:Lucide Icon="Eye" Width="15" Height="15" Margin="0,-2,0,0" />
           </ToggleButton>
 
           <Border Width="1" Height="20" Background="{DynamicResource OutlineVariantBrush}" Margin="8,0" />
 
           <ToggleButton Classes="ToolbarToggle" IsChecked="{Binding IsSelectToolActive}"
-                        Command="{Binding SelectToolCommand}" ToolTip.Tip="点选工具">
+                        Command="{Binding SelectToolCommand}" ToolTip.Tip="{loc:Text SelectTool}">
             <lucide:Lucide Icon="MousePointer2" Width="16" Height="16" Margin="0,-2,0,0" />
           </ToggleButton>
           <ToggleButton Classes="ToolbarToggle" IsChecked="{Binding IsMarqueeToolActive}"
-                        Command="{Binding MarqueeToolCommand}" ToolTip.Tip="框选工具（拖出矩形选择多个边界框）">
+                        Command="{Binding MarqueeToolCommand}"
+                        ToolTip.Tip="{loc:Text DragARectangleToSelectMultipleBoxes}">
             <lucide:Lucide Icon="SquareDashed" Width="16" Height="16" Margin="0,-2,0,0" />
           </ToggleButton>
           <ToggleButton Classes="ToolbarToggle" IsChecked="{Binding IsCreateBoxToolActive}"
                         Command="{Binding CreateBoxToolCommand}" IsEnabled="{Binding IsEditMode}"
-                        ToolTip.Tip="新建边界框（在页面上框出区域）">
+                        ToolTip.Tip="{loc:Text DrawANewBoxOnThePage}">
             <lucide:Lucide Icon="Plus" Width="16" Height="16" Margin="0,-2,0,0" />
           </ToggleButton>
         </StackPanel>
 
-        <!-- Edit Mode Controls -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <Button Command="{Binding EnterBookReadingCommand}" ToolTip.Tip="全书阅读模式" Background="Transparent">
+          <Button Command="{Binding EnterBookReadingCommand}" ToolTip.Tip="{loc:Text ReadEntireBook}"
+                  Background="Transparent">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <lucide:Lucide Icon="BookOpen" Width="14" Height="14"
                              StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
-              <TextBlock Text="阅读模式" FontSize="12" Foreground="{DynamicResource OnSurfaceBrush}" />
+              <TextBlock Text="{loc:Text ReadingMode}" FontSize="12" Foreground="{DynamicResource OnSurfaceBrush}" />
             </StackPanel>
           </Button>
           <Border Width="1" Height="20" Background="{DynamicResource OutlineVariantBrush}" Margin="4,0" />
 
           <ToggleButton Classes="ToolbarToggle" IsChecked="{Binding IsSidebarOpen}"
-                        IsEnabled="{Binding !IsEditMode}" ToolTip.Tip="切换侧边栏">
+                        IsEnabled="{Binding !IsEditMode}" ToolTip.Tip="{loc:Text ToggleSidebar}">
             <lucide:Lucide Icon="List" Width="14" Height="14" />
           </ToggleButton>
         </StackPanel>
       </Grid>
     </Border>
 
-    <!-- Split View -->
     <Grid Grid.Row="1" IsVisible="{Binding !IsBookReadingMode}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
@@ -296,7 +288,6 @@
         </ColumnDefinition>
       </Grid.ColumnDefinitions>
 
-      <!-- Left: PDF Viewer Canvas -->
       <Border Background="{DynamicResource SurfaceContainerHighestBrush}">
         <Panel>
           <ScrollViewer x:Name="PdfScrollViewer" HorizontalScrollBarVisibility="Auto"
@@ -311,10 +302,6 @@
               <Border Background="#FFFFFF" BorderThickness="1" BorderBrush="{DynamicResource OutlineVariantBrush}"
                       CornerRadius="4" BoxShadow="0 4 16 #22000000">
                 <Grid MinWidth="360" MinHeight="480">
-                  <!-- Display rotation wraps exactly the page-pixel layer (page image plus the
-                       box/overlay stack), so box and pointer coordinates stay in unrotated page
-                       pixels while the rendered page turns. Chrome overlays (page badge, source
-                       warning, empty state) stay upright outside the transform. -->
                   <LayoutTransformControl x:Name="PageRotationHost" HorizontalAlignment="Left"
                                           VerticalAlignment="Top">
                     <LayoutTransformControl.LayoutTransform>
@@ -357,7 +344,6 @@
                                     PointerMoved="OnBBoxPointerMoved"
                                     PointerReleased="OnBBoxPointerReleased"
                                     ContextRequested="OnBBoxContextRequested">
-                              <!-- Null content avoids creating six handle controls per unselected box. -->
                               <ContentControl Content="{Binding HandleOwner}" IsHitTestVisible="False"
                                               HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                                 <ContentControl.ContentTemplate>
@@ -387,15 +373,12 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
 
-                      <!-- Sidebar hover reveal: while the box layer is hidden, the single hovered
-                       box is drawn on the page from its page-pixel geometry. -->
                       <Border Classes="BBox" BorderBrush="{Binding HoverBoxColor}"
                               Width="{Binding HoverBoxWidth}" Height="{Binding HoverBoxHeight}"
                               Margin="{Binding HoverBoxMargin}"
                               HorizontalAlignment="Left" VerticalAlignment="Top"
                               IsHitTestVisible="False" IsVisible="{Binding IsHoverBoxVisible}" />
 
-                      <!-- Overlap warning markers (drawn over the intersection of overlapping boxes) -->
                       <ItemsControl x:Name="OverlapItems" ItemsSource="{Binding OverlapMarkers}"
                                     IsHitTestVisible="False"
                                     Width="{Binding ActualWidthPixels}"
@@ -420,7 +403,6 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
 
-                      <!-- Paragraph continuation links (dashed connectors between same-paragraph boxes) -->
                       <ItemsControl x:Name="ContinuationItems" ItemsSource="{Binding ContinuationLinks}"
                                     Width="{Binding ActualWidthPixels}"
                                     Height="{Binding ActualHeightPixels}" IsVisible="{Binding AreBoundingBoxesVisible}"
@@ -439,7 +421,6 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
 
-                      <!-- Cross-page continuation badges (source paragraph text lives on an earlier page) -->
                       <ItemsControl x:Name="CrossPageContinuationItems"
                                     ItemsSource="{Binding CrossPageContinuationMarkers}"
                                     Width="{Binding ActualWidthPixels}"
@@ -459,7 +440,7 @@
                           <DataTemplate x:DataType="vm:PdfCrossPageContinuationViewModel">
                             <Border Classes="crossPageMark"
                                     Cursor="Hand"
-                                    ToolTip.Tip="该框与上一页的源框属于同一段落,点击跳转到源框"
+                                    ToolTip.Tip="{loc:Text ThisParagraphContinuesFromThePreviousPage}"
                                     PointerPressed="OnCrossPageMarkPressed">
                               <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#1B5E20" />
                             </Border>
@@ -467,7 +448,6 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
 
-                      <!-- Drawing Overlay (Captures mouse events) -->
                       <Border Background="Transparent"
                               Width="{Binding ActualWidthPixels}"
                               Height="{Binding ActualHeightPixels}"
@@ -477,7 +457,6 @@
                               PointerMoved="OnCanvasPointerMoved"
                               PointerReleased="OnCanvasPointerReleased" />
 
-                      <!-- Selection Drawing Preview -->
                       <Canvas Width="{Binding ActualWidthPixels}" Height="{Binding ActualHeightPixels}"
                               IsVisible="{Binding !IsSplitPending}" IsHitTestVisible="False">
                         <Border Classes="BBox draft"
@@ -495,7 +474,7 @@
                               IsVisible="{Binding HasNoImage}">
                     <lucide:Lucide Icon="FolderOpen" Width="32" Height="32"
                                    StrokeBrush="{DynamicResource PrimaryBrush}" />
-                    <TextBlock Text="工作台预览" FontSize="13" FontWeight="SemiBold"
+                    <TextBlock Text="{loc:Text WorkspacePreview}" FontSize="13" FontWeight="SemiBold"
                                Foreground="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="{Binding Item.Title}"
                                FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource OnSurfaceBrush}"
@@ -511,14 +490,12 @@
                       <TextBlock Text="{Binding PageNumberText}" FontSize="11"
                                  Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     </Border>
-                    <!-- Source validation indicator: "validating" is transient and non-blocking,
-                         while a changed/unavailable source shows a distinct warning (AC16). -->
                     <Border Background="#CCE3F2FD" BorderBrush="#1976D2" BorderThickness="1" Padding="8,4"
                             CornerRadius="4" IsVisible="{Binding IsSourceValidating}">
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <lucide:Lucide Icon="refresh-cw" Width="12" Height="12"
                                        StrokeBrush="#1565C0" />
-                        <TextBlock Text="正在验证源文件..." FontSize="11" Foreground="#1565C0"
+                        <TextBlock Text="{loc:Text VerifyingSourceFile}" FontSize="11" Foreground="#1565C0"
                                    VerticalAlignment="Center" />
                       </StackPanel>
                     </Border>
@@ -535,15 +512,12 @@
         </Panel>
       </Border>
 
-      <!-- Splitter -->
       <GridSplitter Grid.Column="1" Width="4" Background="{DynamicResource OutlineVariantBrush}"
                     IsVisible="{Binding IsSidebarOpen}" />
 
-      <!-- Right: Sidebar Viewer/Editor -->
       <Border Grid.Column="2" Background="{DynamicResource SurfaceBrush}" IsVisible="{Binding IsSidebarOpen}">
         <Grid RowDefinitions="Auto,Auto,*">
           <Grid Grid.Row="2">
-            <!-- View mode: tabbed sidebar — page content (read-only Markdown preview) or version history -->
             <Grid RowDefinitions="Auto,*" IsVisible="{Binding IsNavigationSidebarVisible}">
               <Border Classes="SidebarHeader">
                 <Grid ColumnDefinitions="Auto,*,Auto" Height="32">
@@ -551,15 +525,15 @@
                     <TextBlock Text="{Binding SidebarTabTitle}" FontSize="16" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                     <Button Background="Transparent" BorderThickness="0" Padding="4" VerticalAlignment="Center"
-                            ToolTip.Tip="切换侧栏视图">
+                            ToolTip.Tip="{loc:Text SwitchSidebarView}">
                       <Button.Flyout>
                         <MenuFlyout>
-                          <MenuItem Header="页面内容" Command="{Binding ShowContentTabCommand}" />
-                          <MenuItem Header="版本历史" Command="{Binding ShowHistoryTabCommand}" />
-                          <MenuItem Header="翻译" Command="{Binding ShowTranslationTabCommand}" />
-                          <MenuItem Header="章节" Command="{Binding ShowChaptersTabCommand}" />
-                          <MenuItem Header="全书搜索" Command="{Binding ShowSearchTabCommand}" />
-                          <MenuItem Header="插件视图" ItemsSource="{Binding PluginSidebarMenuEntries}"
+                          <MenuItem Header="{loc:Text PageContent}" Command="{Binding ShowContentTabCommand}" />
+                          <MenuItem Header="{loc:Text VersionHistory}" Command="{Binding ShowHistoryTabCommand}" />
+                          <MenuItem Header="{loc:Text Translation}" Command="{Binding ShowTranslationTabCommand}" />
+                          <MenuItem Header="{loc:Text Chapters}" Command="{Binding ShowChaptersTabCommand}" />
+                          <MenuItem Header="{loc:Text SearchBook}" Command="{Binding ShowSearchTabCommand}" />
+                          <MenuItem Header="{loc:Text PluginView}" ItemsSource="{Binding PluginSidebarMenuEntries}"
                                     IsVisible="{Binding !HasNoPluginSidebarViews}" x:CompileBindings="False">
                             <MenuItem.ItemTemplate>
                               <DataTemplate x:DataType="vm:PluginViewMenuEntry">
@@ -573,7 +547,7 @@
                             </MenuItem.Styles>
                           </MenuItem>
                           <Separator />
-                          <MenuItem Header="编辑页面" Command="{Binding ShowBoxEditorTabCommand}" />
+                          <MenuItem Header="{loc:Text EditPage}" Command="{Binding ShowBoxEditorTabCommand}" />
                         </MenuFlyout>
                       </Button.Flyout>
                       <lucide:Lucide Icon="ChevronDown" Width="14" Height="14"
@@ -582,12 +556,14 @@
                   </StackPanel>
                   <Button x:Name="PageOcrButton" Grid.Column="1" Classes="ToolbarButton"
                           Command="{Binding RunCurrentPageOcrCommand}" IsVisible="{Binding IsContentTabActive}"
-                          HorizontalAlignment="Right" ToolTip.Tip="当前页 OCR" AutomationProperties.Name="当前页 OCR">
+                          HorizontalAlignment="Right" ToolTip.Tip="{loc:Text RunOCROnCurrentPage}"
+                          AutomationProperties.Name="{loc:Text RunOCROnCurrentPage}">
                     <lucide:Lucide Icon="ScanText" Width="16" Height="16" />
                   </Button>
                   <Button x:Name="EditPageButton" Grid.Column="2" Classes="ToolbarButton"
                           Command="{Binding EnterEditModeCommand}" IsVisible="{Binding IsContentTabActive}"
-                          HorizontalAlignment="Right" ToolTip.Tip="编辑页面" AutomationProperties.Name="编辑页面">
+                          HorizontalAlignment="Right" ToolTip.Tip="{loc:Text EditPage}"
+                          AutomationProperties.Name="{loc:Text EditPage}">
                     <lucide:Lucide Icon="Pencil" Width="16" Height="16" />
                   </Button>
                   <StackPanel x:Name="ChapterHeaderActions" Grid.Column="1" Orientation="Horizontal" Spacing="4"
@@ -598,28 +574,31 @@
                             Background="Transparent" BorderThickness="0" Padding="6"
                             IsVisible="{Binding !ChapterEditor.HasPreview}"
                             IsEnabled="{Binding ChapterEditor.CanStartOperation}"
-                            ToolTip.Tip="添加章节" AutomationProperties.Name="添加章节">
+                            ToolTip.Tip="{loc:Text AddChapter}" AutomationProperties.Name="{loc:Text AddChapter}">
                       <lucide:Lucide Icon="Plus" Width="18" Height="18" />
                     </Button>
                     <Button x:Name="ScanChaptersButton" Command="{Binding ChapterEditor.ScanCommand}"
                             Background="Transparent" BorderThickness="0" Padding="6"
                             IsVisible="{Binding !ChapterEditor.HasPreview}"
                             IsEnabled="{Binding ChapterEditor.CanStartOperation}"
-                            ToolTip.Tip="扫描全本章节" AutomationProperties.Name="扫描章节">
+                            ToolTip.Tip="{loc:Text ScanBookForChapters}"
+                            AutomationProperties.Name="{loc:Text ScanChapters}">
                       <lucide:Lucide Icon="ScanText" Width="18" Height="18" />
                     </Button>
                     <Button x:Name="ApplyChapterScanButton" Command="{Binding ChapterEditor.ApplyScanCommand}"
                             Background="Transparent" BorderThickness="0" Padding="6"
                             IsVisible="{Binding ChapterEditor.HasPreview}"
                             IsEnabled="{Binding !ChapterEditor.IsFormOpen}"
-                            ToolTip.Tip="采纳扫描结果" AutomationProperties.Name="采纳扫描结果">
+                            ToolTip.Tip="{loc:Text ApplyScanResults}"
+                            AutomationProperties.Name="{loc:Text ApplyScanResults}">
                       <lucide:Lucide Icon="Check" Width="18" Height="18" />
                     </Button>
                     <Button x:Name="CancelChapterPreviewButton" Command="{Binding ChapterEditor.CancelPreviewCommand}"
                             Background="Transparent" BorderThickness="0" Padding="6"
                             IsVisible="{Binding ChapterEditor.HasPreview}"
                             IsEnabled="{Binding !ChapterEditor.IsFormOpen}"
-                            ToolTip.Tip="放弃扫描预览" AutomationProperties.Name="放弃扫描预览">
+                            ToolTip.Tip="{loc:Text DiscardScanPreview}"
+                            AutomationProperties.Name="{loc:Text DiscardScanPreview}">
                       <lucide:Lucide Icon="X" Width="18" Height="18" />
                     </Button>
                   </StackPanel>
@@ -627,14 +606,14 @@
                           Command="{Binding StartDocumentTranslationCommand}"
                           IsVisible="{Binding IsTranslationTabActive}"
                           HorizontalAlignment="Right" VerticalAlignment="Center"
-                          ToolTip.Tip="全文翻译" AutomationProperties.Name="全文翻译">
+                          ToolTip.Tip="{loc:Text TranslateFullText}"
+                          AutomationProperties.Name="{loc:Text TranslateFullText}">
                     <lucide:Lucide Icon="Languages" Width="18" Height="18"
                                    StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
                   </Button>
                 </Grid>
               </Border>
               <Grid Grid.Row="1">
-                <!-- Tab: page content -->
                 <Grid IsVisible="{Binding IsContentTabActive}">
                   <ScrollViewer x:Name="PreviewScrollViewer">
                     <reading:ReadingView x:Name="ReadingView"
@@ -644,12 +623,11 @@
                                          SelectionAccentBrush="{DynamicResource PrimaryBrush}"
                                          Margin="16" />
                   </ScrollViewer>
-                  <TextBlock Text="空" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  <TextBlock Text="{loc:Text Empty}" HorizontalAlignment="Center" VerticalAlignment="Center"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" Opacity="0.6"
                              IsVisible="{Binding HasNoPreviewBlocks}" />
                 </Grid>
 
-                <!-- Tab: translation (same reading surface; source-map box ids match the page content) -->
                 <Grid IsVisible="{Binding IsTranslationTabActive}">
                   <ScrollViewer>
                     <reading:ReadingView x:Name="TranslationReadingView"
@@ -659,22 +637,22 @@
                                          SelectionAccentBrush="{DynamicResource PrimaryBrush}"
                                          Margin="16" />
                   </ScrollViewer>
-                  <TextBlock Text="本页尚无翻译" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  <TextBlock Text="{loc:Text NoTranslationForThisPage}" HorizontalAlignment="Center"
+                             VerticalAlignment="Center"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" Opacity="0.6"
                              IsVisible="{Binding HasNoTranslation}" />
                 </Grid>
 
-                <!-- Tab: version history (graph | commit | description | date) -->
                 <ScrollViewer IsVisible="{Binding IsHistoryTabActive}" Margin="16,8">
                   <StackPanel>
-                    <TextBlock Text="没有已提交的历史版本。" FontSize="12"
+                    <TextBlock Text="{loc:Text NoCommittedVersions}" FontSize="12"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                IsVisible="{Binding !HasPageRevisions}" />
                     <StackPanel IsVisible="{Binding HasPageRevisions}">
                       <Grid ColumnDefinitions="26,64,*,100" ColumnSpacing="8" Height="24">
-                        <TextBlock Grid.Column="1" Text="提交" Classes="HistoryHeaderText" />
-                        <TextBlock Grid.Column="2" Text="说明" Classes="HistoryHeaderText" />
-                        <TextBlock Grid.Column="3" Text="日期" Classes="HistoryHeaderText" />
+                        <TextBlock Grid.Column="1" Text="{loc:Text Commit}" Classes="HistoryHeaderText" />
+                        <TextBlock Grid.Column="2" Text="{loc:Text Description}" Classes="HistoryHeaderText" />
+                        <TextBlock Grid.Column="3" Text="{loc:Text Date}" Classes="HistoryHeaderText" />
                       </Grid>
                       <Border Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="0,0,0,2" />
                       <ItemsControl ItemsSource="{Binding PageRevisions}">
@@ -684,8 +662,8 @@
                                   Classes="HistoryRow">
                               <Grid.ContextMenu>
                                 <ContextMenu x:DataType="vm:PageRevisionViewModel">
-                                  <MenuItem Header="查看此版本" Command="{Binding ViewCommand}" />
-                                  <MenuItem Header="恢复此版本" Command="{Binding RevertCommand}" />
+                                  <MenuItem Header="{loc:Text ViewVersion}" Command="{Binding ViewCommand}" />
+                                  <MenuItem Header="{loc:Text RestoreVersion}" Command="{Binding RevertCommand}" />
                                 </ContextMenu>
                               </Grid.ContextMenu>
                               <Canvas Width="26" ClipToBounds="False">
@@ -710,7 +688,7 @@
                                 </Border>
                                 <Border Classes="HistoryBadge" Background="{DynamicResource PrimaryBrush}"
                                         IsVisible="{Binding IsCurrent}">
-                                  <TextBlock Text="当前" />
+                                  <TextBlock Text="{loc:Text Current}" />
                                 </Border>
                                 <TextBlock Text="{Binding NoteText}" Classes="HistoryText" />
                               </StackPanel>
@@ -723,11 +701,10 @@
                     </StackPanel>
                   </StackPanel>
                 </ScrollViewer>
-                <!-- Tab: chapters (chapter structure + printed page numbers from the page map) -->
                 <ScrollViewer IsVisible="{Binding IsChaptersTabActive}" Margin="16,8">
                   <StackPanel>
                     <views:ChapterEditorPanel DataContext="{Binding ChapterEditor}" Margin="0,0,0,12" />
-                    <TextBlock Text="尚无章节。可将当前页添加为章节，或扫描已有 OCR 文本中的标题。" FontSize="12" TextWrapping="Wrap"
+                    <TextBlock Text="{loc:Text NoChaptersYetAddTheCurrentPage}" FontSize="12" TextWrapping="Wrap"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                IsVisible="{Binding HasNoChapters}" />
                     <ItemsControl ItemsSource="{Binding ChapterNodes}">
@@ -740,12 +717,15 @@
                               <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                                 <Grid.ContextMenu>
                                   <ContextMenu x:DataType="vm:ChapterTreeNodeViewModel">
-                                    <MenuItem Header="编辑标题 / 目标" Command="{Binding EditCommand}" />
-                                    <MenuItem Header="添加同级章节" Command="{Binding AddSiblingCommand}" />
-                                    <MenuItem Header="添加子章节" Command="{Binding AddChildCommand}" />
-                                    <MenuItem Header="设为当前位置" Command="{Binding SetCurrentPositionCommand}" />
+                                    <MenuItem Header="{loc:Text EditTitleTarget}" Command="{Binding EditCommand}" />
+                                    <MenuItem Header="{loc:Text AddSiblingChapter}"
+                                              Command="{Binding AddSiblingCommand}" />
+                                    <MenuItem Header="{loc:Text AddSubchapter}" Command="{Binding AddChildCommand}" />
+                                    <MenuItem Header="{loc:Text SetToCurrentPosition}"
+                                              Command="{Binding SetCurrentPositionCommand}" />
                                     <Separator />
-                                    <MenuItem Header="删除章节及子章节" Command="{Binding DeleteCommand}" />
+                                    <MenuItem Header="{loc:Text DeleteChapterAndSubchapters}"
+                                              Command="{Binding DeleteCommand}" />
                                   </ContextMenu>
                                 </Grid.ContextMenu>
                                 <ToggleButton Theme="{StaticResource ChapterExpanderTheme}"
@@ -753,7 +733,7 @@
                                               IsVisible="{Binding HasChildren}"
                                               Background="Transparent" BorderThickness="0" Padding="4,2"
                                               VerticalAlignment="Top"
-                                              ToolTip.Tip="展开/折叠子章节">
+                                              ToolTip.Tip="{loc:Text ExpandOrCollapseSubchapters}">
                                   <Panel>
                                     <lucide:Lucide Icon="ChevronRight" Width="14" Height="14"
                                                    IsVisible="{Binding !IsExpanded}" />
@@ -773,7 +753,8 @@
                                 </Button>
                                 <Button Grid.Column="2" Command="{Binding EditCommand}"
                                         Padding="5" VerticalAlignment="Top" Background="Transparent"
-                                        BorderThickness="0" ToolTip.Tip="编辑章节" AutomationProperties.Name="编辑章节">
+                                        BorderThickness="0" ToolTip.Tip="{loc:Text EditChapter}"
+                                        AutomationProperties.Name="{loc:Text EditChapter}">
                                   <lucide:Lucide Icon="Pencil" Width="15" Height="15" />
                                 </Button>
                                 <Border x:Name="ChapterDragHandle" Grid.Column="3" Padding="6" Background="Transparent"
@@ -781,7 +762,7 @@
                                         PointerPressed="OnChapterPointerPressed" PointerMoved="OnChapterPointerMoved"
                                         PointerReleased="OnChapterPointerReleased"
                                         PointerCaptureLost="OnChapterPointerCaptureLost"
-                                        ToolTip.Tip="拖动调整顺序；按住 Ctrl 拖到章节上可设为其子章节。">
+                                        ToolTip.Tip="{loc:Text DragToReorderHoldCtrlAndDrop}">
                                   <lucide:Lucide Icon="GripVertical" Width="15" Height="15" VerticalAlignment="Top" />
                                 </Border>
                               </Grid>
@@ -792,28 +773,27 @@
                     </ItemsControl>
                   </StackPanel>
                 </ScrollViewer>
-                <!-- Tab: whole-book search (scoped to the current document) -->
                 <Grid IsVisible="{Binding IsSearchTabActive}" RowDefinitions="Auto,Auto,*" Margin="16,8">
                   <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4" VerticalAlignment="Center">
                     <TextBox Text="{Binding BookSearchQuery}" Height="30" VerticalContentAlignment="Center"
-                             PlaceholderText="搜索全书"
-                             AutomationProperties.Name="全书搜索关键词">
+                             PlaceholderText="{loc:Text SearchEntireBook}"
+                             AutomationProperties.Name="{loc:Text BookSearchKeywords}">
                       <TextBox.KeyBindings>
                         <KeyBinding Gesture="Enter" Command="{Binding RunBookSearchCommand}" />
                       </TextBox.KeyBindings>
                     </TextBox>
                     <Button Grid.Column="1" Classes="ToolbarButton" Command="{Binding RunBookSearchCommand}"
-                            ToolTip.Tip="搜索" AutomationProperties.Name="搜索">
+                            ToolTip.Tip="{loc:Text Search}" AutomationProperties.Name="{loc:Text Search}">
                       <lucide:Lucide Icon="Search" Width="15" Height="15"
                                      StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
                     </Button>
                     <Button Grid.Column="2" Classes="ToolbarButton" Command="{Binding PreviousBookSearchMatchCommand}"
-                            ToolTip.Tip="上一个匹配" AutomationProperties.Name="上一个匹配">
+                            ToolTip.Tip="{loc:Text PreviousMatch}" AutomationProperties.Name="{loc:Text PreviousMatch}">
                       <lucide:Lucide Icon="ChevronUp" Width="15" Height="15"
                                      StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
                     </Button>
                     <Button Grid.Column="3" Classes="ToolbarButton" Command="{Binding NextBookSearchMatchCommand}"
-                            ToolTip.Tip="下一个匹配" AutomationProperties.Name="下一个匹配">
+                            ToolTip.Tip="{loc:Text NextMatch}" AutomationProperties.Name="{loc:Text NextMatch}">
                       <lucide:Lucide Icon="ChevronDown" Width="15" Height="15"
                                      StrokeBrush="{DynamicResource OnSurfaceVariantBrush}" />
                     </Button>
@@ -865,7 +845,6 @@
                   </Grid>
                 </Grid>
 
-                <!-- Tab: plugin web view (placement pdf-sidebar) -->
                 <Grid IsVisible="{Binding IsPluginTabActive}">
                   <controls:PluginWebViewHost Session="{Binding ActivePluginSession}" />
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
@@ -884,7 +863,6 @@
               </Grid>
             </Grid>
 
-            <!-- Edit mode: Box tree -->
             <Grid RowDefinitions="Auto,*,Auto" IsVisible="{Binding IsBoxSidebarVisible}">
               <Border Classes="SidebarHeader">
                 <Grid ColumnDefinitions="Auto,*" Height="32">
@@ -892,15 +870,15 @@
                     <TextBlock Text="{Binding SidebarTabTitle}" FontSize="16" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                     <Button Background="Transparent" BorderThickness="0" Padding="4" VerticalAlignment="Center"
-                            ToolTip.Tip="切换侧栏视图">
+                            ToolTip.Tip="{loc:Text SwitchSidebarView}">
                       <Button.Flyout>
                         <MenuFlyout>
-                          <MenuItem Header="页面内容" Command="{Binding ShowContentTabCommand}" />
-                          <MenuItem Header="版本历史" Command="{Binding ShowHistoryTabCommand}" />
-                          <MenuItem Header="翻译" Command="{Binding ShowTranslationTabCommand}" />
-                          <MenuItem Header="章节" Command="{Binding ShowChaptersTabCommand}" />
-                          <MenuItem Header="全书搜索" Command="{Binding ShowSearchTabCommand}" />
-                          <MenuItem Header="插件视图" ItemsSource="{Binding PluginSidebarMenuEntries}"
+                          <MenuItem Header="{loc:Text PageContent}" Command="{Binding ShowContentTabCommand}" />
+                          <MenuItem Header="{loc:Text VersionHistory}" Command="{Binding ShowHistoryTabCommand}" />
+                          <MenuItem Header="{loc:Text Translation}" Command="{Binding ShowTranslationTabCommand}" />
+                          <MenuItem Header="{loc:Text Chapters}" Command="{Binding ShowChaptersTabCommand}" />
+                          <MenuItem Header="{loc:Text SearchBook}" Command="{Binding ShowSearchTabCommand}" />
+                          <MenuItem Header="{loc:Text PluginView}" ItemsSource="{Binding PluginSidebarMenuEntries}"
                                     IsVisible="{Binding !HasNoPluginSidebarViews}" x:CompileBindings="False">
                             <MenuItem.ItemTemplate>
                               <DataTemplate x:DataType="vm:PluginViewMenuEntry">
@@ -914,7 +892,7 @@
                             </MenuItem.Styles>
                           </MenuItem>
                           <Separator />
-                          <MenuItem Header="编辑页面" Command="{Binding ShowBoxEditorTabCommand}" />
+                          <MenuItem Header="{loc:Text EditPage}" Command="{Binding ShowBoxEditorTabCommand}" />
                         </MenuFlyout>
                       </Button.Flyout>
                       <lucide:Lucide Icon="ChevronDown" Width="14" Height="14"
@@ -968,7 +946,8 @@
                                          Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                          TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <TextBlock Grid.Column="4" Text="已排除" FontSize="11" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="4" Text="{loc:Text Excluded}" FontSize="11"
+                                       VerticalAlignment="Center"
                                        IsVisible="{Binding IsSuppressed}"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                           </Grid>
@@ -977,19 +956,19 @@
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                 </ScrollViewer>
-                <TextBlock Text="空" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <TextBlock Text="{loc:Text Empty}" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}" Opacity="0.6"
                            IsVisible="{Binding HasNoBoundingBoxes}" />
               </Grid>
               <Border Grid.Row="2" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,1,0,0"
                       Padding="14,10">
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                  <Button Content="放弃更改" Command="{Binding CancelEditModeCommand}"
+                  <Button Content="{loc:Text DiscardChanges}" Command="{Binding CancelEditModeCommand}"
                           Foreground="{DynamicResource ErrorBrush}" Background="Transparent" />
                   <Button Command="{Binding SaveAndExitCommand}" Classes="Primary">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                       <lucide:Lucide Icon="Save" Width="14" Height="14" />
-                      <TextBlock Text="保存并退出" FontSize="12" />
+                      <TextBlock Text="{loc:Text SaveAndExit}" FontSize="12" />
                     </StackPanel>
                   </Button>
                 </StackPanel>
@@ -1001,9 +980,7 @@
 
     </Grid>
 
-    <!-- Whole-book reading surface: overlays the toolbar and split rows while reading mode is on. -->
     <Grid Grid.RowSpan="2" RowDefinitions="44,*" IsVisible="{Binding IsBookReadingMode}">
-      <!-- Reading toolbar -->
       <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,0,1" Padding="12,0"
               Background="{DynamicResource SurfaceContainerLowBrush}">
         <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto">
@@ -1011,14 +988,14 @@
                     ItemsSource="{Binding BookReadingFontFamilies}"
                     SelectedItem="{Binding BookReadingFontFamily, Mode=TwoWay}"
                     MinWidth="180" MaxWidth="220" Height="28" VerticalAlignment="Center"
-                    ToolTip.Tip="阅读字体（系统默认 = 使用界面默认字体）" />
+                    ToolTip.Tip="{loc:Text ReadingFontSystemDefaultUsesTheInterface}" />
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="12,0" VerticalAlignment="Center">
             <NumericUpDown Value="{Binding BookReadingFontSize, Mode=TwoWay}"
                            Minimum="10" Maximum="28" Increment="1"
                            Width="100" Height="28" VerticalAlignment="Center"
-                           ToolTip.Tip="阅读字号（10–28pt，可直接输入）" />
+                           ToolTip.Tip="{loc:Text ReadingSize1028PtEditable}" />
             <Button Classes="ToolbarButton" Command="{Binding BookReadingResetFontSizeCommand}"
-                    ToolTip.Tip="重置为默认字号 14pt">
+                    ToolTip.Tip="{loc:Text ResetTo14Pt}">
               <lucide:Lucide Icon="RefreshCw" Width="13" Height="13"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" VerticalAlignment="Center" />
             </Button>
@@ -1030,25 +1007,19 @@
                       VerticalAlignment="Center">
             <ComboBox ItemsSource="{Binding ReadingContentModes}"
                       SelectedItem="{Binding SelectedReadingContentMode, Mode=TwoWay}" MinWidth="100"
-                      ToolTip.Tip="原文、译文或双语阅读" />
+                      ToolTip.Tip="{loc:Text ReadOriginalTranslationOrBoth}" />
           </StackPanel>
           <Button Grid.Column="5" Command="{Binding ExitBookReadingCommand}" Classes="Primary"
                   VerticalAlignment="Center"
-                  ToolTip.Tip="退出阅读模式，返回 PDF 查看模式">
+                  ToolTip.Tip="{loc:Text ExitReadingModeAndReturnToPDF}">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <lucide:Lucide Icon="X" Width="14" Height="14" />
-              <TextBlock Text="退出" FontSize="12" />
+              <TextBlock Text="{loc:Text Quit}" FontSize="12" />
             </StackPanel>
           </Button>
         </Grid>
       </Border>
 
-      <!-- Reading area: one ReadingView rendering the streamed pages as a concatenated source
-           scene plus (when compare is on) a translation scene. The left rail pins one page-number
-           badge per page at the measured top of its first block; the rail lives inside the scroller
-           so the badges travel with the text and stay block-aligned. Compare layout is side-by-side
-           (matched source/translation tops) or stacked (translation beneath its source), switched
-           at runtime from the toolbar. -->
       <ScrollViewer x:Name="BookReadingScroller" Grid.Row="1"
                     HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
                     Background="{DynamicResource SurfaceBrush}">

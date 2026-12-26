@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.ItemEditorPage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="using:Patchouli.UI.Controls"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
@@ -25,7 +26,7 @@
 
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding IsIdentifierBacked}">
           <TextBox Text="{Binding Value}" />
-          <Button Grid.Column="1" Content="获取元数据" Command="{Binding LookupFromUrlCommand}"
+          <Button Grid.Column="1" Content="{loc:Text FetchMetadata}" Command="{Binding LookupFromUrlCommand}"
                   IsVisible="{Binding ShowsLookupButton}" />
         </Grid>
 
@@ -43,7 +44,7 @@
             <CalendarDatePicker SelectedDate="{Binding CalendarDate, Mode=TwoWay}"
                                 DisplayDate="{Binding CalendarDisplayDate, Mode=OneWay}"
                                 Width="36" MinHeight="0" Padding="0" BorderThickness="0"
-                                Background="Transparent" ToolTip.Tip="选择日期">
+                                Background="Transparent" ToolTip.Tip="{loc:Text SelectDate}">
               <CalendarDatePicker.Styles>
                 <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
                   <Setter Property="IsVisible" Value="False" />
@@ -67,22 +68,25 @@
                         </DataTemplate>
                       </ComboBox.ItemTemplate>
                     </ComboBox>
-                    <TextBox Grid.Column="1" Text="{Binding Name}" PlaceholderText="姓名" />
-                    <Button Grid.Column="2" Content="详情" Command="{Binding ToggleDetailsCommand}" />
-                    <Button Grid.Column="3" Content="移除" Command="{Binding RemoveCommand}"
+                    <TextBox Grid.Column="1" Text="{Binding Name}" PlaceholderText="{loc:Text Name}" />
+                    <Button Grid.Column="2" Content="{loc:Text Details}" Command="{Binding ToggleDetailsCommand}" />
+                    <Button Grid.Column="3" Content="{loc:Text Remove}" Command="{Binding RemoveCommand}"
                             HorizontalContentAlignment="Center" />
                   </Grid>
                   <Border Classes="CardTile" IsVisible="{Binding IsExpanded}">
                     <StackPanel Spacing="10">
-                      <ToggleSwitch Content="整体署名" IsChecked="{Binding IsLiteral}" />
+                      <ToggleSwitch Content="{loc:Text SingleFieldName}" IsChecked="{Binding IsLiteral}" />
                       <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
-                        <TextBox Grid.Row="0" Grid.Column="0" Text="{Binding Family}" PlaceholderText="姓"
+                        <TextBox Grid.Row="0" Grid.Column="0" Text="{Binding Family}"
+                                 PlaceholderText="{loc:Text FamilyName}"
                                  IsEnabled="{Binding IsPersonalName}" />
-                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Given}" PlaceholderText="名"
+                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Given}"
+                                 PlaceholderText="{loc:Text GivenName}"
                                  IsEnabled="{Binding IsPersonalName}" />
-                        <TextBox Grid.Row="1" Grid.Column="0" Text="{Binding Suffix}" PlaceholderText="后缀" />
+                        <TextBox Grid.Row="1" Grid.Column="0" Text="{Binding Suffix}"
+                                 PlaceholderText="{loc:Text PlainSuffix}" />
                         <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Particles}"
-                                 PlaceholderText="名称粒子" />
+                                 PlaceholderText="{loc:Text NameParticle}" />
                       </Grid>
                     </StackPanel>
                   </Border>
@@ -90,7 +94,8 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <Button Content="添加作者/贡献者" Command="{Binding AddCreatorCommand}" HorizontalAlignment="Left" />
+          <Button Content="{loc:Text AddAuthorOrContributor}" Command="{Binding AddCreatorCommand}"
+                  HorizontalAlignment="Left" />
         </StackPanel>
 
       </StackPanel>
@@ -98,11 +103,11 @@
   </UserControl.Resources>
 
   <Grid ColumnDefinitions="Auto,*">
-    <!-- Sidebar -->
     <Border Grid.Column="0" Width="260" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0">
       <Border Background="{DynamicResource SurfaceContainerLowBrush}">
         <Grid RowDefinitions="Auto,*" Margin="0,10,0,0">
-          <TextBlock Text="题录编辑" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource OnSurfaceBrush}"
+          <TextBlock Text="{loc:Text ItemEditor}" FontSize="18" FontWeight="SemiBold"
+                     Foreground="{DynamicResource OnSurfaceBrush}"
                      Margin="16,6,16,16" />
 
           <ListBox Grid.Row="1" Classes="SidebarListBox" ItemsSource="{Binding NavSections}"
@@ -122,7 +127,6 @@
       </Border>
     </Border>
 
-    <!-- Content Area -->
     <Grid Grid.Column="1" RowDefinitions="Auto,*">
       <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,0,1" Padding="32,16">
         <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="16" RowSpacing="12">
@@ -131,14 +135,15 @@
                        Foreground="{DynamicResource OnSurfaceBrush}" />
           </StackPanel>
           <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <Button Content="粘贴 BibLaTeX" Command="{Binding ImportBiblatexFromClipboardCommand}" Height="32"
+            <Button Content="{loc:Text PasteBibLaTeX}" Command="{Binding ImportBiblatexFromClipboardCommand}"
+                    Height="32"
                     IsEnabled="{Binding !IsMergedSource}" />
-            <Button Content="导入 .bib" Command="{Binding ImportBiblatexFromFileCommand}" Height="32"
+            <Button Content="{loc:Text ImportBib}" Command="{Binding ImportBiblatexFromFileCommand}" Height="32"
                     IsEnabled="{Binding !IsMergedSource}" />
-            <Button Content="放弃更改" Command="{Binding DiscardCommand}" Height="32" Classes="Danger" />
-            <Button Content="保存题录" Command="{Binding SaveCommand}" Height="32" Classes="Primary"
+            <Button Content="{loc:Text DiscardChanges}" Command="{Binding DiscardCommand}" Height="32" Classes="Danger" />
+            <Button Content="{loc:Text SaveItem}" Command="{Binding SaveCommand}" Height="32" Classes="Primary"
                     IsEnabled="{Binding !IsMergedSource}" />
-            <Button Content="新建" Command="{Binding NewCommand}" Height="32" />
+            <Button Content="{loc:Text New}" Command="{Binding NewCommand}" Height="32" />
           </StackPanel>
 
           <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
@@ -154,11 +159,10 @@
       <ScrollViewer Grid.Row="1">
         <StackPanel Margin="32" Spacing="20" MaxWidth="720">
 
-          <!-- 基本信息 -->
           <StackPanel Spacing="24" IsVisible="{Binding IsBasicSectionActive}">
             <Border Classes="Card">
               <StackPanel Spacing="16">
-                <TextBlock Text="文献类型" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text DocumentType}" Classes="CardTitle" />
                 <ComboBox ItemsSource="{Binding AvailableItemTypes}" SelectedItem="{Binding SelectedItemTypeOption}"
                           HorizontalAlignment="Stretch" Height="32">
                   <ComboBox.ItemTemplate>
@@ -171,7 +175,7 @@
                 <Border Background="{DynamicResource ErrorContainerBrush}" BorderBrush="{DynamicResource ErrorBrush}"
                         BorderThickness="1" CornerRadius="4" Padding="12"
                         IsVisible="{Binding IsGeneralTypeWarningVisible}">
-                  <TextBlock Text="当前为通用文献，无法直接生成 CSL 引用，请指定具体类型" FontWeight="Bold"
+                  <TextBlock Text="{loc:Text ChooseASpecificItemTypeToGenerate}" FontWeight="Bold"
                              Foreground="{DynamicResource OnErrorContainerBrush}" TextWrapping="Wrap" />
                 </Border>
               </StackPanel>
@@ -179,14 +183,14 @@
 
             <Border Classes="Card">
               <StackPanel Spacing="16">
-                <TextBlock Text="核心元数据" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text CoreMetadata}" Classes="CardTitle" />
                 <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource EditorFieldTemplate}" />
               </StackPanel>
             </Border>
 
             <Border Classes="Card">
               <StackPanel Spacing="10">
-                <TextBlock Text="CSL 预览" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text CSLPreview}" Classes="CardTitle" />
                 <Border Background="{DynamicResource ErrorContainerBrush}" BorderBrush="{DynamicResource ErrorBrush}"
                         BorderThickness="1" CornerRadius="4" Padding="10" IsVisible="{Binding HasCslPreviewWarning}">
                   <TextBlock Text="{Binding CslPreviewText}" Foreground="{DynamicResource OnErrorContainerBrush}"
@@ -199,14 +203,13 @@
             </Border>
           </StackPanel>
 
-          <!-- 扩展信息 -->
           <StackPanel Spacing="24" IsVisible="{Binding IsExtendedSectionActive}">
-            <TextBlock Text="通用文献没有额外的扩展字段；指定具体文献类型后此处会显示更多字段。"
+            <TextBlock Text="{loc:Text SelectASpecificItemTypeToSee}"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap"
                        IsVisible="{Binding IsExtendedSectionEmpty}" />
             <Border Classes="Card" IsVisible="{Binding HasMoreFields}">
               <StackPanel Spacing="16">
-                <TextBlock Text="更多字段" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text MoreFields}" Classes="CardTitle" />
                 <ItemsControl ItemsSource="{Binding ExtendedFields}"
                               ItemTemplate="{StaticResource EditorFieldTemplate}" />
               </StackPanel>
@@ -214,7 +217,7 @@
 
             <Border Classes="Card" IsVisible="{Binding IsExtraCslCardVisible}">
               <StackPanel Spacing="12">
-                <TextBlock Text="更多 CSL 字段" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text MoreCSLFields}" Classes="CardTitle" />
 
                 <ItemsControl ItemsSource="{Binding ExtraCslRows}">
                   <ItemsControl.ItemTemplate>
@@ -223,7 +226,7 @@
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                           <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center"
                                      Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                          <Button Grid.Column="1" Content="移除" Command="{Binding RemoveCommand}"
+                          <Button Grid.Column="1" Content="{loc:Text Remove}" Command="{Binding RemoveCommand}"
                                   IsVisible="{Binding CanRemove}" />
                         </Grid>
                         <TextBox Text="{Binding Value}" IsVisible="{Binding !IsMultiline}" />
@@ -237,29 +240,27 @@
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <ComboBox Grid.Column="0" ItemsSource="{Binding AvailableExtraCslVariables}"
                             SelectedItem="{Binding SelectedExtraCslVariable}"
-                            PlaceholderText="选择要添加的字段" HorizontalAlignment="Stretch">
+                            PlaceholderText="{loc:Text SelectFieldToAdd}" HorizontalAlignment="Stretch">
                     <ComboBox.ItemTemplate>
                       <DataTemplate DataType="editor:ExtraCslVariableOption">
                         <TextBlock Text="{Binding Label}" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="1" Content="添加" Command="{Binding AddExtraCslRowCommand}"
+                  <Button Grid.Column="1" Content="{loc:Text Add}" Command="{Binding AddExtraCslRowCommand}"
                           IsEnabled="{Binding CanAddExtraCslRow}" />
                 </Grid>
               </StackPanel>
             </Border>
           </StackPanel>
 
-          <!-- 题录与笔记 -->
           <Border Classes="Card" IsVisible="{Binding IsNotesSectionActive}">
             <StackPanel Spacing="16">
-              <TextBlock Text="题录与笔记" Classes="CardTitle" />
+              <TextBlock Text="{loc:Text ItemsAndNotes}" Classes="CardTitle" />
               <ItemsControl ItemsSource="{Binding NoteFields}" ItemTemplate="{StaticResource EditorFieldTemplate}" />
             </StackPanel>
           </Border>
 
-          <!-- 标签、集合与标识符 -->
           <StackPanel Spacing="24" IsVisible="{Binding IsIdentifiersSectionActive}">
             <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1" CornerRadius="4"
                     Background="{DynamicResource SurfaceContainerLowestBrush}">
@@ -268,19 +269,20 @@
                         CornerRadius="3,3,0,0" BorderBrush="{DynamicResource OutlineVariantBrush}"
                         BorderThickness="0,0,0,1">
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="标签" FontSize="13" FontWeight="SemiBold"
+                    <TextBlock Text="{loc:Text Tags}" FontSize="13" FontWeight="SemiBold"
                                Foreground="{DynamicResource OnSurfaceBrush}" VerticalAlignment="Center" />
                     <Button x:Name="ToggleEditorTagInput" Grid.Column="1" Width="20" Height="20" Padding="0"
                             CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Center"
                             Background="{DynamicResource PrimaryBrush}" Command="{Binding ToggleTagEditorCommand}"
-                            ToolTip.Tip="添加标签" IsEnabled="{Binding !IsMergedSource}">
+                            ToolTip.Tip="{loc:Text AddTag}" IsEnabled="{Binding !IsMergedSource}">
                       <lucide:Lucide Icon="Plus" Width="11" Height="11"
                                      StrokeBrush="{DynamicResource OnPrimaryStrongBrush}" />
                     </Button>
                   </Grid>
                 </Border>
                 <StackPanel Grid.Row="1" Margin="12,10" Spacing="8">
-                  <TextBlock Text="无标签" FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                  <TextBlock Text="{loc:Text NoTags}" FontSize="12"
+                             Foreground="{DynamicResource OnSurfaceVariantBrush}"
                              HorizontalAlignment="Center" Margin="0,4" IsVisible="{Binding HasNoTags}" />
                   <ItemsControl ItemsSource="{Binding Tags}">
                     <ItemsControl.ItemsPanel>
@@ -300,7 +302,8 @@
                                     Width="16" Height="16" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                     VerticalAlignment="Center"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                    Background="Transparent" Command="{Binding RemoveCommand}" ToolTip.Tip="移除标签">
+                                    Background="Transparent" Command="{Binding RemoveCommand}"
+                                    ToolTip.Tip="{loc:Text RemoveTag}">
                               <lucide:Lucide Icon="X" Width="12" Height="12"
                                              StrokeBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
@@ -312,8 +315,9 @@
                   <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsTagEditorOpen}">
                     <TextBox x:Name="EditorTagNameInput"
                              Text="{Binding NewTagName, UpdateSourceTrigger=PropertyChanged}"
-                             PlaceholderText="新标签" FontSize="12" IsEnabled="{Binding !IsMergedSource}" />
-                    <Button x:Name="AddEditorTagButton" Grid.Column="1" Content="添加" Command="{Binding AddTagCommand}"
+                             PlaceholderText="{loc:Text NewTag}" FontSize="12" IsEnabled="{Binding !IsMergedSource}" />
+                    <Button x:Name="AddEditorTagButton" Grid.Column="1" Content="{loc:Text Add}"
+                            Command="{Binding AddTagCommand}"
                             Margin="8,0,0,0" IsEnabled="{Binding !IsMergedSource}" />
                   </Grid>
                 </StackPanel>
@@ -322,8 +326,8 @@
 
             <Border x:Name="EditorCollectionsCard" Classes="Card">
               <StackPanel Spacing="12">
-                <TextBlock Text="集合" Classes="CardTitle" />
-                <TextBlock Text="暂无集合。可在书库侧栏新建集合。" FontSize="12"
+                <TextBlock Text="{loc:Text Collections}" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text EmptyCollectionsHint}" FontSize="12"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}" IsVisible="{Binding NoCollections}" />
                 <ItemsControl ItemsSource="{Binding Collections}" IsVisible="{Binding HasCollections}">
                   <ItemsControl.ItemsPanel>
@@ -342,7 +346,7 @@
 
             <Border Classes="Card" IsVisible="{Binding IsIdentifiersSectionActive}">
               <StackPanel Spacing="12">
-                <TextBlock Text="标识符" Classes="CardTitle" />
+                <TextBlock Text="{loc:Text Identifiers}" Classes="CardTitle" />
                 <ScrollViewer MaxHeight="360">
                   <ItemsControl ItemsSource="{Binding Identifiers}">
                     <ItemsControl.ItemTemplate>
@@ -355,10 +359,12 @@
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
                           </StackPanel>
                           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBlock Text="获取中..." IsVisible="{Binding IsBusy}" FontSize="11"
+                            <TextBlock Text="{loc:Text Fetching}" IsVisible="{Binding IsBusy}" FontSize="11"
                                        Foreground="{DynamicResource PrimaryBrush}" />
-                            <Button Content="获取元数据" Command="{Binding LookupCommand}" IsVisible="{Binding ShowLookup}" />
-                            <Button Content="移除" Command="{Binding RemoveCommand}" IsVisible="{Binding ShowRemove}"
+                            <Button Content="{loc:Text FetchMetadata}" Command="{Binding LookupCommand}"
+                                    IsVisible="{Binding ShowLookup}" />
+                            <Button Content="{loc:Text Remove}" Command="{Binding RemoveCommand}"
+                                    IsVisible="{Binding ShowRemove}"
                                     Classes="Danger" />
                           </StackPanel>
                         </Grid>
@@ -368,7 +374,7 @@
                 </ScrollViewer>
                 <Separator Background="{DynamicResource OutlineVariantBrush}" Margin="0,4" />
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasIdentifierSchemeShortcuts}">
-                  <TextBlock Text="当前类型推荐：" FontSize="11" VerticalAlignment="Center"
+                  <TextBlock Text="{loc:Text RecommendedForThisType}" FontSize="11" VerticalAlignment="Center"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                   <ItemsControl ItemsSource="{Binding IdentifierSchemeShortcuts}">
                     <ItemsControl.ItemsPanel>
@@ -384,20 +390,20 @@
                   </ItemsControl>
                 </StackPanel>
                 <Grid ColumnDefinitions="Auto,*,*,Auto" ColumnSpacing="8">
-                  <TextBox Grid.Column="0" Text="{Binding IdentifierScheme}" PlaceholderText="类型" MinWidth="96" />
-                  <TextBox Grid.Column="1" Text="{Binding IdentifierValue}" PlaceholderText="值" />
-                  <TextBox Grid.Column="2" Text="{Binding IdentifierNote}" PlaceholderText="备注（可选）" />
-                  <Button Grid.Column="3" Content="添加" Command="{Binding AddIdentifierCommand}" />
+                  <TextBox Grid.Column="0" Text="{Binding IdentifierScheme}" PlaceholderText="{loc:Text Type}"
+                           MinWidth="96" />
+                  <TextBox Grid.Column="1" Text="{Binding IdentifierValue}" PlaceholderText="{loc:Text Value}" />
+                  <TextBox Grid.Column="2" Text="{Binding IdentifierNote}" PlaceholderText="{loc:Text NoteOptional}" />
+                  <Button Grid.Column="3" Content="{loc:Text Add}" Command="{Binding AddIdentifierCommand}" />
                 </Grid>
               </StackPanel>
             </Border>
 
           </StackPanel>
 
-          <!-- 文件关联 -->
           <Border Classes="Card" IsVisible="{Binding IsFilesSectionActive}">
             <StackPanel Spacing="12">
-              <TextBlock Text="关联文件" Classes="CardTitle" />
+              <TextBlock Text="{loc:Text LinkedFiles}" Classes="CardTitle" />
               <ScrollViewer MaxHeight="360">
                 <ItemsControl ItemsSource="{Binding LinkedFiles}">
                   <ItemsControl.ItemTemplate>
@@ -409,10 +415,10 @@
                           <TextBlock Text="{Binding Status}" FontSize="11"
                                      Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         </StackPanel>
-                        <TextBlock Grid.Column="1" Text="主要文件" FontSize="11"
+                        <TextBlock Grid.Column="1" Text="{loc:Text PrimaryFile}" FontSize="11"
                                    Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center"
                                    IsVisible="{Binding IsPrimary}" />
-                        <Button Grid.Column="2" Content="设为主要文件" Command="{Binding SetPrimaryCommand}"
+                        <Button Grid.Column="2" Content="{loc:Text SetAsPrimary}" Command="{Binding SetPrimaryCommand}"
                                 IsVisible="{Binding CanSetPrimary}" />
                         <Button Grid.Column="3" Content="{Binding RemoveLabel}" Command="{Binding RemoveCommand}"
                                 Classes="Danger" />
@@ -424,34 +430,33 @@
               <Separator Background="{DynamicResource OutlineVariantBrush}" Margin="0,4" />
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <controls:PathPickerTextBox Grid.Column="0" Path="{Binding FilePath}" PickerMode="OpenFile"
-                                            DialogTitle="选择关联文件" PlaceholderText="文件路径" />
-                <Button Grid.Column="1" Content="注册" Command="{Binding RegisterFileCommand}" />
+                                            DialogTitle="{loc:Text ChooseFileToLink}"
+                                            PlaceholderText="{loc:Text FilePath}" />
+                <Button Grid.Column="1" Content="{loc:Text Register}" Command="{Binding RegisterFileCommand}" />
               </Grid>
             </StackPanel>
           </Border>
 
-          <!-- 文档版本历史 -->
           <Border Classes="Card" IsVisible="{Binding IsFilesSectionActive}">
             <StackPanel Spacing="12">
-              <TextBlock Text="文档版本历史" Classes="CardTitle" />
+              <TextBlock Text="{loc:Text DocumentHistory}" Classes="CardTitle" />
               <ComboBox ItemsSource="{Binding LinkedFiles}" SelectedItem="{Binding SelectedHistoryDocument}"
-                        HorizontalAlignment="Stretch" PlaceholderText="选择要查看历史的文档">
+                        HorizontalAlignment="Stretch" PlaceholderText="{loc:Text SelectADocumentToViewItsHistory}">
                 <ComboBox.ItemTemplate>
                   <DataTemplate DataType="editor:LinkedDocumentInstanceItemViewModel">
                     <TextBlock Text="{Binding DisplayName}" />
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <TextBlock Text="没有已提交的版本历史。" FontSize="13"
+              <TextBlock Text="{loc:Text NoCommittedVersionsYet}" FontSize="13"
                          Foreground="{DynamicResource OnSurfaceVariantBrush}"
                          IsVisible="{Binding !HasDocumentCommits}" />
               <ScrollViewer MaxHeight="360" IsVisible="{Binding HasDocumentCommits}">
                 <StackPanel>
-                  <!-- Header: graph | commit | description | date -->
                   <Grid ColumnDefinitions="30,70,*,110" ColumnSpacing="8" Height="24">
-                    <TextBlock Grid.Column="1" Text="提交" Classes="HistoryHeaderText" />
-                    <TextBlock Grid.Column="2" Text="说明" Classes="HistoryHeaderText" />
-                    <TextBlock Grid.Column="3" Text="日期" Classes="HistoryHeaderText" />
+                    <TextBlock Grid.Column="1" Text="{loc:Text Commit}" Classes="HistoryHeaderText" />
+                    <TextBlock Grid.Column="2" Text="{loc:Text Description}" Classes="HistoryHeaderText" />
+                    <TextBlock Grid.Column="3" Text="{loc:Text Date}" Classes="HistoryHeaderText" />
                   </Grid>
                   <Border Height="1" Background="{DynamicResource OutlineVariantBrush}" Margin="0,0,0,2" />
                   <ItemsControl ItemsSource="{Binding DocumentCommits}">
@@ -460,7 +465,7 @@
                         <Grid ColumnDefinitions="30,70,*,110" ColumnSpacing="8" Height="30" Classes="HistoryRow">
                           <Grid.ContextMenu>
                             <ContextMenu x:DataType="editor:DocumentCommitViewModel" x:CompileBindings="False">
-                              <MenuItem Header="恢复此提交中的页面" ItemsSource="{Binding Pages}">
+                              <MenuItem Header="{loc:Text RestorePagesFromThisCommit}" ItemsSource="{Binding Pages}">
                                 <MenuItem.ItemTemplate>
                                   <DataTemplate x:DataType="editor:DocumentCommitPageViewModel">
                                     <TextBlock Text="{Binding PageLabel}" />
@@ -496,7 +501,7 @@
                             </Border>
                             <Border Classes="HistoryBadge" Background="{DynamicResource PrimaryBrush}"
                                     IsVisible="{Binding IsCurrent}">
-                              <TextBlock Text="当前" />
+                              <TextBlock Text="{loc:Text Current}" />
                             </Border>
                             <TextBlock Text="{Binding DescriptionText}" Classes="HistoryText" />
                           </StackPanel>

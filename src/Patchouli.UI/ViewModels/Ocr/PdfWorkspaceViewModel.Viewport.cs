@@ -9,40 +9,25 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>How the PDF page viewport chooses its zoom.</summary>
 public enum PdfViewportFitMode
 {
-    /// <summary>User-controlled zoom (toolbar buttons, Ctrl+wheel).</summary>
     Free,
 
-    /// <summary>Zoom so the whole page height fits the viewport.</summary>
     FitHeight,
 
-    /// <summary>Zoom so the whole page width fits the viewport.</summary>
     FitWidth
 }
 
-/// <summary>
-/// Viewport UX for the PDF workspace: fit modes (free/fit-height/fit-width), display rotation,
-/// bounding-box visibility, and the sidebar hover reveal. The page content (image, boxes and all
-/// overlays) stays in unrotated page-pixel coordinates; rotation and zoom are pure view
-/// transforms, so existing pointer math keeps working through the layout transform.
-/// </summary>
 public sealed partial class PdfWorkspaceViewModel
 {
-    // DIPs of empty chrome around the page inside the scroller (page margin + border + shadow).
-    // Fit modes leave this much breathing room so the fitted page never touches the viewport edge.
     private const double ViewportFitChromeDip = 48;
 
-    // Viewport extent in DIPs, reported by the view's ScrollViewer. Zero means "not known yet":
-    // fit is skipped until the first real size arrives, then applied (converges after attach).
     private double _viewportWidth;
     private double _viewportHeight;
     private bool _viewportWired;
     private bool _applyingFitZoom;
     private PdfBBoxViewModel? _hoverRevealBox;
 
-    /// <summary>The active fit mode. Defaults to fit-height so a freshly opened page is whole.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FitModeText))]
     public partial PdfViewportFitMode FitMode { get; private set; } = PdfViewportFitMode.FitHeight;
@@ -52,41 +37,28 @@ public sealed partial class PdfWorkspaceViewModel
         ApplyFitZoom();
     }
 
-    /// <summary>Short label for the toolbar size button.</summary>
     [ExcludeFromDerivedGeneration]
     public string FitModeText => FitMode switch
     {
-        PdfViewportFitMode.FitHeight => "适应高度",
-        PdfViewportFitMode.FitWidth => "适应宽度",
-        _ => "自由"
+        PdfViewportFitMode.FitHeight => UiText.Get("FitHeight"),
+        PdfViewportFitMode.FitWidth => UiText.Get("FitWidth"),
+        _ => UiText.Get("Free")
     };
 
-    /// <summary>Clockwise display rotation in degrees (0/90/180/270). Bound to the page
-    /// transform; the content coordinate space itself never rotates.</summary>
-    [ObservableProperty]
-    public partial double ViewportRotationAngle { get; private set; }
+    [ObservableProperty] public partial double ViewportRotationAngle { get; private set; }
 
     private bool IsViewportQuarterTurn => ViewportRotationAngle is 90 or 270;
 
-    /// <summary>Bounding-box layer visibility (writable; defaults to shown).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AreBoundingBoxesVisible))]
     [NotifyPropertyChangedFor(nameof(IsHoverBoxVisible))]
     public partial bool ShowBoundingBoxes { get; set; } = true;
 
-    /// <summary>Combined visibility for the canvas box layer and its derived overlays
-    /// (boxes, continuation links, overlap and cross-page markers).</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool AreBoundingBoxesVisible => HasImage && ShowBoundingBoxes;
+    [ExcludeFromDerivedGeneration] public bool AreBoundingBoxesVisible => HasImage && ShowBoundingBoxes;
 
-    /// <summary>True while a sidebar-hover box should be drawn over the page: boxes are hidden
-    /// and a hovered sidebar row/reading block maps to a box on the current page.</summary>
     [ExcludeFromDerivedGeneration]
     public bool IsHoverBoxVisible => HasImage && !ShowBoundingBoxes && _hoverRevealBox is not null;
 
-    /// <summary>Hover-reveal box placement in (unrotated) page-pixel coordinates. The XAML may
-    /// bind <see cref="HoverBoxMargin"/> on a left/top-aligned overlay, or Canvas.Left/Canvas.Top
-    /// with <see cref="HoverBoxLeft"/>/<see cref="HoverBoxTop"/> inside a Canvas.</summary>
     [ExcludeFromDerivedGeneration]
     public Thickness HoverBoxMargin => new(_hoverRevealBox?.Left ?? 0, _hoverRevealBox?.Top ?? 0, 0, 0);
 
@@ -103,13 +75,8 @@ public sealed partial class PdfWorkspaceViewModel
     private RelayCommand? _cycleFitModeCommand;
     private AsyncCommand? _rotatePageCommand;
 
-    // Optimistic rotation angles whose persistence write is still in flight. A page-list
-    // refetch (ReloadAsync clears _pages, then RenderCurrentPageAsync reads pages back from
-    // the database) can observe the pre-commit row; these entries overlay the stale read so
-    // the viewport and OCR rotation capture never snap back to the old angle.
     private readonly Dictionary<PageId, int> _pendingRotations = [];
 
-    /// <summary>Cycles the size button through Free → FitHeight → FitWidth.</summary>
     [ExcludeFromDerivedGeneration]
     public RelayCommand CycleFitModeCommand => _cycleFitModeCommand ??= new RelayCommand(_ =>
     {
@@ -122,7 +89,6 @@ public sealed partial class PdfWorkspaceViewModel
         };
     });
 
-    /// <summary>Rotates the displayed page 90° clockwise and persists the angle on the page.</summary>
     [ExcludeFromDerivedGeneration]
     public AsyncCommand RotatePageCommand => _rotatePageCommand ??= new AsyncCommand(RotateCurrentPageAsync);
 
@@ -133,7 +99,6 @@ public sealed partial class PdfWorkspaceViewModel
         if (_currentPageId is not { } pageId || PageIndex < 0 || PageIndex >= _pages.Count ||
             _pages[PageIndex].PageId != pageId)
         {
-            // No page is loaded (headless surface): keep the view-only rotation.
             ViewportRotationAngle = angle;
             ApplyFitZoom();
             return;
@@ -149,7 +114,7 @@ public sealed partial class PdfWorkspaceViewModel
             if (updated.IsFailure)
             {
                 ApplyUserRotation(pageId, previous);
-                Status = $"页面旋转保存失败:{updated.ErrorMessage}";
+                Status = UiText.Format("FailedToSavePageRotation", updated.ErrorMessage);
                 return;
             }
 
@@ -173,22 +138,12 @@ public sealed partial class PdfWorkspaceViewModel
         }
     }
 
-    /// <summary>
-    /// Called by the view once it can report viewport sizes. Wires the self-observation that
-    /// keeps the fit mode honest (image/page swaps and externally driven zoom changes) and
-    /// applies the current fit. Idempotent; safe to call on every attach/DataContext change.
-    /// </summary>
     public void InitializeViewport()
     {
         EnsureViewportWiring();
         ApplyFitZoom();
     }
 
-    /// <summary>
-    /// Entry point for "the rendered page changed" — called by the render pipeline after a
-    /// page image/swap, and by this partial's own observation of Image/WidthPixels/HeightPixels.
-    /// Re-validates the hover target and re-applies the fit for the new page size.
-    /// </summary>
     public void OnViewportImageChanged()
     {
         EnsureViewportWiring();
@@ -203,20 +158,12 @@ public sealed partial class PdfWorkspaceViewModel
         ApplyFitZoom();
     }
 
-    /// <summary>
-    /// Entry point for "a manual zoom is about to be applied" (toolbar +/- or Ctrl+wheel):
-    /// any manual zoom drops the fit mode back to Free. Also invoked indirectly — the
-    /// viewport self-observation flips to Free on any Zoom change it did not apply itself.
-    /// </summary>
     public void OnManualZoomChanging()
     {
         EnsureViewportWiring();
         FitMode = PdfViewportFitMode.Free;
     }
 
-    /// <summary>Reports the ScrollViewer's viewport extent (DIPs) so fit modes can compute the
-    /// zoom. Called by the view on viewport-size changes; repeat calls with the same size are
-    /// cheap no-ops.</summary>
     public void UpdateViewportSize(double width, double height)
     {
         EnsureViewportWiring();
@@ -232,7 +179,6 @@ public sealed partial class PdfWorkspaceViewModel
         ApplyFitZoom();
     }
 
-    /// <summary>Hover-reveal entry point for sidebar rows that carry a box view model.</summary>
     public void SetSidebarHoverBox(PdfBBoxViewModel? box)
     {
         EnsureViewportWiring();
@@ -246,8 +192,6 @@ public sealed partial class PdfWorkspaceViewModel
         RaiseHoverBoxChanged();
     }
 
-    /// <summary>Hover-reveal entry point for sidebar surfaces that only know the box id
-    /// (reading view blocks, search results). Unknown or other-page ids clear the reveal.</summary>
     public void SetSidebarHoverBoxId(DocumentBoxId? boxId)
     {
         SetSidebarHoverBox(boxId is { } id
@@ -255,10 +199,6 @@ public sealed partial class PdfWorkspaceViewModel
             : null);
     }
 
-    // Self-observation keeps the viewport honest through the normal render/zoom entry points
-    // even where the main view model does not call us explicitly: page swaps arrive as
-    // Image/WidthPixels/HeightPixels changes, and any Zoom write this class did not perform
-    // itself is by definition a manual zoom that cancels the fit.
     private void EnsureViewportWiring()
     {
         if (_viewportWired)

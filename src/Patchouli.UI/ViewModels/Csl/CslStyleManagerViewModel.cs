@@ -22,7 +22,6 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
     private int _searchVersion;
     private CslCatalogSourceViewModel _selectedCatalogSource = null!;
 
-    // Null uses the Library host's proxy-aware CslCatalog client; the caller owns each client.
     private readonly Func<HttpClient>? _httpClientFactory;
 
     public CslStyleManagerViewModel(MainWindowViewModel main,
@@ -39,7 +38,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
     [ObservableProperty] public partial string SearchQuery { get; set; } = "";
 
-    [ObservableProperty] public partial string StatusText { get; private set; } = "就绪";
+    [ObservableProperty] public partial string StatusText { get; private set; } = UiText.Get("Ready");
 
     partial void OnStatusTextChanged(string value)
     {
@@ -50,7 +49,8 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
         if (!string.IsNullOrWhiteSpace(value))
         {
-            if (value.Contains("失败", StringComparison.Ordinal) || value.Contains("异常", StringComparison.Ordinal))
+            if (value.Contains(UiText.Get("FailedLabel"), StringComparison.OrdinalIgnoreCase) ||
+                value.Contains(UiText.Get("Error"), StringComparison.OrdinalIgnoreCase))
             {
                 _main.ReportError(value);
             }
@@ -137,7 +137,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
     private async Task LoadInstalledStylesAsync(ICslStyleStore store, Func<bool> isCurrent)
     {
-        StatusText = "正在加载已安装样式...";
+        StatusText = UiText.Get("LoadingInstalledStyles");
         (Result<CslSettings> settingsResult, Result<IReadOnlyList<CslStyle>> installedResult) =
             await Task.Run(async () =>
                 (await store.GetSettingsAsync(), await store.ListInstalledStylesAsync()));
@@ -152,7 +152,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         }
         else
         {
-            StatusText = settingsResult.ErrorMessage ?? "加载默认样式失败。";
+            StatusText = settingsResult.ErrorMessage ?? UiText.Get("FailedToLoadDefaultStyle");
             return;
         }
 
@@ -171,11 +171,11 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
                 remote.IsInstalled = installedIds.Contains(remote.StyleId);
             }
 
-            StatusText = $"已加载 {InstalledStyles.Count} 个本地样式。";
+            StatusText = UiText.Format("LocalStylesLoaded", InstalledStyles.Count);
         }
         else
         {
-            StatusText = installedResult.ErrorMessage ?? "加载本地样式失败。";
+            StatusText = installedResult.ErrorMessage ?? UiText.Get("FailedToLoadLocalStyles");
         }
     }
 
@@ -203,7 +203,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
     private async Task RefreshAsync()
     {
         int searchVersion = ++_searchVersion;
-        StatusText = $"正在刷新远程索引：{SelectedCatalogSource.DisplayName}...";
+        StatusText = UiText.Format("RefreshingRemoteIndex", SelectedCatalogSource.DisplayName);
         (IDeviceCslStyles styles, _) = await OpenStylesAsync();
         ICslStyleCatalog catalog = styles.Catalog;
         Result<IReadOnlyList<CslCatalogStyle>> refreshResult = await Task.Run(() => catalog.RefreshAsync());
@@ -214,18 +214,18 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
         if (refreshResult.IsFailure)
         {
-            StatusText = refreshResult.ErrorMessage ?? "刷新远程索引失败。";
+            StatusText = refreshResult.ErrorMessage ?? UiText.Get("FailedToRefreshRemoteIndex");
             return;
         }
 
-        StatusText = "索引已刷新。";
+        StatusText = UiText.Get("IndexRefreshed");
         await SearchAsync();
     }
 
     private async Task SearchAsync()
     {
         int searchVersion = ++_searchVersion;
-        StatusText = $"正在搜索远程样式：{SelectedCatalogSource.DisplayName}...";
+        StatusText = UiText.Format("SearchingRemoteStyles", SelectedCatalogSource.DisplayName);
         (IDeviceCslStyles styles, _) = await OpenStylesAsync();
         ICslStyleCatalog catalog = styles.Catalog;
         string? query = string.IsNullOrWhiteSpace(SearchQuery) ? null : SearchQuery;
@@ -239,7 +239,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
         if (searchResult.IsFailure)
         {
-            StatusText = searchResult.ErrorMessage ?? "搜索失败。";
+            StatusText = searchResult.ErrorMessage ?? UiText.Get("SearchFailedMessage");
             return;
         }
 
@@ -251,7 +251,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
                 installedIds.Contains(catalogStyle.StyleId)));
         }
 
-        StatusText = $"找到 {RemoteStyles.Count} 个远程样式。";
+        StatusText = UiText.Format("RemoteStylesFound", RemoteStyles.Count);
     }
 
     private async Task ChangeCatalogSourceAsync(CslCatalogSourceViewModel source)
@@ -263,21 +263,21 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         Result result = await Task.Run(() => catalog.SetSource(sourceId));
         if (result.IsFailure)
         {
-            StatusText = result.ErrorMessage ?? "切换样式源失败。";
+            StatusText = result.ErrorMessage ?? UiText.Get("FailedToSwitchStyleSource");
             return;
         }
 
         RemoteStyles.Clear();
-        StatusText = $"已切换样式源：{source.DisplayName}。";
+        StatusText = UiText.Format("StyleSourceChangedTo", source.DisplayName);
         await SearchAsync();
     }
 
     internal async Task InstallStyleAsync(CslCatalogStyle catalogStyle)
     {
-        StatusText = $"正在下载并安装：{catalogStyle.DisplayName}...";
+        StatusText = UiText.Format("DownloadingAndInstalling", catalogStyle.DisplayName);
         if (string.IsNullOrWhiteSpace(catalogStyle.SourceUrl))
         {
-            StatusText = "安装失败：样式源没有提供下载地址。";
+            StatusText = UiText.Get("InstallationFailedMissingDownloadURL");
             return;
         }
 
@@ -292,10 +292,9 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
             if (result.IsSuccess)
             {
-                StatusText = $"安装成功：{catalogStyle.DisplayName}";
+                StatusText = UiText.Format("InstalledFormat", catalogStyle.DisplayName);
                 await LoadInstalledStylesAsync(styles.Store, isCurrent);
 
-                // Update remote view
                 CslCatalogStyleViewModel? remote = RemoteStyles.FirstOrDefault(r => r.StyleId == catalogStyle.StyleId);
                 if (remote != null)
                 {
@@ -304,12 +303,12 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
             }
             else
             {
-                StatusText = result.ErrorMessage ?? "安装失败。";
+                StatusText = result.ErrorMessage ?? UiText.Get("InstallationFailed");
             }
         }
         catch (Exception ex)
         {
-            StatusText = $"安装异常：{ex.Message}";
+            StatusText = UiText.Format("InstallationError", ex.Message);
         }
     }
 
@@ -331,12 +330,12 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
                 style.IsDefault = style.StyleId == styleId;
             }
 
-            StatusText = "默认样式已更新。";
+            StatusText = UiText.Get("DefaultStyleUpdated");
             await _main.RefreshCslPreviewsAsync();
         }
         else
         {
-            StatusText = result.ErrorMessage ?? "更新默认样式失败。";
+            StatusText = result.ErrorMessage ?? UiText.Get("FailedToUpdateDefaultStyle");
         }
     }
 
@@ -352,7 +351,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
 
         if (result.IsSuccess)
         {
-            StatusText = "已移除样式。";
+            StatusText = UiText.Get("StyleRemoved");
             await LoadInstalledStylesAsync(store, isCurrent);
             CslCatalogStyleViewModel? remote = RemoteStyles.FirstOrDefault(r => r.StyleId == styleId);
             if (remote != null)
@@ -362,7 +361,7 @@ public sealed partial class CslStyleManagerViewModel : SettingsSectionViewModelB
         }
         else
         {
-            StatusText = result.ErrorMessage ?? "移除失败。";
+            StatusText = result.ErrorMessage ?? UiText.Get("RemovalFailed");
         }
     }
 

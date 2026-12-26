@@ -20,12 +20,6 @@ using Patchouli.UI.ViewModels.Dialogs;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-/// 「Agent 集成」section: enables the external Agent integration, selects the default catalog agent,
-/// detects installed executables and manages per-agent executable overrides. OpenCode additionally
-/// offers a one-click installation of the official platform archive. All async work (detection and
-/// installation) can be cancelled.
-/// </summary>
 public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel? _main;
@@ -35,7 +29,6 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
     private readonly IDeviceAgentInstaller? _installer;
 
-    /// <summary>Test seam: install root for the default per-operation installer (null = platform default).</summary>
     internal string? DefaultInstallRoot { get; init; }
 
     private readonly SemaphoreSlim _saveGate = new(1, 1);
@@ -56,7 +49,6 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     {
     }
 
-    // Compatibility for the download integration test's legacy installer injection.
     internal AgentIntegrationSettingsViewModel(MainWindowViewModel main, object installer)
         : this(main, null, HostServices.AdaptLegacyDeviceAgentInstaller(installer))
     {
@@ -120,7 +112,9 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         _draft = _draft with { Enabled = value };
         NotifyRowsOperationStateChanged();
         MarkDirty();
-        Status = value ? "Agent 集成已启用，保存后生效。" : "Agent 集成暂不启用，保存后生效。";
+        Status = value
+            ? UiText.Get("AgentIntegrationEnabledSaveToApply")
+            : UiText.Get("AgentIntegrationDisabledSaveToApply");
     }
 
     [ObservableProperty] public partial bool IsDetecting { get; private set; }
@@ -142,9 +136,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
     [ExcludeFromDerivedGeneration] internal AgentIntegrationRowViewModel? SelectedRow => _selectedRow;
 
-    /// <summary>The catalog id of the default Agent in the current draft.</summary>
-    [ExcludeFromDerivedGeneration]
-    public string SelectedAgentId => _draft.SelectedAgentId;
+    [ExcludeFromDerivedGeneration] public string SelectedAgentId => _draft.SelectedAgentId;
 
     public override Task LoadAsync(CancellationToken cancellationToken = default)
     {
@@ -155,7 +147,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
         if (_isDirty)
         {
-            Status = "Agent 设置有未保存的更改，已保留当前草稿。";
+            Status = UiText.Get("UnsavedAgentSettingsCurrentDraftRetained");
             return Task.CompletedTask;
         }
 
@@ -176,13 +168,13 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             long revision = _editRevision;
             AgentIntegrationAppSettings draft = _owner.NormalizeAgentPreferences(_draft);
             SaveState = SettingsSaveState.Saving;
-            Status = "正在保存...";
+            Status = UiText.Get("Saving");
             SettingsSaveResult saved = await _owner.SaveAgentPreferencesAsync(draft);
             if (!saved.IsSuccess)
             {
                 LastError = saved.ErrorMessage;
                 SaveState = SettingsSaveState.Failed;
-                Status = $"保存失败：{saved.ErrorMessage}";
+                Status = UiText.Format("SaveFailed", saved.ErrorMessage);
                 return;
             }
 
@@ -194,13 +186,13 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
                 _isDirty = false;
                 SyncFromSettings();
                 SaveState = SettingsSaveState.Saved;
-                Status = "已保存";
+                Status = UiText.Get("Saved");
             }
             else
             {
                 _isDirty = true;
                 SaveState = SettingsSaveState.Dirty;
-                Status = "已保存旧版本，仍有新的未保存更改";
+                Status = UiText.Get("PreviousVersionSavedNewChangesPending");
             }
 
             Raise(nameof(IsDirty));
@@ -220,7 +212,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         ValidationState = SettingsValidationState.Unknown;
         SaveState = SettingsSaveState.Clean;
         SyncFromSettings();
-        Status = "已放弃更改。可点击「重新检测」刷新安装状态。";
+        Status = UiText.Get("ChangesDiscardedSelectDetectAgainToRefresh");
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         return Task.CompletedTask;
@@ -238,7 +230,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         NotifySelectionChanged();
         Raise(nameof(SelectedAgentId));
         MarkDirty();
-        Status = $"已将「{row.DisplayName}」设为默认 Agent，保存后生效。";
+        Status = UiText.Format("SetAsDefaultAgentSaveToApply", row.DisplayName);
     }
 
     internal void ApplyCustomPath(AgentIntegrationRowViewModel row, string? path)
@@ -252,8 +244,8 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         string? normalized = _draft.FindCustomPath(row.Entry.Id);
         MarkDirty();
         Status = normalized is null
-            ? $"已恢复「{row.DisplayName}」的自动检测路径。"
-            : $"已设置「{row.DisplayName}」的自定义路径，正在重新检测...";
+            ? UiText.Format("AutomaticPathDetectionRestoredFor", row.DisplayName)
+            : UiText.Format("CustomPathSetForDetectingAgain", row.DisplayName);
         StartRowDetection(row);
     }
 
@@ -261,7 +253,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     {
         if (!TryBeginOperation(commandToken, out CancellationTokenSource operation, out CancellationToken token))
         {
-            Status = "已有 Agent 操作正在进行，请等待完成或取消。";
+            Status = UiText.Get("AgentOperationPending");
             return;
         }
 
@@ -272,18 +264,18 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             RefreshSkills();
             AgentDetectionResult result = await runtime.DetectAsync(row.Entry, _draft, true, token);
             row.ApplyDetection(result);
-            Status = $"「{row.DisplayName}」检测完成。";
+            Status = UiText.Format("DetectionCompleteFor", row.DisplayName);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             row.CancelDetection();
-            Status = "Agent 检测已取消。";
+            Status = UiText.Get("AgentDetectionCanceled");
         }
         catch (Exception exception)
         {
             row.CancelDetection();
-            row.ErrorText = $"检测失败：{exception.Message}";
-            Status = $"「{row.DisplayName}」检测失败：{exception.Message}";
+            row.ErrorText = UiText.Format("DetectionFailed", exception.Message);
+            Status = UiText.Format("DetectionFailedFor", row.DisplayName, exception.Message);
         }
         finally
         {
@@ -295,7 +287,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     {
         if (row.Offer is not { HasPlatformBinary: true } offer)
         {
-            row.SetInstallError("当前平台没有可用的官方安装包。");
+            row.SetInstallError(UiText.Get("NoOfficialInstallerAvailableForThisPlatform"));
             return;
         }
 
@@ -311,13 +303,13 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             string targetDirectory = HostServices.GetDefaultAgentInstallDirectory(row.Entry.Id);
             choice = await RequireLegacyContext().Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
-                    "一键安装 OpenCode",
-                    $"版本：{FormatVersion(offer.RegistryVersion)}\n" +
-                    $"下载地址：{offer.DownloadUrl}\n" +
-                    "大小：未知（以服务器返回为准）\n" +
-                    $"目标目录：{targetDirectory}\n\n" +
-                    "将下载官方安装包到临时目录，解压后原子替换目标目录；取消或失败会清理半成品。",
-                    "下载并安装"));
+                    UiText.Get("QuickInstallOpenCode"),
+                    UiText.Format("VersionLine", FormatVersion(offer.RegistryVersion)) +
+                    UiText.Format("DownloadURL", offer.DownloadUrl) +
+                    UiText.Get("SizeUnknownProvidedByServer") +
+                    UiText.Format("Destination", targetDirectory) +
+                    UiText.Get("OfficialPackageInstallHint"),
+                    UiText.Get("DownloadAndInstall")));
         }
         finally
         {
@@ -331,7 +323,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
 
         if (!TryBeginOperation(commandToken, out CancellationTokenSource operation, out CancellationToken token))
         {
-            row.SetInstallError("已有 Agent 操作正在进行，请等待完成或取消。");
+            row.SetInstallError(UiText.Get("AgentOperationPending"));
             return;
         }
 
@@ -355,7 +347,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             }
 
             DownloadTaskHandle handle = hostServices.DownloadTasks.Start(
-                $"安装 {row.DisplayName}", async (worker, workerToken) =>
+                UiText.Format("InstallFormat", row.DisplayName), async (worker, workerToken) =>
                 {
                     IDownloadProgress? rich = worker as IDownloadProgress;
                     DownloadFileProgress current = new(archiveName, "running", 0, null);
@@ -407,7 +399,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
                 }, token,
                 [new DownloadFileProgress(archiveName, "queued", 0, null)], false);
             Result outcome = await new DownloadOperationRunner(main.Dialogs)
-                .RunAsync($"安装 {row.DisplayName}", hostServices.DownloadTasks, handle);
+                .RunAsync(UiText.Format("InstallFormat", row.DisplayName), hostServices.DownloadTasks, handle);
             if (!main.IsCurrentLibraryContext(hostServices, generation))
             {
                 return;
@@ -416,15 +408,15 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             if (outcome.ErrorCode == DownloadTaskService.CancelledErrorCode)
             {
                 row.SetInstallCancelled();
-                Status = "安装已取消，临时文件已清理。";
+                Status = UiText.Get("InstallationCanceledTemporaryFilesRemoved");
                 LastError = null;
                 return;
             }
 
             if (outcome.IsFailure)
             {
-                row.SetInstallFailure(outcome.ErrorMessage ?? "安装失败。");
-                Status = $"安装失败：{outcome.ErrorMessage}";
+                row.SetInstallFailure(outcome.ErrorMessage ?? UiText.Get("InstallationFailed"));
+                Status = UiText.Format("InstallationFailedFormat", outcome.ErrorMessage);
                 LastError = outcome.ErrorMessage;
                 return;
             }
@@ -435,7 +427,8 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             _draft = _draft.WithCustomPath(row.Entry.Id, installation.ExecutablePath);
             MarkDirty();
             row.CompleteInstall();
-            Status = $"已安装「{row.DisplayName}」{FormatVersion(installation.Version)}到 {installation.InstallDirectory}。";
+            Status = UiText.Format("InstalledAt", row.DisplayName, FormatVersion(installation.Version),
+                installation.InstallDirectory);
             LastError = null;
 
             try
@@ -449,31 +442,31 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                row.ErrorText = "安装已完成，检测已取消。";
+                row.ErrorText = UiText.Get("InstallationCompleteDetectionCanceled");
             }
             catch (Exception exception)
             {
-                row.ErrorText = $"安装已完成，但检测失败：{exception.Message}";
+                row.ErrorText = UiText.Format("InstallationCompleteDetectionFailed", exception.Message);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             if (installed)
             {
-                row.ErrorText = "安装已完成，后续步骤已取消。";
-                Status = "安装已完成，后续步骤已取消。";
+                row.ErrorText = UiText.Get("InstallationCompleteRemainingStepsCanceled");
+                Status = UiText.Get("InstallationCompleteRemainingStepsCanceled");
             }
             else
             {
                 row.SetInstallCancelled();
-                Status = "安装已取消，临时文件已清理。";
+                Status = UiText.Get("InstallationCanceledTemporaryFilesRemoved");
             }
         }
         catch (Exception exception)
         {
             row.SetInstallFailure(exception.Message);
             LastError = exception.Message;
-            Status = $"安装失败：{exception.Message}";
+            Status = UiText.Format("InstallationFailedFormat", exception.Message);
         }
         finally
         {
@@ -496,21 +489,21 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             row.ApplySkillStatus(status);
             if (status.IsFailure)
             {
-                Status = status.ErrorMessage ?? "无法读取 Skill 状态。";
+                Status = status.ErrorMessage ?? UiText.Get("CannotReadSkillStatus");
                 return;
             }
 
             bool clear = status.Value.IsInstalled;
             ConfirmDialogResult? choice = await RequireLegacyContext().Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
-                    clear ? "清除已有 Patchouli Skill" : "注入 Patchouli Skill",
-                    $"外部 Agent 用户级目录（作用于所有项目）：{status.Value.Directory}\n\n{status.Value.DiscoveryNote}\n\n" +
+                    clear ? UiText.Get("RemoveExistingPatchouliSkill") : UiText.Get("InstallPatchouliSkill"),
+                    UiText.Format("AgentUserDirectoryAllProjects", status.Value.Directory, status.Value.DiscoveryNote) +
                     (clear
-                        ? "将删除此用户级 patchouli 文件夹及其中的自定义修改。清除后再次注入可恢复原版。"
-                        : "将写入同名 patchouli 文件夹；若已存在，将替换其中内容且自定义修改会丢失。" +
-                          "应用版本升级时会更新这份已登记安装，也可能覆盖自定义修改；清除后不会自动重装到用户级目录。") +
-                    "\n\n此操作不改变 MCP 配置、token 或权限。运行中的会话可能需重启后读取变更；不会自动重启。",
-                    clear ? "清除已有" : "注入", confirmDanger: clear));
+                        ? UiText.Get("ThisDeletesTheUserLevelPatchouliFolder")
+                        : UiText.Get("ThisWritesThePatchouliFolderReplacingExisting") +
+                          UiText.Get("AppUpgradesUpdateRegisteredInstallationsAndMay")) +
+                    UiText.Get("MCPSettingsTokensAndPermissionsStayUnchanged"),
+                    clear ? UiText.Get("RemoveExisting") : UiText.Get("Inject"), confirmDanger: clear));
             if (choice != ConfirmDialogResult.Confirm)
             {
                 return;
@@ -524,18 +517,19 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             LastError = result.ErrorMessage;
             row.SkillErrorText = result.ErrorMessage;
             Status = result.IsSuccess
-                ? $"已{(clear ? "清除" : "注入")}「{row.DisplayName}」用户级 Patchouli Skill；运行中的会话可能需重启，MCP 配置与权限不变。"
-                : $"Skill 操作失败：{result.ErrorMessage}";
+                ? UiText.Format("UserLevelPatchouliSkillForActiveSessions",
+                    clear ? UiText.Get("Clear") : UiText.Get("Inject"), row.DisplayName)
+                : UiText.Format("SkillOperationFailed", result.ErrorMessage);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            Status = "Skill 操作已取消。";
+            Status = UiText.Get("SkillOperationCanceled");
         }
         catch (Exception exception)
         {
             LastError = exception.Message;
             row.SkillErrorText = exception.Message;
-            Status = $"Skill 操作失败：{exception.Message}";
+            Status = UiText.Format("SkillOperationFailed", exception.Message);
             try
             {
                 RefreshSkills();
@@ -575,7 +569,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     {
         if (!TryBeginOperation(cancellationToken, out CancellationTokenSource operation, out CancellationToken token))
         {
-            Status = "已有 Agent 操作正在进行，请等待完成或取消。";
+            Status = UiText.Get("AgentOperationPending");
             return;
         }
 
@@ -599,7 +593,9 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
                 row?.ApplyDetection(result);
             }
 
-            Status = _isDirty ? "Agent 检测完成，仍有未保存的更改。" : "Agent 检测完成。";
+            Status = _isDirty
+                ? UiText.Get("AgentDetectionCompleteUnsavedChangesRemain")
+                : UiText.Get("AgentDetectionComplete");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -608,7 +604,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
                 row.CancelDetection();
             }
 
-            Status = "Agent 检测已取消。";
+            Status = UiText.Get("AgentDetectionCanceled");
         }
         catch (Exception exception)
         {
@@ -618,7 +614,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
             }
 
             LastError = exception.Message;
-            Status = $"Agent 检测失败：{exception.Message}";
+            Status = UiText.Format("AgentDetectionFailed", exception.Message);
         }
         finally
         {
@@ -630,7 +626,7 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
     internal void ReportRepositoryLaunchFailure(string displayName, Exception exception)
     {
         LastError = exception.Message;
-        Status = $"无法打开「{displayName}」的官方安装说明：{exception.Message}";
+        Status = UiText.Format("CannotOpenInstallationGuideFor", displayName, exception.Message);
     }
 
     private void StartRowDetection(AgentIntegrationRowViewModel row)
@@ -725,16 +721,17 @@ public sealed partial class AgentIntegrationSettingsViewModel : SettingsSectionV
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
     }
 
     private static string FormatVersion(string? version)
     {
-        return string.IsNullOrWhiteSpace(version) ? "版本未知" : $"版本 {version.Trim()}";
+        return string.IsNullOrWhiteSpace(version)
+            ? UiText.Get("UnknownVersion")
+            : UiText.Format("VersionFormat", version.Trim());
     }
 }
 
-/// <summary>One catalog Agent row in the Agent integration settings.</summary>
 public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
 {
     private readonly AgentIntegrationSettingsViewModel _parent;
@@ -782,7 +779,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
 
     [ObservableProperty] public partial bool IsInstalling { get; private set; }
 
-    [ObservableProperty] public partial string StatusText { get; private set; } = "尚未检测";
+    [ObservableProperty] public partial string StatusText { get; private set; } = UiText.Get("NotCheckedYetText");
 
     [ObservableProperty] public partial string VersionText { get; private set; } = "";
 
@@ -808,13 +805,15 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
 
     [ObservableProperty] public partial string? SkillErrorText { get; internal set; }
 
-    [ObservableProperty] public partial string SkillToolTip { get; private set; } = "外部 Agent 用户级目录；作用于所有项目。";
+    [ObservableProperty]
+    public partial string SkillToolTip { get; private set; } = UiText.Get("ExternalAgentUserDirectoryForAllProjects");
 
     [ExcludeFromDerivedGeneration] public bool HasSkillStatus { get; private set; }
 
     [ExcludeFromDerivedGeneration] public bool CanManageSkill => CanOperate && HasSkillStatus;
 
-    [ExcludeFromDerivedGeneration] public string SkillActionText => HasSkill ? "清除已有" : "注入";
+    [ExcludeFromDerivedGeneration]
+    public string SkillActionText => HasSkill ? UiText.Get("RemoveExisting") : UiText.Get("Inject");
 
     [ExcludeFromDerivedGeneration] public string SkillActionIcon => HasSkill ? "Trash2" : "Download";
 
@@ -831,11 +830,11 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
     [ExcludeFromDerivedGeneration]
     public string InstallHelpText => IsOpenCode
         ? Offer is null
-            ? "未读取到官方安装信息。可通过「自定义路径」指定已安装的可执行文件，或参考官方安装说明。"
+            ? UiText.Get("OfficialInstallationDetailsUnavailableSetACustom")
             : CanInstall
-                ? "从官方发布地址下载并安装到 Patchouli 管理的目录，安装完成后自动写入自定义路径。"
-                : "当前平台没有官方二进制安装包。请按官方说明安装，或通过「自定义路径」指定可执行文件。"
-        : "未检测到该 Agent。可通过「自定义路径」指定已安装的可执行文件，或参考官方安装说明。";
+                ? UiText.Get("DownloadTheOfficialReleaseIntoAPatchouli")
+                : UiText.Get("NoOfficialBinaryForThisPlatformFollow")
+        : UiText.Get("AgentMissingSetACustomExecutablePath");
 
     [ExcludeFromDerivedGeneration] public bool HasDetection { get; private set; }
 
@@ -890,14 +889,14 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         if (status.IsSuccess)
         {
             HasSkill = status.Value.IsInstalled;
-            SkillToolTip = $"外部 Agent 用户级目录（作用于所有项目）：{status.Value.Directory}\n" +
+            SkillToolTip = UiText.Format("ExternalAgentUserDirectoryAllProjects", status.Value.Directory) +
                            $"{status.Value.DiscoveryNote}\n" +
-                           "若同名 patchouli 文件夹存在，将按现状显示清除已有；清除会丢失自定义修改，需清除后再注入重置。" +
-                           "MCP 配置、token 与权限不变；运行中的会话可能需重启。";
+                           UiText.Get("ReinstallFolderHint") +
+                           UiText.Get("MCPSettingsTokensAndPermissionsUnchangedActive");
         }
         else
         {
-            SkillToolTip = status.ErrorMessage ?? "无法读取 Skill 状态，请重新检测。";
+            SkillToolTip = status.ErrorMessage ?? UiText.Get("CannotReadSkillStatusDetectAgain");
         }
 
         Raise(nameof(HasSkillStatus));
@@ -922,7 +921,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
     internal void BeginDetection()
     {
         IsDetecting = true;
-        StatusText = "检测中...";
+        StatusText = UiText.Get("Detecting");
         VersionText = "";
         PathText = "";
         ErrorText = null;
@@ -932,7 +931,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
     internal void CancelDetection()
     {
         IsDetecting = false;
-        StatusText = HasDetection ? StatusText : "检测已取消";
+        StatusText = HasDetection ? StatusText : UiText.Get("DetectionCanceled");
         Raise(nameof(ShowInstallHelp));
     }
 
@@ -944,13 +943,13 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         Offer = result.InstallOffer;
         StatusText = result.Status switch
         {
-            AgentDetectionStatus.Found => "已安装",
-            AgentDetectionStatus.NotInstalled => "未安装",
-            AgentDetectionStatus.InvalidCustomPath => "未安装（自定义路径无效）",
-            AgentDetectionStatus.InvalidExecutable => "已安装但无法启动",
-            AgentDetectionStatus.VersionTooOld => "版本过低",
-            AgentDetectionStatus.Unsupported => "不支持启动",
-            _ => "未安装"
+            AgentDetectionStatus.Found => UiText.Get("InstalledLabel"),
+            AgentDetectionStatus.NotInstalled => UiText.Get("NotInstalled"),
+            AgentDetectionStatus.InvalidCustomPath => UiText.Get("NotInstalledInvalidCustomPath"),
+            AgentDetectionStatus.InvalidExecutable => UiText.Get("InstalledButCannotStart"),
+            AgentDetectionStatus.VersionTooOld => UiText.Get("VersionTooOld"),
+            AgentDetectionStatus.Unsupported => UiText.Get("LaunchUnsupported"),
+            _ => UiText.Get("NotInstalled")
         };
         VersionText = result.IsFound ? FormatVersion(result.Version) : "";
         PathText = result.IsFound ? result.ExecutablePath ?? "" : "";
@@ -967,7 +966,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
     {
         IsInstalling = true;
         InstallProgress = 0;
-        InstallStageText = "准备下载...";
+        InstallStageText = UiText.Get("PreparingDownload");
         InstallErrorText = null;
         CanInstall = false;
     }
@@ -978,9 +977,9 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         InstallStageText = progress.Stage switch
         {
             DeviceAgentInstallStage.Downloading => DescribeDownload(progress),
-            DeviceAgentInstallStage.Extracting => "正在解压安装包...",
-            DeviceAgentInstallStage.Activating => "正在完成安装...",
-            DeviceAgentInstallStage.Completed => "安装完成。",
+            DeviceAgentInstallStage.Extracting => UiText.Get("ExtractingPackage"),
+            DeviceAgentInstallStage.Activating => UiText.Get("FinishingInstallation"),
+            DeviceAgentInstallStage.Completed => UiText.Get("InstallationComplete"),
             _ => InstallStageText
         };
     }
@@ -988,7 +987,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
     internal void CompleteInstall()
     {
         InstallProgress = 1;
-        InstallStageText = "安装完成。";
+        InstallStageText = UiText.Get("InstallationComplete");
         InstallErrorText = null;
     }
 
@@ -1000,7 +999,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
     internal void SetInstallFailure(string message)
     {
         InstallErrorText = message;
-        InstallStageText = "安装失败。";
+        InstallStageText = UiText.Get("InstallationFailed");
         InstallProgress = 0;
         CanInstall = CreateCanInstallState();
     }
@@ -1012,7 +1011,7 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
 
     internal void SetInstallCancelled()
     {
-        InstallErrorText = "安装已取消，临时文件已清理。";
+        InstallErrorText = UiText.Get("InstallationCanceledTemporaryFilesRemoved");
         InstallStageText = "";
         InstallProgress = 0;
         CanInstall = CreateCanInstallState();
@@ -1034,15 +1033,17 @@ public sealed partial class AgentIntegrationRowViewModel : ViewModelBase
         if (progress.TotalBytes is > 0)
         {
             double ratio = progress.Fraction / 0.8;
-            return $"正在下载... {ratio:P0}（{received} / {FormatBytes(progress.TotalBytes.Value)}）";
+            return UiText.Format("DownloadingFormat", ratio, received, FormatBytes(progress.TotalBytes.Value));
         }
 
-        return $"正在下载... {received}";
+        return UiText.Format("DownloadProgress", received);
     }
 
     private static string FormatVersion(string? version)
     {
-        return string.IsNullOrWhiteSpace(version) ? "版本未知" : $"版本 {version.Trim()}";
+        return string.IsNullOrWhiteSpace(version)
+            ? UiText.Get("UnknownVersion")
+            : UiText.Format("VersionFormat", version.Trim());
     }
 
     private static string FormatBytes(long bytes)

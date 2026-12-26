@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.OcrQueuePage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Patchouli.UI.ViewModels"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
@@ -23,7 +24,6 @@
       <Border Classes="CardTile" Margin="0,0,0,8" Classes.Focused="{Binding IsFocused}">
         <StackPanel Spacing="8">
 
-          <!-- 标题 + 状态徽标 + 操作 -->
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <TextBlock Text="{Binding TaskTypeText}" FontSize="12" />
@@ -38,25 +38,25 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                         IsVisible="{Binding IsActive}">
               <Button IsVisible="{Binding SupportsPause}" Command="{Binding PauseCommand}" Width="28" Height="28"
-                      Padding="0" ToolTip.Tip="暂停" AutomationProperties.Name="暂停任务">
+                      Padding="0" ToolTip.Tip="{loc:Text Pause}" AutomationProperties.Name="{loc:Text PauseTask}">
                 <lucide:Lucide Icon="Pause" Width="14" Height="14" />
               </Button>
               <Button IsVisible="{Binding SupportsPause}" Command="{Binding ResumeCommand}" Width="28" Height="28"
-                      Padding="0" ToolTip.Tip="恢复" AutomationProperties.Name="恢复任务">
+                      Padding="0" ToolTip.Tip="{loc:Text Resume}" AutomationProperties.Name="{loc:Text ResumeTask}">
                 <lucide:Lucide Icon="Play" Width="14" Height="14" />
               </Button>
               <Button Classes="Danger" Command="{Binding CancelCommand}" Width="28" Height="28"
-                      Padding="0" ToolTip.Tip="取消" AutomationProperties.Name="取消任务">
+                      Padding="0" ToolTip.Tip="{loc:Text Cancel}" AutomationProperties.Name="{loc:Text CancelTask}">
                 <lucide:Lucide Icon="X" Width="14" Height="14" />
               </Button>
             </StackPanel>
             <Button Grid.Column="1" Command="{Binding RetryCommand}" Width="28" Height="28" Padding="0"
-                    ToolTip.Tip="重试" AutomationProperties.Name="重试任务" IsVisible="{Binding CanRetry}">
+                    ToolTip.Tip="{loc:Text Retry}" AutomationProperties.Name="{loc:Text RetryTask}"
+                    IsVisible="{Binding CanRetry}">
               <lucide:Lucide Icon="RefreshCw" Width="14" Height="14" />
             </Button>
           </Grid>
 
-          <!-- 进度条 + 百分比 -->
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <ProgressBar Value="{Binding ProgressValue}" Minimum="0" Maximum="100" Height="6"
                          IsIndeterminate="{Binding IsDownloadIndeterminate}"
@@ -65,7 +65,6 @@
                        TextAlignment="Right" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
           </Grid>
 
-          <!-- 阶段文本 / 错误 / 元信息 -->
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Spacing="2">
               <TextBlock Text="{Binding StageText}" FontSize="12"
@@ -73,10 +72,10 @@
               <Button Content="{Binding ErrorCountText}" FontSize="12"
                       Foreground="{DynamicResource ErrorBrush}" Padding="8,2" MinHeight="24"
                       HorizontalAlignment="Left" IsVisible="{Binding HasError}"
-                      AutomationProperties.Name="查看任务错误" Click="OnShowErrorsClick" />
-              <Button Content="下载详情" FontSize="12" Padding="8,2" MinHeight="24"
+                      AutomationProperties.Name="{loc:Text ViewTaskError}" Click="OnShowErrorsClick" />
+              <Button Content="{loc:Text DownloadDetails}" FontSize="12" Padding="8,2" MinHeight="24"
                       HorizontalAlignment="Left" IsVisible="{Binding HasDownloadDetails}"
-                      AutomationProperties.Name="查看下载详情" Click="OnShowDownloadDetailsClick" />
+                      AutomationProperties.Name="{loc:Text ViewDownloadDetails}" Click="OnShowDownloadDetailsClick" />
             </StackPanel>
             <TextBlock Grid.Column="1" Text="{Binding MetaText}" FontSize="11"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" VerticalAlignment="Top" />
@@ -92,22 +91,22 @@
       <StackPanel Margin="32" Spacing="18" MaxWidth="1200">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
           <StackPanel Spacing="6">
-            <TextBlock Text="任务队列" FontSize="24" FontWeight="SemiBold"
+            <TextBlock Text="{loc:Text TaskQueue}" FontSize="24" FontWeight="SemiBold"
                        Foreground="{DynamicResource OnSurfaceBrush}" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
-            <Button Content="刷新" Command="{Binding RefreshCommand}" Height="32" />
-            <Button Content="启动加工任务" Classes="Primary" Command="{Binding StartCommand}" Height="32"
+            <Button Content="{loc:Text Refresh}" Command="{Binding RefreshCommand}" Height="32" />
+            <Button Content="{loc:Text StartProcessing}" Classes="Primary" Command="{Binding StartCommand}" Height="32"
                     IsVisible="{Binding IsQueueStopped}" />
-            <Button Content="停止加工任务" Command="{Binding StopCommand}" Height="32"
+            <Button Content="{loc:Text StopProcessing}" Command="{Binding StopCommand}" Height="32"
                     IsVisible="{Binding IsQueueRunning}" />
-            <Button Content="暂停加工任务" Command="{Binding PauseGlobalCommand}" Height="32"
+            <Button Content="{loc:Text PauseProcessing}" Command="{Binding PauseGlobalCommand}" Height="32"
                     IsVisible="{Binding IsGloballyResumed}" />
-            <Button Content="恢复加工任务" Command="{Binding ResumeGlobalCommand}" Height="32"
+            <Button Content="{loc:Text ResumeProcessing}" Command="{Binding ResumeGlobalCommand}" Height="32"
                     IsVisible="{Binding IsGloballyPaused}" />
-            <Button Content="清空已完成" Command="{Binding ClearFinishedCommand}" Height="32"
+            <Button Content="{loc:Text ClearCompleted}" Command="{Binding ClearFinishedCommand}" Height="32"
                     IsEnabled="{Binding HasFinishedTasks}" />
-            <Button Content="重试失败任务" Command="{Binding RetryFailedCommand}" Height="32"
+            <Button Content="{loc:Text RetryFailedTasks}" Command="{Binding RetryFailedCommand}" Height="32"
                     IsEnabled="{Binding HasRetryableTasks}" />
           </StackPanel>
         </Grid>
@@ -115,14 +114,14 @@
         <Grid>
           <ComboBox ItemsSource="{Binding TaskTypes}" SelectedItem="{Binding SelectedTaskType}"
                     HorizontalAlignment="Right" VerticalAlignment="Top" MinWidth="140" ZIndex="1"
-                    AutomationProperties.Name="筛选任务类型" />
+                    AutomationProperties.Name="{loc:Text FilterByTaskType}" />
           <TabControl Padding="0,12,0,0" SelectedIndex="{Binding SelectedTaskTabIndex}">
             <TabItem Header="{Binding ActiveTabHeader}">
               <StackPanel Spacing="0" Margin="0,16,0,0">
                 <ItemsControl ItemsSource="{Binding ActiveTaskRows}"
                               ItemTemplate="{StaticResource TaskRowTemplate}"
                               IsVisible="{Binding HasActiveTasks}" />
-                <TextBlock Text="没有进行中的任务。" FontSize="13"
+                <TextBlock Text="{loc:Text NoActiveTasks}" FontSize="13"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            IsVisible="{Binding NoActiveTasks}" />
               </StackPanel>
@@ -132,7 +131,7 @@
                 <ItemsControl ItemsSource="{Binding FinishedTaskRows}"
                               ItemTemplate="{StaticResource TaskRowTemplate}"
                               IsVisible="{Binding HasFinishedTasks}" />
-                <TextBlock Text="暂无已完成的任务。" FontSize="13"
+                <TextBlock Text="{loc:Text NoCompletedTasksYet}" FontSize="13"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            IsVisible="{Binding NoFinishedTasks}" />
               </StackPanel>

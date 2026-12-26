@@ -28,9 +28,9 @@ public sealed class NetworkProxyModeOption
 
     public static IReadOnlyList<NetworkProxyModeOption> All { get; } =
     [
-        new(NetworkProxyModes.System, "系统代理"),
-        new(NetworkProxyModes.Manual, "手动"),
-        new(NetworkProxyModes.None, "不使用代理")
+        new(NetworkProxyModes.System, UiText.Get("SystemProxy")),
+        new(NetworkProxyModes.Manual, UiText.Get("Manual")),
+        new(NetworkProxyModes.None, UiText.Get("NoProxy"))
     ];
 
     public static NetworkProxyModeOption FromValue(string? value)
@@ -40,12 +40,6 @@ public sealed class NetworkProxyModeOption
     }
 }
 
-/// <summary>
-/// 「网络代理」section (issue #56). Edits the device-local "Network" settings through the draft +
-/// auto-save pipeline. The proxy password is written only to the credential store under
-/// <see cref="ProviderIds.NetworkProxy"/>; the saved secret is never read back into the input, and
-/// neither the address, username, password nor raw exception text reaches status or results.
-/// </summary>
 public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewModelBase
 {
     private const string CredentialDisplayName = "Network proxy password";
@@ -78,15 +72,11 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
     [ObservableProperty] public partial string ProxyAddress { get; set; } = "";
 
-    /// <summary>Bypass hosts, one entry per line.</summary>
-    [ObservableProperty]
-    public partial string BypassText { get; set; } = "";
+    [ObservableProperty] public partial string BypassText { get; set; } = "";
 
     [ObservableProperty] public partial string ProxyUsername { get; set; } = "";
 
-    /// <summary>Write-only password input; cleared after a successful save and never filled from the store.</summary>
-    [ObservableProperty]
-    public partial string ProxyPasswordInput { get; set; } = "";
+    [ObservableProperty] public partial string ProxyPasswordInput { get; set; } = "";
 
     [ObservableProperty] public partial bool HasProxyPassword { get; private set; }
 
@@ -102,7 +92,8 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
     [ExcludeFromDerivedGeneration] public bool HasConnectionResult => ConnectionResultText.Length > 0;
 
-    [ExcludeFromDerivedGeneration] public string PasswordStateText => HasProxyPassword ? "已保存（留空则不变）" : "可选";
+    [ExcludeFromDerivedGeneration]
+    public string PasswordStateText => HasProxyPassword ? UiText.Get("SavedLeaveBlankToKeep") : UiText.Get("Optional");
 
     public AsyncCommand TestConnectionCommand { get; }
     public AsyncCommand CancelTestCommand { get; }
@@ -182,7 +173,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         }
 
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
         string password = ProxyPasswordInput;
         bool storePassword = !string.IsNullOrWhiteSpace(password);
         IDeviceNetworkProxy? proxy = null;
@@ -196,7 +187,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
                     services.Credentials.SaveAsync(ProviderIds.NetworkProxy, CredentialDisplayName, password));
                 if (stored.IsFailure)
                 {
-                    FailSave("无法保存代理密码。", SettingsValidationState.Valid);
+                    FailSave(UiText.Get("CannotSaveProxyPassword"), SettingsValidationState.Valid);
                     return;
                 }
 
@@ -208,18 +199,18 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
                 : await _main.DeviceSettingsOwner.SaveNetworkPreferencesAsync(draft);
             if (!saved.IsSuccess)
             {
-                FailSave("无法保存网络代理设置。", SettingsValidationState.Valid);
+                FailSave(UiText.Get("CannotSaveNetworkProxySettings"), SettingsValidationState.Valid);
                 return;
             }
         }
         catch (OperationCanceledException)
         {
-            FailSave("书库正在切换，代理设置未保存。", SettingsValidationState.Valid);
+            FailSave(UiText.Get("LibrarySwitchingProxySettingsUnsaved"), SettingsValidationState.Valid);
             return;
         }
         catch (Exception)
         {
-            FailSave("无法保存网络代理设置。", SettingsValidationState.Valid);
+            FailSave(UiText.Get("CannotSaveNetworkProxySettings"), SettingsValidationState.Valid);
             return;
         }
 
@@ -236,7 +227,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         LastError = null;
         ValidationState = SettingsValidationState.Valid;
         SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
-        Status = "已保存";
+        Status = UiText.Get("Saved");
     }
 
     public override Task DiscardAsync()
@@ -249,7 +240,6 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         return Task.CompletedTask;
     }
 
-    /// <summary>Drops any in-flight connection test: its result belongs to the previous Library host.</summary>
     public void NotifyLibraryContextChanged()
     {
         _testGeneration++;
@@ -258,7 +248,6 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         ConnectionResultText = "";
     }
 
-    /// <summary>Test seam: replaces the connectivity probe while keeping the save/apply/guard flow.</summary>
     internal void UseConnectionTester(
         Func<HostServices, CancellationToken, Task<NetworkConnectionTestResult>> tester)
     {
@@ -269,20 +258,21 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
     internal static string DescribeTestResult(DeviceNetworkConnectionResult result)
     {
-        string status = result.HttpStatus is { } code ? $"（HTTP {code}）" : "";
+        string status = result.HttpStatus is { } code ? UiText.Format("HttpStatusSuffix", code) : "";
         return result.Kind switch
         {
-            DeviceNetworkConnectionKind.Ok => "连接成功",
-            DeviceNetworkConnectionKind.ProxyTunnel => $"代理拒绝建立连接{status}",
-            DeviceNetworkConnectionKind.Tls => "TLS 握手失败。若代理会解密 HTTPS，请在系统钥匙串或证书库中信任其 CA 证书",
-            DeviceNetworkConnectionKind.Dns => "无法解析域名",
-            DeviceNetworkConnectionKind.Connection => "无法建立连接",
-            DeviceNetworkConnectionKind.Authentication => $"认证失败，请检查用户名和密码{status}",
-            DeviceNetworkConnectionKind.Timeout => "连接超时",
-            DeviceNetworkConnectionKind.Http => $"服务器返回错误{status}",
-            DeviceNetworkConnectionKind.InvalidConfiguration => "代理设置无效",
-            DeviceNetworkConnectionKind.Canceled => "已取消",
-            _ => "连接测试失败"
+            DeviceNetworkConnectionKind.Ok => UiText.Get("ConnectionSuccessful"),
+            DeviceNetworkConnectionKind.ProxyTunnel => UiText.Format("ProxyRefusedConnection", status),
+            DeviceNetworkConnectionKind.Tls => UiText.Get("TLSHandshakeFailedIfYourProxyDecrypts"),
+            DeviceNetworkConnectionKind.Dns => UiText.Get("CannotResolveDomain"),
+            DeviceNetworkConnectionKind.Connection => UiText.Get("CannotEstablishConnection"),
+            DeviceNetworkConnectionKind.Authentication => UiText.Format("AuthenticationFailedCheckUsernameAndPassword",
+                status),
+            DeviceNetworkConnectionKind.Timeout => UiText.Get("ConnectionTimedOut"),
+            DeviceNetworkConnectionKind.Http => UiText.Format("ServerReturnedAnError", status),
+            DeviceNetworkConnectionKind.InvalidConfiguration => UiText.Get("InvalidProxySettings"),
+            DeviceNetworkConnectionKind.Canceled => UiText.Get("Canceled"),
+            _ => UiText.Get("ConnectionTestFailed")
         };
     }
 
@@ -296,10 +286,10 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
         return errors[0] switch
         {
-            "proxy_address_required" => "请填写代理地址",
-            "proxy_scheme_unsupported" => "仅支持 http/https/socks5/socks5h",
-            "proxy_credentials_in_url" => "地址中不能包含用户名或密码",
-            _ => "代理地址格式无效"
+            "proxy_address_required" => UiText.Get("EnterProxyAddress"),
+            "proxy_scheme_unsupported" => UiText.Get("OnlyHttpHttpsSocks5AndSocks5hAre"),
+            "proxy_credentials_in_url" => UiText.Get("RemoveCredentialsFromTheAddress"),
+            _ => UiText.Get("InvalidProxyAddress")
         };
     }
 
@@ -311,7 +301,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         _testCancellation = cancellation;
         int token = ++_testGeneration;
         IsTesting = true;
-        ConnectionResultText = "正在测试...";
+        ConnectionResultText = UiText.Get("Testing");
         try
         {
             if (IsDirty)
@@ -326,7 +316,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
             if (IsDirty || DescribeValidation(_persisted) is not null)
             {
-                ConnectionResultText = "代理设置无效或未保存";
+                ConnectionResultText = UiText.Get("InvalidOrUnsavedProxySettings");
                 return;
             }
 
@@ -350,14 +340,16 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         {
             if (token == _testGeneration)
             {
-                ConnectionResultText = cancellationToken.IsCancellationRequested ? "已取消" : "书库正在切换，请稍后重试";
+                ConnectionResultText = cancellationToken.IsCancellationRequested
+                    ? UiText.Get("Canceled")
+                    : UiText.Get("LibrarySwitchingTryAgainLater");
             }
         }
         catch (Exception)
         {
             if (token == _testGeneration)
             {
-                ConnectionResultText = "连接测试失败";
+                ConnectionResultText = UiText.Get("ConnectionTestFailed");
             }
         }
         finally
@@ -389,7 +381,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
             Result removed = await Task.Run(() => services.Credentials.RemoveAsync(ProviderIds.NetworkProxy));
             if (removed.IsFailure)
             {
-                Status = "无法清除凭据";
+                Status = UiText.Get("CannotClearCredentials");
                 return;
             }
 
@@ -405,7 +397,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
 
             if (!saved.IsSuccess)
             {
-                Status = "凭据已清除，但设置未保存";
+                Status = UiText.Get("CredentialsClearedSettingsUnsaved");
                 return;
             }
 
@@ -413,15 +405,15 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
             HasProxyPassword = false;
             SetWithoutDirtyTracking(() => ProxyPasswordInput = "");
             RefreshDirtyState();
-            Status = "凭据已清除";
+            Status = UiText.Get("CredentialsCleared");
         }
         catch (OperationCanceledException)
         {
-            Status = "书库正在切换，请稍后重试";
+            Status = UiText.Get("LibrarySwitchingTryAgainLater");
         }
         catch (Exception)
         {
-            Status = "无法清除凭据";
+            Status = UiText.Get("CannotClearCredentials");
         }
     }
 
@@ -438,7 +430,7 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         ValidationState = problem is null ? SettingsValidationState.Valid : SettingsValidationState.Invalid;
         LastError = problem;
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
     }
 
     private void FailSave(string message, SettingsValidationState validation)
@@ -446,7 +438,9 @@ public sealed partial class NetworkProxySettingsViewModel : SettingsSectionViewM
         LastError = message;
         ValidationState = validation;
         SaveState = SettingsSaveState.Failed;
-        Status = validation == SettingsValidationState.Invalid ? $"{message}，未保存" : "保存失败";
+        Status = validation == SettingsValidationState.Invalid
+            ? UiText.Format("ChangesUnsaved", message)
+            : UiText.Get("SaveFailedLabel");
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
     }

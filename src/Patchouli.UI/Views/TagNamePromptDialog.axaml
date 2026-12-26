@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -20,9 +21,9 @@
     <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="14">
       <TextBlock Grid.Row="0" Text="{Binding Prompt}" FontSize="13" TextWrapping="Wrap"
                  Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-      <TextBox Grid.Row="1" Text="{Binding TagName}" FontSize="13" PlaceholderText="标签名" />
+      <TextBox Grid.Row="1" Text="{Binding TagName}" FontSize="13" PlaceholderText="{loc:Text TagName}" />
       <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Content="取消" Command="{Binding CancelCommand}" />
+        <Button Content="{loc:Text Cancel}" Command="{Binding CancelCommand}" />
         <Button Content="{Binding ConfirmText}" Command="{Binding ConfirmCommand}" Classes="Primary" />
       </StackPanel>
     </Grid>

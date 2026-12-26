@@ -357,35 +357,14 @@ public sealed record PatchouliAppSettings(
     public CitationInteropAppSettings CitationInterop { get; init; } = CitationInteropAppSettings.Default();
     public RemotePeerAppSettings? RemotePeer { get; init; }
 
-    /// <summary>Device-local optional external Translation Server. Never Library-synced or remotely administered.</summary>
     public Host.TranslationServer.TranslationServerOptions? TranslationServer { get; init; }
 
-    /// <summary>
-    /// Page render disk-cache bounds and PNG encoding quality (issue #57), persisted in the
-    /// JSON "RenderCache" section.
-    /// </summary>
     public RenderCacheAppSettings RenderCache { get; init; } = RenderCacheAppSettings.Default();
 
-    /// <summary>
-    /// Proxy configuration for outbound HTTP, persisted in the JSON "Network" section (issue #56).
-    /// The proxy password is deliberately absent: it lives in
-    /// <see cref="Patchouli.Core.Credentials.ICredentialStore"/> under
-    /// <c>ProviderIds.NetworkProxy</c>; only the <c>HasProxyPassword</c> marker is persisted here.
-    /// </summary>
     public NetworkAppSettings Network { get; init; } = NetworkAppSettings.Default();
 
-    /// <summary>
-    /// LLM provider directory and translation defaults, persisted in the JSON "Llm" section. API keys are
-    /// deliberately absent: each provider key lives in <see cref="Patchouli.Core.Credentials.ICredentialStore"/>
-    /// (D2), so a shared or synced settings file never carries a secret.
-    /// </summary>
     public LlmAppSettings Llm { get; init; } = LlmAppSettings.Default();
 
-    /// <summary>
-    /// External Agent integration settings, persisted in the JSON "Agents" section. The section only
-    /// selects an agent and optional executable overrides; authentication and sessions stay in the agent
-    /// CLI's own configuration.
-    /// </summary>
     public AgentIntegrationAppSettings Agents { get; init; } = AgentIntegrationAppSettings.Default();
 
     public static PatchouliAppSettings Default(IAppPaths? appPaths = null)
@@ -439,13 +418,6 @@ public sealed record PatchouliAppSettings(
 
         try
         {
-            // Writers replace this file atomically from a sibling temp file, and some of them run
-            // fire-and-forget (the startup update check writes the UpdateCheck section) while a new
-            // window is being constructed. Opening with read/write/delete sharing lets this read
-            // keep the previous complete file instead of failing the share check with the writer's
-            // replace handle. A File.Exists pre-check would swallow the same sharing violation and
-            // silently fall back to platform defaults, switching RuntimeDatabasePath and orphaning
-            // path-scoped settings drafts, so absence is handled below from the open itself.
             using FileStream stream = OpenSettingsFileWithRetry(path);
             using JsonDocument document = JsonDocument.Parse(stream);
             JsonElement root = document.RootElement;
@@ -504,7 +476,8 @@ public sealed record PatchouliAppSettings(
                     ReadBool(ui, "ExpandFullTextSearchResults", defaults.Ui.ExpandFullTextSearchResults),
                     ReadBool(ui, "ActivateWindowOnProtocolOpen", defaults.Ui.ActivateWindowOnProtocolOpen),
                     UiPreferences.NormalizePageTurnDebounceMs(
-                        ReadInt(ui, "PageTurnDebounceMs", defaults.Ui.PageTurnDebounceMs))))
+                        ReadInt(ui, "PageTurnDebounceMs", defaults.Ui.PageTurnDebounceMs)),
+                    UiPreferences.NormalizeLanguage(ReadString(ui, "Language", defaults.Ui.Language))))
             {
                 MetadataLookup = MetadataLookupAppSettings.MergeWithDefaults(ReadMetadataSources(metadataLookup)),
                 FileScanning = new FileScanningAppSettings(
@@ -540,7 +513,6 @@ public sealed record PatchouliAppSettings(
         }
         catch (FileNotFoundException)
         {
-            // No settings file yet (first run) or it was removed; that is not a load failure.
             return defaults;
         }
         catch (DirectoryNotFoundException)
@@ -570,12 +542,6 @@ public sealed record PatchouliAppSettings(
         }
     }
 
-    // An atomic sibling-temp-file replace (File.Move with overwrite) leaves the destination
-    // name delete-pending for a very short window: a concurrent open observes sharing
-    // violations, access denied, or even a transient file-not-found instead of either the old
-    // or the new contents. Retrying briefly lets the read land on a complete file in both
-    // directions; genuinely absent files fall through to the same catches as before, so
-    // first-run semantics are unchanged.
     private static FileStream OpenSettingsFileWithRetry(string path)
     {
         const int maxAttempts = 6;
@@ -605,7 +571,6 @@ public sealed record PatchouliAppSettings(
         }
     }
 
-    // Friend tests use this full writer to seed complete settings fixtures. Runtime writes use field-level or Sync-only updates.
     internal SettingsSaveResult Save(string? settingsPath = null)
     {
         string? temporaryPath = null;
@@ -704,7 +669,6 @@ public sealed record PatchouliAppSettings(
             }
             catch (JsonException)
             {
-                // The caller's valid sync bindings replace a malformed persisted state.
             }
 
             root["Sync"] = JsonSerializer.SerializeToNode(syncToWrite);
@@ -733,6 +697,7 @@ public sealed record PatchouliAppSettings(
                 Ui.LibraryGridSortDescending,
                 Ui.ReadingCompareMode,
                 Ui.ThemeMode,
+                Ui.Language,
                 Ui.SearchPageModes,
                 Ui.ParseVirtualLinksInSearchBar,
                 Ui.ExpandFullTextSearchResults,
@@ -854,9 +819,6 @@ public sealed record PatchouliAppSettings(
                 root = new JsonObject();
             }
 
-            // UseMockOcrOnly was a product switch with no remaining consumer. Drop any value left
-            // by an older settings file even when this save only touches another section, so a
-            // field-level merge cannot preserve the obsolete key.
             if (root["Patchouli"] is JsonObject patchouliNode)
             {
                 patchouliNode.Remove("UseMockOcrOnly");
@@ -952,6 +914,7 @@ public sealed record PatchouliAppSettings(
                     Ui.LibraryGridSortDescending,
                     Ui.ReadingCompareMode,
                     Ui.ThemeMode,
+                    Ui.Language,
                     Ui.SearchPageModes,
                     Ui.ParseVirtualLinksInSearchBar,
                     Ui.ExpandFullTextSearchResults,
@@ -1035,7 +998,6 @@ public sealed record PatchouliAppSettings(
                 root["Agents"] = SerializeAgents(Agents);
             }
 
-            // A general settings save may hold a snapshot from before a credential rotation.
             if (RemotePeer is not null && (dirtyFields?.Contains("RemotePeer") == true ||
                                            (saveAll && root["RemotePeer"] is not JsonObject)))
             {
@@ -1387,11 +1349,6 @@ public sealed record PatchouliAppSettings(
         };
     }
 
-    /// <summary>
-    /// Reads the "RenderCache" section (issue #57). A missing or malformed section returns the
-    /// fallback; out-of-range values are clamped rather than rejected so a hand-edited file
-    /// still loads.
-    /// </summary>
     private static RenderCacheAppSettings ReadRenderCache(JsonElement? section,
         RenderCacheAppSettings fallback)
     {
@@ -1405,11 +1362,6 @@ public sealed record PatchouliAppSettings(
             ReadInt(element, "PngQuality", fallback.PngQuality)).Normalize();
     }
 
-    /// <summary>
-    /// Reads the "Network" section (issue #56). Unknown mode values and malformed fields fall back
-    /// per field; the proxy password is never part of this section — only the
-    /// <c>HasProxyPassword</c> marker written beside it.
-    /// </summary>
     private static NetworkAppSettings ReadNetwork(JsonElement? section, NetworkAppSettings fallback)
     {
         if (section is not { ValueKind: JsonValueKind.Object } element)
@@ -1438,11 +1390,6 @@ public sealed record PatchouliAppSettings(
         }) as JsonObject ?? new JsonObject();
     }
 
-    /// <summary>
-    /// Reads the "Llm" section. Unknown provider ids are kept as-is so a settings file written by a newer
-    /// build is not silently rewritten on save; <see cref="LlmAppSettings.Normalize"/> then guarantees one row
-    /// per catalog entry and normalizes chat and OCR selections.
-    /// </summary>
     private static LlmAppSettings ReadLlm(JsonElement? section, LlmAppSettings fallback)
     {
         if (section is not { ValueKind: JsonValueKind.Object } element)
@@ -1524,8 +1471,6 @@ public sealed record PatchouliAppSettings(
                 ReadBool(element, "BackfillPreviousWindowTranslation", true) ? "true" : "false";
         }
 
-        // One-time migration: a file written before the direct translation engine had no "Translation"
-        // subsection, so seed it from the legacy values a single time. A present subsection always wins.
         TranslationAppSettings translation = ReadTranslation(element, fallback.Translation);
         if (!element.TryGetProperty("Translation", out _) && legacyValues.Count > 0)
         {
@@ -1550,10 +1495,6 @@ public sealed record PatchouliAppSettings(
             .Normalize();
     }
 
-    /// <summary>
-    /// Reads the "Translation" subsection. A missing or malformed subsection returns the fallback
-    /// (defaults on a fresh load); individual missing fields fall back per field.
-    /// </summary>
     private static TranslationAppSettings ReadTranslation(JsonElement element, TranslationAppSettings fallback)
     {
         if (!element.TryGetProperty("Translation", out JsonElement translation) ||
@@ -1582,11 +1523,6 @@ public sealed record PatchouliAppSettings(
             ReadString(translation, "SourceLanguage", fallback.SourceLanguage)).Normalize();
     }
 
-    /// <summary>
-    /// Seeds the Translation subsection from the pre-#20 workflow values. Only the values the workflow
-    /// exposed are carried over (target language, provider/model, window radius and backfill); everything
-    /// else keeps its default.
-    /// </summary>
     private static TranslationAppSettings MigrateLegacyTranslation(
         IReadOnlyDictionary<string, string> legacyValues)
     {
@@ -1610,7 +1546,6 @@ public sealed record PatchouliAppSettings(
             }
             catch (JsonException)
             {
-                // A malformed legacy payload must not prevent settings from loading; keep the defaults.
             }
         }
 
@@ -1633,10 +1568,6 @@ public sealed record PatchouliAppSettings(
         }).Normalize();
     }
 
-    /// <summary>
-    /// Reads the "Agents" section (with "AgentIntegration" accepted as a legacy alias). A missing or
-    /// malformed section returns the fallback; individual missing fields fall back per field.
-    /// </summary>
     private static AgentIntegrationAppSettings ReadAgents(
         JsonElement? section,
         AgentIntegrationAppSettings fallback)
@@ -1754,7 +1685,6 @@ public sealed record PatchouliAppSettings(
             }
             catch (JsonException)
             {
-                // Ignore one malformed binding row; the rest of the settings file can still be recovered.
             }
         }
 

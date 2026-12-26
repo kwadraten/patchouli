@@ -55,13 +55,13 @@ public partial class RemoteLibraryDialog : Window
     {
         if (main.HasDirtySettings)
         {
-            throw new InvalidOperationException("请先保存或放弃未保存的设置。");
+            throw new InvalidOperationException(UiText.Get("SaveOrDiscardPendingSettingsFirst"));
         }
 
         await main.OpenDatabaseCommand.ExecuteAsync();
         if (!main.HasOpenRuntimeDatabase)
         {
-            throw new InvalidOperationException("无法打开本机书库。");
+            throw new InvalidOperationException(UiText.Get("CannotOpenLocalLibrary"));
         }
 
         await main.Shell.RefreshAsync();

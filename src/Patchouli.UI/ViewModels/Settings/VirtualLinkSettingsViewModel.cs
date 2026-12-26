@@ -115,7 +115,7 @@ public sealed partial class VirtualLinkSettingsViewModel : SettingsSectionViewMo
         catch (Exception exception)
         {
             RegistrationSupported = false;
-            RegistrationStatus = $"无法读取协议注册状态：{exception.Message}";
+            RegistrationStatus = UiText.Format("CannotReadProtocolRegistrationStatus", exception.Message);
         }
         finally
         {
@@ -131,7 +131,7 @@ public sealed partial class VirtualLinkSettingsViewModel : SettingsSectionViewMo
         }
 
         IsRegistering = true;
-        RegistrationStatus = registered ? "正在注册…" : "正在取消注册…";
+        RegistrationStatus = registered ? UiText.Get("Registering") : UiText.Get("Unregistering");
         string? error = null;
         try
         {
@@ -146,7 +146,7 @@ public sealed partial class VirtualLinkSettingsViewModel : SettingsSectionViewMo
             Refresh();
             if (error is not null)
             {
-                RegistrationStatus = $"操作失败：{error}";
+                RegistrationStatus = UiText.Format("OperationFailedFormat", error);
             }
 
             IsRegistering = false;
