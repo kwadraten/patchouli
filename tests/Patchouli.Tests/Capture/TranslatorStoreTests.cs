@@ -56,10 +56,16 @@ public sealed class TranslatorStoreTests
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
         using TranslatorFeed feed = new();
         TranslatorStore store = new(new TranslatorRegistry(context.SearchRoot), feed.CreateClient);
-        IReadOnlyList<TranslatorListing> entries = await store.RefreshAsync(default);
-        await store.InstallAsync(entries.Single(entry => entry.FileName == "Refer.js"), default);
-        await store.InstallAsync(entries.Single(entry => entry.FileName == "CNKI.js"), default);
-        await store.RemoveAsync("CNKI.js", default);
+        using TranslatorStoreSettingsViewModel page = new(() => Task.FromResult<IDeviceTranslatorStore>(store));
+        await page.LoadAsync();
+        page.Query = "CNKI";
+        await page.Rows.Single().InstallCommand.ExecuteAsync();
+        page.Query = "Refer";
+        page.Rows.Single().CanInstall.Should().BeTrue();
+        await page.Rows.Single().InstallCommand.ExecuteAsync();
+        page.Rows.Single().CanRemove.Should().BeTrue();
+        page.Query = "CNKI";
+        await page.Rows.Single().RemoveCommand.ExecuteAsync();
         store.Installed.Single().IsDependency.Should().BeFalse();
     }
 }

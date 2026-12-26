@@ -115,7 +115,8 @@ public sealed partial class TranslatorStoreSettingsViewModel : SettingsSectionVi
         }
 
         return new TranslatorRow(item.Label, $"{item.FileName} · {version}",
-            installed is null || update, update ? UiText.Get("Update") : UiText.Get("Install"),
+            installed is null || installed.IsDependency || update,
+            update ? UiText.Get("Update") : UiText.Get("Install"),
             installed is { IsDependency: false }, installed is { IsDependency: true },
             new AsyncCommand(token => RunAsync((store, ct) => store.InstallAsync(item, ct), token)),
             new AsyncCommand(token => RunAsync((store, ct) => store.RemoveAsync(item.FileName, ct), token)));
