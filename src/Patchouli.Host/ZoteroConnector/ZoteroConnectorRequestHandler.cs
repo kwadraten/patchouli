@@ -328,6 +328,7 @@ public sealed partial class ZoteroConnectorRequestHandler
         }
 
         WebCaptureTarget value = target.Value;
+        bool filesEditable = _uploads is not null && value.FilesEditable;
         await WriteJsonAsync(context, StatusCodes.Status200OK, new JsonObject
         {
             // libraryID is the upstream numeric compatibility field, never a real Zotero id.
@@ -335,7 +336,7 @@ public sealed partial class ZoteroConnectorRequestHandler
             ["libraryName"] = value.Level == 0 ? value.Name : null,
             ["libraryEditable"] = true,
             ["editable"] = true,
-            ["filesEditable"] = _uploads is not null,
+            ["filesEditable"] = filesEditable,
             ["id"] = value.Id,
             ["name"] = value.Name,
             ["targets"] = new JsonArray
@@ -344,7 +345,7 @@ public sealed partial class ZoteroConnectorRequestHandler
                 {
                     ["id"] = value.Id,
                     ["name"] = value.Name,
-                    ["filesEditable"] = _uploads is not null,
+                    ["filesEditable"] = filesEditable,
                     ["level"] = value.Level
                 }
             },

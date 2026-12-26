@@ -9,11 +9,13 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Patchouli.Core.Capture;
+using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Host.Capture;
 using Patchouli.Host.Import;
 using Patchouli.Host.ZoteroConnector;
+using Patchouli.Infrastructure.Files;
 
 namespace Patchouli.Tests.Capture;
 
@@ -58,6 +60,23 @@ public sealed class ZoteroConnectorAttachmentTests
         (await context.Context.CountAsync("file_assets")).Should().Be(1);
         Directory.GetFiles(context.Context.SearchRoot, "Full Text PDF.pdf", SearchOption.AllDirectories)
             .Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Library_without_a_managed_destination_only_offers_metadata_saves()
+    {
+        await using AttachmentTestContext context = await AttachmentTestContext.CreateAsync();
+        FileResolutionService files = context.Context.FileResolution;
+        FileSearchRoot root = (await files.ListSearchRootsAsync()).Value.Single();
+        (await files.DeleteSearchRootAsync(root.RootId)).IsSuccess.Should().BeTrue();
+
+        HttpReply response = await context.Server.SendAsync("POST", "/connector/getSelectedCollection",
+            "{}"u8.ToArray(), ("Content-Type", "application/json"), ("X-Zotero-Connector-API-Version", "3"));
+        response.Status.Should().Be(200);
+        using JsonDocument selection = JsonDocument.Parse(response.Body);
+        selection.RootElement.GetProperty("editable").GetBoolean().Should().BeTrue();
+        selection.RootElement.GetProperty("filesEditable").GetBoolean().Should().BeFalse();
+        selection.RootElement.GetProperty("targets")[0].GetProperty("filesEditable").GetBoolean().Should().BeFalse();
     }
 
     [Theory]

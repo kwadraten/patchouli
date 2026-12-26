@@ -97,11 +97,13 @@ public sealed class WebCaptureService : IWebCaptureService
     private async Task<Result<WebCaptureTarget>> ResolveTargetCoreAsync(LibraryMetadata library, CollectionId? selected,
         CancellationToken cancellationToken)
     {
+        bool filesEditable = await _imports.HasManagedDestinationAsync(cancellationToken);
         LibraryId libraryId = library.LibraryId;
         if (selected is not { } collectionId)
         {
             return Result<WebCaptureTarget>.Success(new WebCaptureTarget(
-                WebCaptureTarget.LibraryTargetId(libraryId), library.DisplayName, 0, libraryId, null));
+                    WebCaptureTarget.LibraryTargetId(libraryId), library.DisplayName, 0, libraryId, null)
+                { FilesEditable = filesEditable });
         }
 
         Result<IReadOnlyList<Collection>> collections = await _collections.ListCollectionsAsync(cancellationToken);
@@ -116,7 +118,8 @@ public sealed class WebCaptureService : IWebCaptureService
             ? Result<WebCaptureTarget>.Failure(WebCaptureErrorCodes.TargetNotFound,
                 "The selected collection no longer exists.")
             : Result<WebCaptureTarget>.Success(new WebCaptureTarget(
-                WebCaptureTarget.CollectionTargetId(collectionId), collection.Name, 1, libraryId, collectionId));
+                    WebCaptureTarget.CollectionTargetId(collectionId), collection.Name, 1, libraryId, collectionId)
+                { FilesEditable = filesEditable });
     }
 
     public async Task<Result<WebCaptureBatchResult>> SaveBatchAsync(WebCaptureBatch batch,

@@ -58,6 +58,13 @@ public sealed class FileImportService : IFileImportService
         _committedLocations = committedLocations;
     }
 
+    public async Task<bool> HasManagedDestinationAsync(CancellationToken cancellationToken = default)
+    {
+        Result<IReadOnlyList<FileSearchRoot>> roots = await _fileResolution.ListSearchRootsAsync(cancellationToken);
+        return roots.IsSuccess && roots.Value.FirstOrDefault() is { IsAvailable: true } first &&
+               Directory.Exists(first.RootPath);
+    }
+
     public async Task<Result<FileImportResult>> ImportAsync(
         FileImportRequest request,
         CancellationToken cancellationToken = default)

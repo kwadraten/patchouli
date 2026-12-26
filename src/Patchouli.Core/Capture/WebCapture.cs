@@ -78,6 +78,8 @@ public sealed record WebCaptureTarget(
     LibraryId LibraryId,
     CollectionId? CollectionId)
 {
+    public bool FilesEditable { get; init; }
+
     public static string LibraryTargetId(LibraryId libraryId)
     {
         return "L:" + libraryId;

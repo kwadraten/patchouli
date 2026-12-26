@@ -9,6 +9,11 @@ namespace Patchouli.Core.Import;
 /// </summary>
 public interface IFileImportService
 {
+    Task<bool> HasManagedDestinationAsync(CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(false);
+    }
+
     /// <summary>
     /// Validates the local path, applies the trigger's file handling behavior, and imports
     /// the file. Never returns success on failure; never exposes host source paths.
