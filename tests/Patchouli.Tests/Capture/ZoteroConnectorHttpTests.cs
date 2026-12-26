@@ -29,6 +29,44 @@ public sealed class ZoteroConnectorHttpTests
     ];
 
     [Fact]
+    public async Task Browser_refreshes_the_merged_catalog_and_loads_only_installed_scripts()
+    {
+        await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
+        TranslatorRegistry registry = new(context.SearchRoot);
+        using TranslatorFeed feed = new();
+        TranslatorStore store = new(registry, feed.CreateClient);
+        await using ConnectorServer server = await ConnectorServer.StartAsync(context.Capture, store: store);
+        await store.InstallAsync((await store.RefreshAsync(default)).Single(item => item.FileName == "CNKI.js"),
+            default);
+        HttpReply ping = await server.SendAsync("POST", "/connector/ping", "{}", Api);
+        using JsonDocument response = JsonDocument.Parse(ping.Body);
+        JsonElement prefs = response.RootElement.GetProperty("prefs");
+        prefs.GetProperty("sortedTranslatorHash").GetString().Should().Be(registry.Current.Hash);
+        prefs.GetProperty("translatorsHash").GetString().Should().NotBeNullOrEmpty();
+        HttpReply catalog = await server.SendAsync("POST", "/connector/getTranslators", "{}", Api);
+        catalog.Status.Should().Be(200);
+        catalog.Body.Should().Contain("Official").And.Contain("CNKI").And.NotContain("Original");
+        string request = JsonSerializer.Serialize(new { translatorID = TranslatorFeed.WebId });
+        HttpReply code = await server.SendAsync("POST", "/connector/getTranslatorCode", request, Api);
+        code.ContentType.Should().StartWith("text/plain");
+        code.Body.Should().Contain("translator.setTranslator");
+        string path = Path.Combine(context.SearchRoot, "zotero-translators.json");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+        feed.FailOfficial = true;
+        (await server.SendAsync("POST", "/connector/getTranslators", "{}", Api)).Body.Should().Be(catalog.Body);
+        feed.FailOfficial = false;
+        feed.OfficialLabel = "Updated official";
+        (await server.SendAsync("POST", "/connector/getTranslators", "{}", Api)).Body.Should()
+            .Contain("Updated official").And.Contain("CNKI");
+        await store.RemoveAsync("CNKI.js", default);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+        feed.OfficialLabel = "Updated again";
+        (await server.SendAsync("POST", "/connector/getTranslators", "{}", Api)).Body.Should().Contain("Updated again");
+        (await server.SendAsync("POST", "/connector/getTranslatorCode", request, Api)).Status.Should().Be(404);
+        (await server.SendAsync("POST", "/connector/getTranslators", "{}", Api)).Body.Should().Contain("Original");
+    }
+
+    [Fact]
     public async Task Ping_get_is_html_and_post_disables_downloads_without_upload_staging()
     {
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
@@ -326,7 +364,8 @@ public sealed class ZoteroConnectorHttpTests
         }
 
         public static async Task<ConnectorServer> StartAsync(IWebCaptureService? capture,
-            CancellationToken shutdownToken = default, Action<Exception, string>? reportUnexpected = null)
+            CancellationToken shutdownToken = default, Action<Exception, string>? reportUnexpected = null,
+            TranslatorStore? store = null)
         {
             TcpListener probe = new(IPAddress.Loopback, 0);
             probe.Start();
@@ -341,7 +380,7 @@ public sealed class ZoteroConnectorHttpTests
                 options.Limits.MaxRequestBodySize = ZoteroConnectorRequestHandler.MaxRequestBodyBytes;
             });
             WebApplication app = builder.Build();
-            ZoteroConnectorRequestHandler handler = new(() => capture, reportUnexpected, shutdownToken);
+            ZoteroConnectorRequestHandler handler = new(() => capture, reportUnexpected, shutdownToken, null, store);
             app.Use(async (http, next) =>
             {
                 if (ZoteroConnectorRequestHandler.Matches(http.Request))

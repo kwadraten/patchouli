@@ -1502,6 +1502,89 @@
             </ContentControl>
           </DataTemplate>
 
+          <DataTemplate DataType="settings:TranslatorStoreSettingsViewModel">
+            <StackPanel Classes="SettingsContent">
+              <StackPanel.Styles>
+                <StyleInclude Source="avares://Patchouli.UI/Styles/StoreStyles.axaml" />
+              </StackPanel.Styles>
+              <controls:SettingsCard Title="l0o0 / translators_CN" AnchorId="translators"
+                                     Hint="{loc:Text TranslatorSourceHint}">
+                <controls:SettingsCard.Actions>
+                  <Button Classes="IconButton" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsBusy}"
+                          ToolTip.Tip="{loc:Text Refresh}" AutomationProperties.Name="{loc:Text Refresh}">
+                    <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
+                  </Button>
+                </controls:SettingsCard.Actions>
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                    <TextBox PlaceholderText="{loc:Text TranslatorSearch}" Text="{Binding Query}"
+                             VerticalAlignment="Center">
+                      <TextBox.InnerLeftContent>
+                        <lucide:Lucide Icon="Search" Width="14" Height="14" Margin="12,0,0,0" />
+                      </TextBox.InnerLeftContent>
+                    </TextBox>
+                    <ItemsControl Grid.Column="1" ItemsSource="{Binding InstallFilters}"
+                                  VerticalAlignment="Center">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Orientation="Horizontal" Spacing="6" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:ExtensionFilterOptionViewModel">
+                          <ToggleButton Classes="filterChip" Content="{Binding Label}"
+                                        IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                        Command="{Binding SelectCommand}"
+                                        AutomationProperties.Name="{Binding Label}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Grid>
+
+                  <ProgressBar IsIndeterminate="True" Height="3" IsVisible="{Binding IsBusy}" />
+                  <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" />
+                </StackPanel>
+              </controls:SettingsCard>
+              <TextBlock Text="{loc:Text TranslatorNoResults}" Classes="muted" FontSize="12"
+                         IsVisible="{Binding !Rows.Count}" />
+              <ItemsControl ItemsSource="{Binding Rows}" IsEnabled="{Binding !IsBusy}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="settings:TranslatorRow">
+                    <Border Classes="CardTile" Margin="0,0,0,10" Padding="16">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <StackPanel Spacing="5" VerticalAlignment="Center">
+                          <WrapPanel>
+                            <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                                       VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Border Classes="tagChip" IsVisible="{Binding IsDependency}" VerticalAlignment="Center">
+                              <TextBlock Text="{loc:Text TranslatorDependency}" Classes="tagChipText" />
+                            </Border>
+                            <Border Classes="tagChip" IsVisible="{Binding CanRemove}" VerticalAlignment="Center">
+                              <TextBlock Text="{loc:Text InstalledLabel}" Classes="tagChipText" />
+                            </Border>
+                          </WrapPanel>
+                          <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+                          <Button Classes="IconButton" Command="{Binding InstallCommand}"
+                                  IsVisible="{Binding CanInstall}"
+                                  ToolTip.Tip="{Binding ActionLabel}" AutomationProperties.Name="{Binding ActionLabel}">
+                            <lucide:Lucide Icon="{Binding InstallIcon}" Width="16" Height="16" />
+                          </Button>
+                          <Button Classes="Danger IconButton" Command="{Binding RemoveCommand}"
+                                  IsVisible="{Binding CanRemove}"
+                                  ToolTip.Tip="{loc:Text Uninstall}" AutomationProperties.Name="{loc:Text Uninstall}">
+                            <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
+                          </Button>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate>
+
           <DataTemplate DataType="settings:CaywSettingsViewModel">
             <StackPanel Classes="SettingsContent">
               <controls:ServiceStatusCard Title="{loc:Text ServiceStatus}" AnchorId="csl_cayw"

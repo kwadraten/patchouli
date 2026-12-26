@@ -2873,4 +2873,11 @@
   <data name="ZoomOut" xml:space="preserve"><value>缩小</value></data>
   <data name="ZoomOutOnSplitCanvas" xml:space="preserve"><value>缩小拆分画布</value></data>
   <data name="ZoteroAlsoUsesPort23119ByDefault" xml:space="preserve"><value>默认端口 23119 与 Zotero 共用；修改后请同步更新编辑器的连接地址。</value></data>
+  <data name="ThirdPartyTranslators" xml:space="preserve"><value>第三方zotero translator</value></data>
+  <data name="TranslatorSearch" xml:space="preserve"><value>搜索网站或转换器名称</value></data>
+  <data name="TranslatorDependency" xml:space="preserve"><value>依赖项</value></data>
+  <data name="ZoteroCompatibility" xml:space="preserve"><value>zotero兼容</value></data>
+  <data name="TranslatorStoreUnavailable" xml:space="preserve"><value>转换器商店暂不可用</value></data>
+  <data name="TranslatorSourceHint" xml:space="preserve"><value>Zotero Connector 会在浏览器中运行已安装的脚本。</value></data>
+  <data name="TranslatorNoResults" xml:space="preserve"><value>未找到匹配的转换器</value></data>
 </root>

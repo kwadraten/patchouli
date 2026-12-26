@@ -64,7 +64,8 @@ public sealed class SettingsGroupingTests(AvaloniaSharedSessionFixture headless)
     [InlineData("csl_localization", "本地化", "引用")]
     [InlineData("csl_installed", "已安装样式", "引用")]
     [InlineData("csl_online", "在线样式", "引用")]
-    [InlineData("csl_cayw", "Cite As You Write", "引用")]
+    [InlineData("csl_cayw", "zotero兼容", "引用")]
+    [InlineData("translators", "第三方zotero translator", "引用")]
     public async Task Tabbed_section_routes_select_the_correct_subpage(string id, string title, string category)
     {
         HeadlessUnitTestSession session = headless.Session;

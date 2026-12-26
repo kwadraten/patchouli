@@ -135,14 +135,7 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         _logger = logger;
         Credentials = new CredentialStore(settingsPath);
         _networkSettings = settings.Network.Normalize();
-        _transportPolicy = infrastructure?.HttpTransportPolicy ?? new HttpTransportPolicy(_networkSettings,
-            async cancellationToken =>
-            {
-                Result<string> secret = await Credentials
-                    .GetActiveSecretForProviderAsync(ProviderIds.NetworkProxy, cancellationToken)
-                    .ConfigureAwait(false);
-                return secret.IsSuccess ? secret.Value : null;
-            });
+        _transportPolicy = infrastructure?.HttpTransportPolicy ?? CreateNetworkPolicy(_networkSettings, Credentials);
         _httpClients = new HostHttpClientFactory(infrastructure?.HttpHandlerFactory, _transportPolicy);
         HostHttpClientFactory httpClients = _httpClients;
         NetworkConnectionTest = new NetworkConnectionTestService(_transportPolicy);
@@ -526,6 +519,18 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         NetworkAppSettings normalized = settings.Normalize();
         Volatile.Write(ref _networkSettings, normalized);
         _transportPolicy.Update(normalized);
+    }
+
+    internal static IHttpTransportPolicy CreateNetworkPolicy(NetworkAppSettings network, ICredentialStore credentials)
+    {
+        return new HttpTransportPolicy(network,
+            async cancellationToken =>
+            {
+                Result<string> secret = await credentials
+                    .GetActiveSecretForProviderAsync(ProviderIds.NetworkProxy, cancellationToken)
+                    .ConfigureAwait(false);
+                return secret.IsSuccess ? secret.Value : null;
+            });
     }
 
     /// <summary>

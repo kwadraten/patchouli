@@ -1,4 +1,5 @@
 using Patchouli.Core.Library;
+using Patchouli.Infrastructure.Credentials;
 using Patchouli.Core.Time;
 using Patchouli.Host.CitationInterop;
 using Patchouli.Host.Import;
@@ -63,8 +64,29 @@ public sealed class LibraryDeviceRuntime : ILibraryDeviceRuntime, ILibraryReques
                                       Path.Combine(Path.GetTempPath(), "patchouli"), "connector-uploads");
         UploadStagingService uploads = new(staging, ZoteroConnectorRequestHandler.MaxAttachmentBodyBytes,
             reportCleanupFailure: exception => report(exception, "connector-uploads", "cleanup"));
-        CitationInterop = new CitationInteropHost(this, report, uploads, desktopBridge);
+        CitationInterop = new CitationInteropHost(this, report, uploads, desktopBridge)
+        {
+            Translators = new TranslatorStore(
+                new TranslatorRegistry((paths ?? new PlatformAppPaths()).Resolve().DataDirectory),
+                CreateTranslatorClient)
+        };
         CatalogPeer = new CatalogPeerHost(this, report);
+    }
+
+    private HttpClient CreateTranslatorClient()
+    {
+        lock (_gate)
+        {
+            if (_session?.Local is { } local)
+            {
+                return local.Services.CreateHttpClient(HostHttpPurpose.PluginCatalog);
+            }
+        }
+
+        PatchouliAppSettings settings = PatchouliAppSettings.Load(_settingsPath);
+        HostHttpClientFactory clients = new(null,
+            HostServices.CreateNetworkPolicy(settings.Network, new CredentialStore(_settingsPath)));
+        return clients.CreateClient(HostHttpPurpose.PluginCatalog);
     }
 
     public McpServerHost Mcp { get; }
