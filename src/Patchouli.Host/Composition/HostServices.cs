@@ -528,6 +528,13 @@ public sealed partial class HostServices : UI.Device.IDevicePluginStore
         _transportPolicy.Update(normalized);
     }
 
+    public UI.Device.IDeviceTranslatorStore OpenTranslatorStore(CitationInterop.CitationInteropHost listener)
+    {
+        return new ZoteroConnector.TranslatorStore(listener.Translators ??
+                                                   throw new InvalidOperationException(
+                                                       "Translator storage is unavailable."), _pluginCatalogHttpClient);
+    }
+
     /// <summary>
     /// Creates an outbound HTTP client with the host transport policy applied (issue #56).
     /// Callers own the returned client. Intended for UI-side services such as the agent installer

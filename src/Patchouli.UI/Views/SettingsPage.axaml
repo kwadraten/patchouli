@@ -1502,6 +1502,51 @@
             </ContentControl>
           </DataTemplate>
 
+          <DataTemplate DataType="settings:TranslatorStoreSettingsViewModel">
+            <StackPanel Classes="SettingsContent">
+              <controls:SettingsCard Title="l0o0 / translators_CN" AnchorId="translators">
+                <StackPanel Spacing="10">
+                  <TextBlock Text="{loc:Text TranslatorSourceHint}" TextWrapping="Wrap"
+                             Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox Text="{Binding Query}" PlaceholderText="{loc:Text TranslatorSearch}" />
+                    <Button Grid.Column="1" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsBusy}"
+                            ToolTip.Tip="{loc:Text RefreshIndex}" AutomationProperties.Name="{loc:Text RefreshIndex}">
+                      <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
+                    </Button>
+                  </Grid>
+                  <CheckBox Content="{loc:Text TranslatorInstalledOnly}" IsChecked="{Binding InstalledOnly}" />
+                  <ProgressBar IsIndeterminate="True" Height="3" IsVisible="{Binding IsBusy}" />
+                  <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" />
+                </StackPanel>
+              </controls:SettingsCard>
+              <TextBlock Text="{loc:Text TranslatorNoResults}" IsVisible="{Binding !Rows.Count}" />
+              <ItemsControl ItemsSource="{Binding Rows}" IsEnabled="{Binding !IsBusy}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="settings:TranslatorRow">
+                    <Border Classes="CardTile" Margin="0,0,0,8">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Spacing="4">
+                          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding Detail}" FontSize="11" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+                          <TextBlock Text="{loc:Text TranslatorDependency}" IsVisible="{Binding IsDependency}"
+                                     VerticalAlignment="Center" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                          <Button Content="{Binding ActionLabel}" Command="{Binding InstallCommand}"
+                                  IsVisible="{Binding CanInstall}" Padding="10,4" />
+                          <Button Content="{loc:Text Uninstall}" Command="{Binding RemoveCommand}"
+                                  IsVisible="{Binding CanRemove}" Padding="10,4" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate>
+
           <DataTemplate DataType="settings:CaywSettingsViewModel">
             <StackPanel Classes="SettingsContent">
               <controls:ServiceStatusCard Title="{loc:Text ServiceStatus}" AnchorId="csl_cayw"

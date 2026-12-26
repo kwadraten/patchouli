@@ -83,6 +83,7 @@ public sealed partial class ZoteroConnectorRequestHandler
 
     private readonly Func<IWebCaptureService?> _captureAccessor;
     private readonly UploadStagingService? _uploads;
+    private readonly TranslatorRegistry? _translators;
     private readonly Action<Exception, string>? _reportUnexpected;
     private readonly CancellationToken _shutdownToken;
 
@@ -106,8 +107,9 @@ public sealed partial class ZoteroConnectorRequestHandler
         Func<IWebCaptureService?> captureAccessor,
         Action<Exception, string>? reportUnexpected,
         CancellationToken shutdownToken,
-        UploadStagingService? uploads)
+        UploadStagingService? uploads, TranslatorRegistry? translators = null)
     {
+        _translators = translators;
         _captureAccessor = captureAccessor;
         _uploads = uploads;
         _reportUnexpected = reportUnexpected;
@@ -174,6 +176,15 @@ public sealed partial class ZoteroConnectorRequestHandler
             case "ping":
                 await HandlePingAsync(context, hasApiHeader, apiVersion);
                 return;
+            case "getTranslators":
+            case "getTranslatorCode":
+                if (GetTranslatorSnapshot() is { Hash: not null } snapshot)
+                {
+                    await HandleTranslatorAsync(context, hasApiHeader, apiVersion, method, snapshot);
+                    return;
+                }
+
+                break;
             case "getSelectedCollection":
                 await HandleGetSelectedCollectionAsync(context, hasApiHeader, apiVersion);
                 return;
@@ -236,7 +247,14 @@ public sealed partial class ZoteroConnectorRequestHandler
             return;
         }
 
-        await WriteJsonAsync(context, StatusCodes.Status200OK, PingResponse(_uploads is not null));
+        JsonObject response = PingResponse(_uploads is not null);
+        if (GetTranslatorSnapshot()?.Hash is { } hash)
+        {
+            response["prefs"]!["translatorsHash"] = hash;
+            response["prefs"]!["sortedTranslatorHash"] = hash;
+        }
+
+        await WriteJsonAsync(context, StatusCodes.Status200OK, response);
     }
 
     public static JsonObject PingResponse()
@@ -275,6 +293,61 @@ public sealed partial class ZoteroConnectorRequestHandler
                 }
             }
         };
+    }
+
+    private TranslatorSnapshot? GetTranslatorSnapshot()
+    {
+        try
+        {
+            return _translators?.Current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                                       or InvalidDataException)
+        {
+            ReportUnexpected(ex, "translator-registry");
+            return null;
+        }
+    }
+
+    private async Task HandleTranslatorAsync(HttpContext context, bool hasApiHeader, int apiVersion, string method,
+        TranslatorSnapshot snapshot)
+    {
+        if (!await CheckPostAsync(context, hasApiHeader, apiVersion, MaxSmallBodyBytes, false) ||
+            await ReadBodyAsync(context, MaxSmallBodyBytes) is not { } body)
+        {
+            return;
+        }
+
+        using JsonDocument? request = await ParseObjectAsync(context, body);
+        if (request is null)
+        {
+            return;
+        }
+
+        if (method == "getTranslators")
+        {
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(snapshot.Metadata, context.RequestAborted);
+            return;
+        }
+
+        if (!request.RootElement.TryGetProperty("translatorID", out JsonElement id) ||
+            id.ValueKind != JsonValueKind.String || !Guid.TryParseExact(id.GetString(), "D", out _))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, ErrorInvalidMetadata,
+                "Invalid translatorID.");
+            return;
+        }
+
+        TranslatorScript? script = snapshot.State.Scripts.FirstOrDefault(item => item.Id == id.GetString());
+        if (script is null)
+        {
+            await WriteErrorAsync(context, StatusCodes.Status404NotFound, ErrorNotFound, "Translator not installed.");
+            return;
+        }
+
+        context.Response.ContentType = "text/plain; charset=utf-8";
+        await context.Response.WriteAsync(script.Code, context.RequestAborted);
     }
 
     private async Task<bool> ValidateSmallObjectAsync(HttpContext context, bool hasApiHeader, int apiVersion)

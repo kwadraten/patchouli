@@ -89,6 +89,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Register(CslLocalizationSettings);
         Register(CslStyleManager);
         Register(CslOnlineStyles);
+        TranslatorStore = new TranslatorStoreSettingsViewModel(main.OpenTranslatorStoreAsync);
+        Register(TranslatorStore);
         Register(CaywSettings);
         SyncSettings = new SyncSettingsViewModel(main);
         LocalFileManagement = new LocalFileManagementSettingsViewModel(main);
@@ -105,6 +107,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             LlmSettings, AgentIntegrationSettings, MetadataLookupSettings, SearchRewriteSettings,
             SearchAwarenessSettings,
             LocalFileManagement, ImportSettings, CslLocalizationSettings, CslStyleManager, CslOnlineStyles,
+            TranslatorStore,
             CaywSettings, UpdateSettings
         ];
 
@@ -151,6 +154,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             new SettingsSectionEntryViewModel("csl_localization", UiText.Get("Localization"), CslLocalizationSettings),
             new SettingsSectionEntryViewModel("csl_installed", UiText.Get("InstalledStyles"), CslStyleManager),
             new SettingsSectionEntryViewModel("csl_online", UiText.Get("OnlineStyles"), CslOnlineStyles),
+            new SettingsSectionEntryViewModel("translators", UiText.Get("ThirdPartyTranslators"), TranslatorStore),
             new SettingsSectionEntryViewModel("csl_cayw", "Cite As You Write", CaywSettings),
             new SettingsSectionEntryViewModel("sync", UiText.Get("Sync"), SyncSettings)
         ];
@@ -184,7 +188,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         SettingsSectionGroupViewModel search = new(Entry("search_rewrite"), Entry("search_awareness"),
             Entry("search_links"));
         SettingsSectionGroupViewModel citations = new(Entry("csl_localization"), Entry("csl_installed"),
-            Entry("csl_online"), Entry("csl_cayw"));
+            Entry("csl_online"), Entry("translators"), Entry("csl_cayw"));
         Categories =
         [
             new NavCategoryViewModel(UiText.Get("Display"), "Palette", AppearanceSettings),
@@ -266,6 +270,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public SearchLinkSettingsViewModel SearchLinkSettings { get; }
     public CslLocalizationSettingsViewModel CslLocalizationSettings { get; }
     public CslStyleManagerViewModel CslStyleManager { get; }
+    public TranslatorStoreSettingsViewModel TranslatorStore { get; }
     public CslOnlineStylesSettingsViewModel CslOnlineStyles { get; }
     public CaywSettingsViewModel CaywSettings { get; }
     public SyncSettingsViewModel SyncSettings { get; }
@@ -432,7 +437,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         await _activeSectionLoad;
         foreach (ISettingsSection section in _sections
-                     .Where(section => !section.IsDirty))
+                     .Where(section => !section.IsDirty && section != TranslatorStore))
         {
             await section.LoadAsync();
         }

@@ -66,6 +66,14 @@ public sealed partial class MainWindowViewModel
         return (services, () => IsCurrentLibraryContext(services, generation));
     }
 
+    internal async Task<IDeviceTranslatorStore> OpenTranslatorStoreAsync()
+    {
+        HostServices services = await ServicesAsync();
+        return services.OpenTranslatorStore(_citationInteropHost ??
+                                            throw new InvalidOperationException(
+                                                UiText.Get("TranslatorStoreUnavailable")));
+    }
+
     internal async Task<(IDeviceCslStyles Styles, Func<bool> IsCurrent)> OpenCslStylesAsync(
         Func<string, IDeviceDownloadObservation, Task<Result>, Task> showProgress,
         Func<HttpClient>? httpClientFactory)

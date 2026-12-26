@@ -148,6 +148,8 @@ public static class SettingsSearchIndex
             ["csl", UiText.Get("StylesKeyword"), UiText.Get("Default"), UiText.Get("Citations")]),
         new("csl_online", "csl_online", UiText.Get("Citations"), UiText.Get("OnlineStyles"), UiText.Get("OnlineStyles"),
             [UiText.Get("Online"), UiText.Get("StylesKeyword"), UiText.Get("Download"), UiText.Get("Search"), "csl"]),
+        new("translators", "translators", UiText.Get("Citations"), UiText.Get("ThirdPartyTranslators"),
+            "translators_CN", ["Zotero Connector", "CNKI", "Wanfang", "知网", "万方", "茉莉花"]),
         new("csl_cayw", "csl_cayw", UiText.Get("Citations"), "Cite As You Write", UiText.Get("ServiceStatus"),
             ["csl", "cayw", UiText.Get("Citations"), UiText.Get("Service"), UiText.Get("Port"), "zotero"]),
 

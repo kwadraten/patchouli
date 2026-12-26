@@ -210,7 +210,10 @@ public sealed class LibrarySession
                 UploadStagingService uploads = new(stagingDirectory,
                     ZoteroConnectorRequestHandler.MaxAttachmentBodyBytes,
                     reportCleanupFailure: exception => report(exception, "connector-uploads", "cleanup"));
-                citation = new CitationInteropHost(useCases, bridge, report, uploads);
+                citation = new CitationInteropHost(useCases, bridge, report, uploads)
+                {
+                    Translators = new TranslatorRegistry((appPaths ?? new PlatformAppPaths()).Resolve().DataDirectory)
+                };
             }
 
             LibraryImportOrchestrator? orchestrator = null;

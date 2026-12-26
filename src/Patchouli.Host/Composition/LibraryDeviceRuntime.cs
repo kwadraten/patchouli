@@ -63,7 +63,10 @@ public sealed class LibraryDeviceRuntime : ILibraryDeviceRuntime, ILibraryReques
                                       Path.Combine(Path.GetTempPath(), "patchouli"), "connector-uploads");
         UploadStagingService uploads = new(staging, ZoteroConnectorRequestHandler.MaxAttachmentBodyBytes,
             reportCleanupFailure: exception => report(exception, "connector-uploads", "cleanup"));
-        CitationInterop = new CitationInteropHost(this, report, uploads, desktopBridge);
+        CitationInterop = new CitationInteropHost(this, report, uploads, desktopBridge)
+        {
+            Translators = new TranslatorRegistry((paths ?? new PlatformAppPaths()).Resolve().DataDirectory)
+        };
         CatalogPeer = new CatalogPeerHost(this, report);
     }
 
