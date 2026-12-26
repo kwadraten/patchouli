@@ -34,6 +34,22 @@ public sealed class ZoteroConnectorAttachmentTests
     ];
 
     [Fact]
+    public void Legacy_peer_targets_allow_uploads_unless_explicitly_disabled()
+    {
+        var legacy = new
+        {
+            Id = "L:1", Name = "Library", Level = 0, LibraryId = default(LibraryId), CollectionId = (CollectionId?)null
+        };
+        string json = JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web);
+        WebCaptureTarget target = JsonSerializer.Deserialize<WebCaptureTarget>(json, JsonSerializerOptions.Web)!;
+        target.FilesEditable.Should().BeTrue();
+
+        string disabled = JsonSerializer.Serialize(target with { FilesEditable = false }, JsonSerializerOptions.Web);
+        JsonSerializer.Deserialize<WebCaptureTarget>(disabled, JsonSerializerOptions.Web)!.FilesEditable.Should()
+            .BeFalse();
+    }
+
+    [Fact]
     public async Task Browser_can_upload_a_pdf_after_saving_metadata_and_checking_the_target()
     {
         await using AttachmentTestContext context = await AttachmentTestContext.CreateAsync();
