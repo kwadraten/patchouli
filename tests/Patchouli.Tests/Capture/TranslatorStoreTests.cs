@@ -23,7 +23,9 @@ public sealed class TranslatorStoreTests
         await page.Rows.Single().InstallCommand.ExecuteAsync();
         page.Status.Should().BeEmpty();
         page.Query = "";
-        page.InstalledOnly = true;
+        page.InstallFilters[2].SelectCommand.Execute(null);
+        page.Rows.Should().BeEmpty();
+        page.InstallFilters[1].SelectCommand.Execute(null);
         page.Rows.Should().HaveCount(2);
         page.Rows.Single(row => row.IsDependency).CanRemove.Should().BeFalse();
         string? hash = registry.Current.Hash;

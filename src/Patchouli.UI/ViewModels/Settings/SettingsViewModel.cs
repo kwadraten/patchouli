@@ -107,8 +107,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             LlmSettings, AgentIntegrationSettings, MetadataLookupSettings, SearchRewriteSettings,
             SearchAwarenessSettings,
             LocalFileManagement, ImportSettings, CslLocalizationSettings, CslStyleManager, CslOnlineStyles,
-            TranslatorStore,
-            CaywSettings, UpdateSettings
+            CaywSettings, TranslatorStore, UpdateSettings
         ];
 
         _sections = sections;
@@ -154,8 +153,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
             new SettingsSectionEntryViewModel("csl_localization", UiText.Get("Localization"), CslLocalizationSettings),
             new SettingsSectionEntryViewModel("csl_installed", UiText.Get("InstalledStyles"), CslStyleManager),
             new SettingsSectionEntryViewModel("csl_online", UiText.Get("OnlineStyles"), CslOnlineStyles),
+            new SettingsSectionEntryViewModel("csl_cayw", UiText.Get("ZoteroCompatibility"), CaywSettings),
             new SettingsSectionEntryViewModel("translators", UiText.Get("ThirdPartyTranslators"), TranslatorStore),
-            new SettingsSectionEntryViewModel("csl_cayw", "Cite As You Write", CaywSettings),
             new SettingsSectionEntryViewModel("sync", UiText.Get("Sync"), SyncSettings)
         ];
         foreach (SettingsSectionEntryViewModel entry in SectionEntries)
@@ -188,7 +187,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         SettingsSectionGroupViewModel search = new(Entry("search_rewrite"), Entry("search_awareness"),
             Entry("search_links"));
         SettingsSectionGroupViewModel citations = new(Entry("csl_localization"), Entry("csl_installed"),
-            Entry("csl_online"), Entry("translators"), Entry("csl_cayw"));
+            Entry("csl_online"), Entry("csl_cayw"), Entry("translators"));
         Categories =
         [
             new NavCategoryViewModel(UiText.Get("Display"), "Palette", AppearanceSettings),

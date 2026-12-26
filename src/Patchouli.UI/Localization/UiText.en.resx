@@ -2873,10 +2873,10 @@ Only open it if you trust the source.</value></data>
   <data name="ZoomOut" xml:space="preserve"><value>Zoom out</value></data>
   <data name="ZoomOutOnSplitCanvas" xml:space="preserve"><value>Zoom out on split canvas</value></data>
   <data name="ZoteroAlsoUsesPort23119ByDefault" xml:space="preserve"><value>Zotero also uses port 23119 by default. Update your editor's connection address if you change it.</value></data>
-  <data name="ThirdPartyTranslators" xml:space="preserve"><value>Third-party translators</value></data>
+  <data name="ThirdPartyTranslators" xml:space="preserve"><value>Third-party Zotero translators</value></data>
   <data name="TranslatorSearch" xml:space="preserve"><value>Search sites or translators</value></data>
   <data name="TranslatorDependency" xml:space="preserve"><value>Dependency</value></data>
-  <data name="TranslatorInstalledOnly" xml:space="preserve"><value>Installed only</value></data>
+  <data name="ZoteroCompatibility" xml:space="preserve"><value>Zotero compatibility</value></data>
   <data name="TranslatorStoreUnavailable" xml:space="preserve"><value>Translator store unavailable</value></data>
   <data name="TranslatorSourceHint" xml:space="preserve"><value>Zotero Connector runs installed scripts in your browser.</value></data>
   <data name="TranslatorNoResults" xml:space="preserve"><value>No matching translators</value></data>

@@ -14,11 +14,21 @@ public sealed partial class TranslatorStoreSettingsViewModel : SettingsSectionVi
     {
         _open = open;
         RefreshCommand = new AsyncCommand(LoadAsync);
+        InstallFilters =
+        [
+            new ExtensionFilterOptionViewModel(UiText.Get("All"), () => SelectFilter(ExtensionManagerInstallFilter.All))
+                { IsSelected = true },
+            new ExtensionFilterOptionViewModel(UiText.Get("InstalledLabel"),
+                () => SelectFilter(ExtensionManagerInstallFilter.Installed)),
+            new ExtensionFilterOptionViewModel(UiText.Get("NotInstalled"),
+                () => SelectFilter(ExtensionManagerInstallFilter.NotInstalled))
+        ];
     }
 
     public AsyncCommand RefreshCommand { get; }
     [ObservableProperty] public partial string Query { get; set; } = "";
-    [ObservableProperty] public partial bool InstalledOnly { get; set; }
+    private ExtensionManagerInstallFilter _installFilter;
+    public IReadOnlyList<ExtensionFilterOptionViewModel> InstallFilters { get; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<TranslatorRow> Rows { get; private set; } = [];
 
@@ -41,8 +51,14 @@ public sealed partial class TranslatorStoreSettingsViewModel : SettingsSectionVi
         Filter();
     }
 
-    partial void OnInstalledOnlyChanged(bool value)
+    private void SelectFilter(ExtensionManagerInstallFilter filter)
     {
+        _installFilter = filter;
+        for (int i = 0; i < InstallFilters.Count; i++)
+        {
+            InstallFilters[i].IsSelected = i == (int)filter;
+        }
+
         Filter();
     }
 
@@ -95,7 +111,9 @@ public sealed partial class TranslatorStoreSettingsViewModel : SettingsSectionVi
         Dictionary<string, InstalledTranslator> installed = _installed.ToDictionary(item => item.Listing.FileName);
         Rows = _catalog.Concat(_installed.Select(item => item.Listing))
             .DistinctBy(item => item.FileName)
-            .Where(item => !InstalledOnly || installed.ContainsKey(item.FileName))
+            .Where(item => _installFilter == ExtensionManagerInstallFilter.All ||
+                           installed.ContainsKey(item.FileName) ==
+                           (_installFilter == ExtensionManagerInstallFilter.Installed))
             .Where(item => item.Label.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                            item.FileName.Contains(query, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(item => installed.ContainsKey(item.FileName))
@@ -116,7 +134,7 @@ public sealed partial class TranslatorStoreSettingsViewModel : SettingsSectionVi
 
         return new TranslatorRow(item.Label, $"{item.FileName} · {version}",
             installed is null || installed.IsDependency || update,
-            update ? UiText.Get("Update") : UiText.Get("Install"),
+            update ? UiText.Get("Update") : UiText.Get("Install"), update ? "RefreshCw" : "Download",
             installed is { IsDependency: false }, installed is { IsDependency: true },
             new AsyncCommand(token => RunAsync((store, ct) => store.InstallAsync(item, ct), token)),
             new AsyncCommand(token => RunAsync((store, ct) => store.RemoveAsync(item.FileName, ct), token)));
@@ -128,6 +146,7 @@ public sealed record TranslatorRow(
     string Detail,
     bool CanInstall,
     string ActionLabel,
+    string InstallIcon,
     bool CanRemove,
     bool IsDependency,
     AsyncCommand InstallCommand,
