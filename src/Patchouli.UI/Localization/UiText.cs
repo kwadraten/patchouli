@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Resources;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -10,6 +11,9 @@ internal static class UiText
 {
     private static readonly IStringLocalizer Strings = new ResourceManagerStringLocalizerFactory(
         Options.Create(new LocalizationOptions()), NullLoggerFactory.Instance).Create(typeof(UiText));
+
+    private static readonly ResourceManager Resources = new(typeof(UiText));
+    private static readonly CultureInfo SystemCulture = CultureInfo.CurrentUICulture;
 
     public static string ResolveLanguage(string preference, CultureInfo systemCulture, string? linuxLanguages = null)
     {
@@ -36,11 +40,15 @@ internal static class UiText
             : UiPreferences.Chinese;
     }
 
-    public static void ApplyLanguage(string preference)
+    public static string ResolveLanguage(string preference)
     {
         string? linuxLanguages = OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("LANGUAGE") : null;
-        string language = ResolveLanguage(preference, CultureInfo.CurrentUICulture, linuxLanguages);
-        CultureInfo culture = CultureInfo.GetCultureInfo(language);
+        return ResolveLanguage(preference, SystemCulture, linuxLanguages);
+    }
+
+    public static void ApplyLanguage(string preference)
+    {
+        CultureInfo culture = CultureInfo.GetCultureInfo(ResolveLanguage(preference));
         CultureInfo.DefaultThreadCurrentUICulture = culture;
         CultureInfo.CurrentUICulture = culture;
     }
@@ -48,6 +56,11 @@ internal static class UiText
     public static string Get(string key)
     {
         return Strings[key].Value;
+    }
+
+    public static string Get(string key, CultureInfo culture)
+    {
+        return Resources.GetString(key, culture) ?? key;
     }
 
     public static string Format(string key, params object?[] arguments)

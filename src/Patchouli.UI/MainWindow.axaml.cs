@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using System.Globalization;
 using Patchouli.UI.Controls;
 using Patchouli.Host.Composition;
 using Patchouli.UI.Services;
@@ -17,8 +18,10 @@ public sealed partial class MainWindow : Window
 {
     private readonly bool _closeToTray;
     private readonly MainWindowViewModel _viewModel;
+    private readonly CultureInfo _interfaceCulture = CultureInfo.CurrentUICulture;
     private bool _exitConfirmed;
     private bool _exitRequested;
+    internal bool RestartRequested { get; private set; }
     private Func<Task<bool>>? _beforeConfirmedExit;
     private bool _startupScheduled;
     private Task _protocolNavigation = Task.CompletedTask;
@@ -53,6 +56,7 @@ public sealed partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         _closeToTray = closeToTray;
         _viewModel = viewModel;
+        _viewModel.LanguageSaved += OnLanguageSaved;
         if (closeToTray)
         {
             Task<bool> probe = (trayHostProbe ?? TrayHostAvailability.IsAvailableAsync)();
@@ -531,6 +535,7 @@ public sealed partial class MainWindow : Window
                 UiText.Get("DiscardAndQuit")));
         if (choice == ConfirmDialogResult.Confirm)
         {
+            _exitRequested = true;
             bool saved = await _viewModel.SaveDirtySettingsAsync();
             if (!saved)
             {
@@ -567,6 +572,43 @@ public sealed partial class MainWindow : Window
         else
         {
             Dispatcher.UIThread.Post(Close);
+        }
+    }
+
+    private void OnLanguageSaved(string preference)
+    {
+        ConfirmLanguageRestartAsync(preference).Observe("window-lifecycle", "language-restart");
+    }
+
+    private async Task ConfirmLanguageRestartAsync(string preference)
+    {
+        await _viewModel.Settings.WaitForAutoSaveAsync();
+        if (_exitRequested || _exitConfirmed || !IsVisible ||
+            _viewModel.Settings.AppearanceSettings.SelectedLanguage.Id != preference)
+        {
+            return;
+        }
+
+        CultureInfo target = CultureInfo.GetCultureInfo(UiText.ResolveLanguage(preference));
+        if (target.TwoLetterISOLanguageName == _interfaceCulture.TwoLetterISOLanguageName)
+        {
+            return;
+        }
+
+        string Bilingual(string key, string separator = " / ")
+        {
+            return UiText.Get(key, _interfaceCulture) + separator + UiText.Get(key, target);
+        }
+
+        ConfirmDialogViewModel dialog = new(Bilingual("LanguageChanged"), Bilingual("RestartForLanguage", "\n\n"),
+            Bilingual("RestartNow"), cancelText: Bilingual("RestartLater"));
+        if (await _viewModel.Dialogs.ShowDialogAsync<ConfirmDialogResult>(dialog) == ConfirmDialogResult.Confirm)
+        {
+            RequestExitAfterAsync(() =>
+            {
+                RestartRequested = true;
+                return Task.FromResult(true);
+            });
         }
     }
 
@@ -619,6 +661,7 @@ public sealed partial class MainWindow : Window
 
     protected override async void OnClosed(EventArgs e)
     {
+        _viewModel.LanguageSaved -= OnLanguageSaved;
         try
         {
             await _viewModel.ShutdownAsync();

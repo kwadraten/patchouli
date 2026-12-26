@@ -2157,6 +2157,10 @@
   <data name="RestartTheCompatibilityServiceWithSavedSettings" xml:space="preserve"><value>按当前已保存的设置停止并重新启动兼容服务。</value></data>
   <data name="McpServerRestartRequired" xml:space="preserve"><value>正在运行的 MCP Server 仍使用旧设置，重启后预览才与运行输出一致。</value></data>
   <data name="RestartToApplyLanguage" xml:space="preserve"><value>重启 Patchouli 后生效。</value></data>
+  <data name="LanguageChanged" xml:space="preserve"><value>界面语言已更改</value></data>
+  <data name="RestartForLanguage" xml:space="preserve"><value>要立即重启 Patchouli 以应用新的界面语言吗？</value></data>
+  <data name="RestartNow" xml:space="preserve"><value>立即重启</value></data>
+  <data name="RestartLater" xml:space="preserve"><value>稍后重启</value></data>
   <data name="Restarting" xml:space="preserve"><value>重启中…</value></data>
   <data name="Restore" xml:space="preserve"><value>还原</value></data>
   <data name="RestoreAutomaticDetection" xml:space="preserve"><value>恢复自动检测</value></data>

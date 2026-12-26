@@ -2157,6 +2157,10 @@ MCP settings, tokens and permissions stay unchanged. Restart active sessions man
   <data name="RestartTheCompatibilityServiceWithSavedSettings" xml:space="preserve"><value>Restart the compatibility service with saved settings.</value></data>
   <data name="McpServerRestartRequired" xml:space="preserve"><value>Restart the MCP server to match the preview. It still uses previous settings.</value></data>
   <data name="RestartToApplyLanguage" xml:space="preserve"><value>Restart Patchouli to apply.</value></data>
+  <data name="LanguageChanged" xml:space="preserve"><value>Interface language changed</value></data>
+  <data name="RestartForLanguage" xml:space="preserve"><value>Restart Patchouli now to apply the new interface language?</value></data>
+  <data name="RestartNow" xml:space="preserve"><value>Restart now</value></data>
+  <data name="RestartLater" xml:space="preserve"><value>Later</value></data>
   <data name="Restarting" xml:space="preserve"><value>Restarting…</value></data>
   <data name="Restore" xml:space="preserve"><value>Restore</value></data>
   <data name="RestoreAutomaticDetection" xml:space="preserve"><value>Restore automatic detection</value></data>

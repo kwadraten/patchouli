@@ -54,7 +54,14 @@ public sealed partial class App : Application
                     Dispatcher.UIThread.Post(() => mainWindow.OpenProtocolUri(uri));
                 }
 
-                desktop.Exit += OnDesktopExit;
+                desktop.Exit += (_, e) =>
+                {
+                    ThemePaletteApplier.DetachWatcher();
+                    if (mainWindow.RestartRequested)
+                    {
+                        e.ApplicationExitCode = Program.RestartExitCode;
+                    }
+                };
             }
             else
             {
@@ -170,10 +177,5 @@ public sealed partial class App : Application
         {
             ActivateWindow(mainWindow);
         }
-    }
-
-    private void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
-    {
-        ThemePaletteApplier.DetachWatcher();
     }
 }

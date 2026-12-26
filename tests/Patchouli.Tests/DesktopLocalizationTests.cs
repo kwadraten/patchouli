@@ -11,6 +11,7 @@ using FluentAssertions;
 using Patchouli.UI;
 using Patchouli.UI.Controls;
 using Patchouli.UI.Localization;
+using Patchouli.UI.Services;
 using Patchouli.UI.ViewModels;
 using Patchouli.UI.ViewModels.Dialogs;
 using Patchouli.UI.ViewModels.Settings;
@@ -95,6 +96,121 @@ public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headle
         preference.Should().Be("system");
         UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo("zh-CN")).Should().Be("zh-CN");
         UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo("en-US")).Should().Be("en");
+    }
+
+    [Fact]
+    public void Restart_launches_only_the_desktop_entry_point()
+    {
+        UI.Program.CreateRestartCommand("Patchouli.UI.exe").ArgumentList.Should().BeEmpty();
+        UI.Program.CreateRestartCommand("Patchouli.UI").ArgumentList.Should().BeEmpty();
+        UI.Program.CreateRestartCommand("dotnet").ArgumentList.Should().Equal(typeof(App).Assembly.Location);
+        UI.Program.CreateRestartCommand("dotnet.exe").ArgumentList.Should().Equal(typeof(App).Assembly.Location);
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "en", "立即重启 / Restart now", "稍后重启 / Later", false)]
+    [InlineData("en", "zh-CN", "Restart now / 立即重启", "Later / 稍后重启", true)]
+    public async Task Auto_save_prompts_in_both_languages_and_only_restarts_on_confirmation(
+        string current, string target, string restart, string later, bool confirm)
+    {
+        await headless.Session.Dispatch<bool>(async () =>
+        {
+            using TemporaryAppSettingsFile file = new();
+            using IDisposable scope = UiCultureScope.Enter(current);
+            RestartDialogs dialogs = new();
+            dialogs.Register<ConfirmDialogViewModel, ConfirmDialog>();
+            await using MainWindowViewModel main = new(settingsPath: file.Path, dialogs: dialogs);
+            MainWindow window = new(main, true, () => Task.FromResult(true));
+            dialogs.Owner = window;
+            TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed += (_, _) => closed.TrySetResult();
+            window.Show();
+            try
+            {
+                AppearanceSettingsViewModel display = main.Settings.AppearanceSettings;
+                display.SelectedLanguage = display.AvailableLanguages.Single(option => option.Id == current);
+                await display.SaveAsync();
+                window.OwnedWindows.OfType<ConfirmDialog>().Should().BeEmpty();
+                main.Settings.EnableAutoSave();
+                display.SelectedLanguage = display.AvailableLanguages.Single(option => option.Id == target);
+                using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+                while (!window.OwnedWindows.OfType<ConfirmDialog>().Any())
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+
+                PatchouliAppSettings.Load(file.Path).Ui.Language.Should().Be(target);
+                ConfirmDialog dialog = window.OwnedWindows.OfType<ConfirmDialog>().Single();
+                ConfirmDialogViewModel model = dialog.DataContext.Should().BeOfType<ConfirmDialogViewModel>().Subject;
+                dialog.Title.Should().Contain("界面语言已更改").And.Contain("Interface language changed");
+                model.Message.Should().Contain("立即重启").And.Contain("Restart Patchouli now");
+                dialog.GetLogicalDescendants().OfType<Button>().Where(button => button.IsVisible)
+                    .Select(button => button.Content).Should().Equal(later, restart);
+                CultureInfo.CurrentUICulture.Name.Should().Be(current);
+                window.RestartRequested.Should().BeFalse();
+                if (confirm)
+                {
+                    model.ConfirmCommand.Execute(null);
+                    await closed.Task.WaitAsync(timeout.Token);
+                    window.RestartRequested.Should().BeTrue();
+                }
+                else
+                {
+                    model.CancelCommand.Execute(null);
+                    await display.SaveAsync();
+                    window.OwnedWindows.OfType<ConfirmDialog>().Should().BeEmpty();
+                    window.RestartRequested.Should().BeFalse();
+                    window.IsVisible.Should().BeTrue();
+                    PatchouliAppSettings.Load(file.Path).Ui.Language.Should().Be(target);
+                }
+            }
+            finally
+            {
+                if (window.IsVisible)
+                {
+                    window.RequestExit();
+                }
+            }
+
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Language_notification_requires_a_successful_change_and_survives_a_failed_save()
+    {
+        using TemporaryAppSettingsFile file = new();
+        await using MainWindowViewModel main = new(settingsPath: file.Path);
+        AppearanceSettingsViewModel display = main.Settings.AppearanceSettings;
+        List<string> changes = [];
+        main.LanguageSaved += changes.Add;
+        display.SelectedLanguage = display.AvailableLanguages.Single(option => option.Id == "en");
+        await display.DiscardAsync();
+        changes.Should().BeEmpty();
+        display.SelectedLanguage = display.AvailableLanguages.Single(option => option.Id == "en");
+        File.Move(file.Path, file.Path + ".bak");
+        Directory.CreateDirectory(file.Path);
+        await display.SaveAsync();
+        display.SaveState.Should().Be(SettingsSaveState.Failed);
+        changes.Should().BeEmpty();
+        Directory.Delete(file.Path);
+        File.Move(file.Path + ".bak", file.Path);
+        await display.SaveAsync();
+        await display.SaveAsync();
+        changes.Should().Equal("en");
+        display.SelectedLanguage = display.AvailableLanguages.Single(option => option.Id == "system");
+        await display.SaveAsync();
+        changes.Should().Equal("en", "system");
+    }
+
+    private sealed class RestartDialogs : DialogService
+    {
+        public Window? Owner { get; set; }
+
+        protected override Window? GetMainWindow()
+        {
+            return Owner;
+        }
     }
 
     [Fact]

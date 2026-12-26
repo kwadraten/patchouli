@@ -17,12 +17,14 @@ public sealed class ConfirmDialogViewModel
         string? confirmText = null,
         string? discardText = null,
         bool confirmDanger = false,
-        bool discardDanger = true)
+        bool discardDanger = true,
+        string? cancelText = null)
     {
         confirmText ??= UiText.Get("Confirm");
         Title = title;
         Message = message;
         ConfirmText = confirmText;
+        CancelText = cancelText ?? UiText.Get("Cancel");
         DiscardText = discardText;
         ConfirmDanger = confirmDanger;
         DiscardDanger = discardDanger;
@@ -34,6 +36,7 @@ public sealed class ConfirmDialogViewModel
     public string Title { get; }
     public string Message { get; }
     public string ConfirmText { get; }
+    public string CancelText { get; }
     public string? DiscardText { get; }
     public bool HasDiscard => DiscardText is not null;
     public bool ConfirmDanger { get; }

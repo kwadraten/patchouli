@@ -1296,9 +1296,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return factory();
     }
 
+    internal event Action<string>? LanguageSaved;
+
     private SettingsViewModel CreateSettingsViewModel()
     {
         SettingsViewModel settings = CreateWithActivityTracker(() => new SettingsViewModel(this));
+        settings.AppearanceSettings.LanguageSaved += language => LanguageSaved?.Invoke(language);
         settings.OcrProviderSettings.LoadPersistedToken(Shell.MinerUToken);
         return settings;
     }

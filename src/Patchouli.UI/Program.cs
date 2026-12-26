@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Threading;
 using Patchouli.Core.Diagnostics;
@@ -10,6 +11,8 @@ namespace Patchouli.UI;
 
 internal static class Program
 {
+    internal const int RestartExitCode = 75;
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -111,10 +114,10 @@ internal static class Program
             return 1;
         }
 
+        int exitCode;
         try
         {
-            BuildAvaloniaApp(coordinator, startupUri).StartWithClassicDesktopLifetime(args);
-            return 0;
+            exitCode = BuildAvaloniaApp(coordinator, startupUri).StartWithClassicDesktopLifetime(args);
         }
         catch (Exception exception)
         {
@@ -125,6 +128,36 @@ internal static class Program
         {
             coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
+
+        if (exitCode != RestartExitCode)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            string executable = Environment.ProcessPath ??
+                                throw new InvalidOperationException("Missing executable path.");
+            using Process process = Process.Start(CreateRestartCommand(executable))
+                                    ?? throw new InvalidOperationException("Could not restart Patchouli.");
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            sink.Report(exception, "process-main", "restart");
+            return 1;
+        }
+    }
+
+    internal static ProcessStartInfo CreateRestartCommand(string executable)
+    {
+        ProcessStartInfo command = new(executable) { UseShellExecute = false };
+        if (string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            command.ArgumentList.Add(typeof(Program).Assembly.Location);
+        }
+
+        return command;
     }
 
     public static AppBuilder BuildAvaloniaApp()

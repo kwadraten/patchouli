@@ -19,6 +19,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
     private const double MaxReadingFontSize = 28;
 
     private readonly MainWindowViewModel _main;
+    internal event Action<string>? LanguageSaved;
     private string _persistedPaletteId;
     private string _persistedThemeMode;
     private string _persistedLanguage;
@@ -256,7 +257,8 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
         bool paletteChanged = paletteId != _persistedPaletteId;
         bool modeChanged = themeMode != _persistedThemeMode;
-        if (paletteChanged || modeChanged || language != _persistedLanguage)
+        bool languageChanged = language != _persistedLanguage;
+        if (paletteChanged || modeChanged || languageChanged)
         {
             bool themeSaved = await _main.SaveAppearanceThemeAsync(paletteId, themeMode, language);
             if (!themeSaved)
@@ -332,6 +334,10 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         Status = IsDirty ? UiText.Get("SavedNewChangesPending") : UiText.Get("Saved");
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
+        if (languageChanged && SelectedLanguage.Id == language)
+        {
+            LanguageSaved?.Invoke(language);
+        }
     }
 
     public override Task DiscardAsync()
