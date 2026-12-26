@@ -87,11 +87,21 @@ public sealed class AlphaPackagingTests
     }
 
     [Fact]
-    public void Runtime_code_does_not_read_environment_variables()
+    public void Runtime_environment_access_is_limited_to_the_linux_desktop_language()
     {
-        string[] files = Directory.GetFiles(TestPaths.FromRepositoryRoot("src"), "*.cs", SearchOption.AllDirectories);
-        string source = string.Join("\n", files.Select(File.ReadAllText));
-        source.Should().NotContain("GetEnvironmentVariable").And.NotContain("SetEnvironmentVariable");
+        string source = TestPaths.FromRepositoryRoot("src");
+        IEnumerable<(string File, string Line)> accesses = Directory
+            .EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
+            .SelectMany(file => File.ReadLines(file)
+                .Where(line => line.Contains("GetEnvironmentVariable") || line.Contains("SetEnvironmentVariable"))
+                .Select(line => (File: file, Line: line.Trim())));
+
+        (string File, string Line) access = accesses.Should().ContainSingle().Which;
+        access.File.Should().Be(Path.Combine(source, "Patchouli.UI", "Localization", "UiText.cs"));
+        const string language = "OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable(\"LANGUAGE\") : null";
+        access.Line.Should().Contain(language);
+        access.Line.Replace(language, "").Should().NotContain("GetEnvironmentVariable").And
+            .NotContain("SetEnvironmentVariable");
     }
 
     [Fact]
