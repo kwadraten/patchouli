@@ -21,9 +21,7 @@ public sealed record ZoteroMappedItem(
 /// variables and creator roles follow <see cref="ZoteroSchema"/> (schema v45). Every field
 /// without a Patchouli column, every creator without a Patchouli role, the Zotero
 /// <c>citationKey</c> and any unknown scalar field are kept in the capture provenance payload
-/// and reported as a warning; nothing is silently dropped. Child objects (attachments, notes,
-/// top-level note/attachment/annotation items, parent links) and unknown structured values
-/// are rejected, because M1 has no model for them.
+/// and reported as a warning.
 /// </summary>
 public static partial class ZoteroItemMapper
 {
@@ -36,6 +34,7 @@ public static partial class ZoteroItemMapper
     public const string WarningUnmappedCreator = "unmapped_creator_role";
     public const string WarningCreatorTypeDefaulted = "creator_type_defaulted";
     public const string WarningCitationKey = "citation_key_not_authoritative";
+    public const string WarningChildNotes = "child_notes_in_provenance";
     public const string WarningRelations = "relations_not_imported";
     public const string WarningFieldConflict = "field_conflict";
 
@@ -142,25 +141,33 @@ public static partial class ZoteroItemMapper
             sourceKey = idElement.GetString();
         }
 
-        foreach (string childKey in new[] { "attachments", "notes" })
+        if (item.TryGetProperty("attachments", out JsonElement attachments) &&
+            attachments.ValueKind != JsonValueKind.Null)
         {
-            if (!item.TryGetProperty(childKey, out JsonElement children) || children.ValueKind == JsonValueKind.Null)
+            if (attachments.ValueKind != JsonValueKind.Array)
             {
-                continue;
+                return Fail(WebCaptureErrorCodes.InvalidItem, "attachments", "'attachments' must be an array.");
             }
 
-            if (children.ValueKind != JsonValueKind.Array)
+            if (attachments.GetArrayLength() > 0)
             {
-                return Fail(WebCaptureErrorCodes.InvalidItem, childKey, $"'{childKey}' must be an array.");
+                return Fail(WebCaptureErrorCodes.UnsupportedPayload, "attachments",
+                    "Inline attachments are not supported.");
             }
+        }
 
-            if (children.GetArrayLength() > 0)
-            {
-                return Fail(WebCaptureErrorCodes.UnsupportedPayload, childKey,
-                    childKey == "attachments"
-                        ? "Attachments are not supported yet; nothing was saved."
-                        : "Child notes are not supported; nothing was saved.");
-            }
+        item.TryGetProperty("notes", out JsonElement notes);
+        if (notes.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array))
+        {
+            return Fail(WebCaptureErrorCodes.InvalidItem, "notes", "'notes' must be an array.");
+        }
+
+        if (notes.ValueKind == JsonValueKind.Array && notes.EnumerateArray().Any(note =>
+                note.ValueKind != JsonValueKind.Object || !TryReadString(note, "note", out _) ||
+                note.EnumerateObject().Any(field => field.Name != "note")))
+        {
+            return Fail(WebCaptureErrorCodes.UnsupportedPayload, "notes",
+                "Only translator notes containing a single note string are supported.");
         }
 
         if (item.TryGetProperty("parentItem", out JsonElement parent) && parent.ValueKind is not JsonValueKind.Null
@@ -320,6 +327,13 @@ public static partial class ZoteroItemMapper
             ["unmappedFields"] = unmappedFields,
             ["unmappedCreators"] = creators.Value.Unmapped
         };
+        if (!IsEmptyStructure(notes))
+        {
+            provenance["notes"] = JsonNode.Parse(notes.GetRawText());
+            warnings.Add(new WebCaptureWarning(WarningChildNotes, "notes",
+                "Translator child notes were retained only in capture provenance."));
+        }
+
         if (relations.Count > 0)
         {
             provenance["relations"] = relations;

@@ -9,11 +9,13 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Patchouli.Core.Capture;
+using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Results;
 using Patchouli.Host.Capture;
 using Patchouli.Host.Import;
 using Patchouli.Host.ZoteroConnector;
+using Patchouli.Infrastructure.Files;
 
 namespace Patchouli.Tests.Capture;
 
@@ -32,12 +34,76 @@ public sealed class ZoteroConnectorAttachmentTests
     ];
 
     [Fact]
-    public async Task SaveItems_then_saveAttachment_creates_the_primary_document()
+    public void Legacy_peer_targets_allow_uploads_unless_explicitly_disabled()
+    {
+        var legacy = new
+        {
+            Id = "L:1", Name = "Library", Level = 0, LibraryId = default(LibraryId), CollectionId = (CollectionId?)null
+        };
+        string json = JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web);
+        WebCaptureTarget target = JsonSerializer.Deserialize<WebCaptureTarget>(json, JsonSerializerOptions.Web)!;
+        target.FilesEditable.Should().BeTrue();
+
+        string disabled = JsonSerializer.Serialize(target with { FilesEditable = false }, JsonSerializerOptions.Web);
+        JsonSerializer.Deserialize<WebCaptureTarget>(disabled, JsonSerializerOptions.Web)!.FilesEditable.Should()
+            .BeFalse();
+    }
+
+    [Fact]
+    public async Task Browser_can_upload_a_pdf_after_saving_metadata_and_checking_the_target()
+    {
+        await using AttachmentTestContext context = await AttachmentTestContext.CreateAsync();
+        (string, string)[] headers =
+        [
+            ("Content-Type", "application/json"), ("X-Zotero-Connector-API-Version", "3"),
+            ("Origin", "chrome-extension://ekhagklcjbdpajgpjgmbionohlpdbjgc")
+        ];
+        HttpReply save = await context.Server.SendAsync("POST", "/connector/saveItems",
+            """{"sessionID":"attach-x1","items":[{"id":"x1","itemType":"journalArticle","title":"Attachment Paper","notes":[{"note":"Comment: 15 pages"}],"attachments":[]}]}"""u8
+                .ToArray(),
+            headers);
+        save.Status.Should().Be(201, save.Body);
+        save.Header("X-Patchouli-Warning").Should().Be(ZoteroItemMapper.WarningChildNotes);
+        HttpReply selected = await context.Server.SendAsync("POST", "/connector/getSelectedCollection",
+            "{}"u8.ToArray(), headers);
+        selected.Status.Should().Be(200, selected.Body);
+        using JsonDocument selection = JsonDocument.Parse(selected.Body);
+        selection.RootElement.GetProperty("filesEditable").GetBoolean().Should().BeTrue();
+        selection.RootElement.GetProperty("targets")[0].GetProperty("filesEditable").GetBoolean().Should().BeTrue();
+        byte[] bytes = await File.ReadAllBytesAsync(TestFixtures.RealThreePagePdf);
+        HttpReply upload = await context.SendAttachmentAsync("x1", bytes, "Full Text PDF");
+        upload.Status.Should().Be(201, upload.Body);
+        (await context.Context.CountAsync("file_assets")).Should().Be(1);
+        Directory.GetFiles(context.Context.SearchRoot, "Full Text PDF.pdf", SearchOption.AllDirectories)
+            .Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Library_without_a_managed_destination_only_offers_metadata_saves()
+    {
+        await using AttachmentTestContext context = await AttachmentTestContext.CreateAsync();
+        FileResolutionService files = context.Context.FileResolution;
+        FileSearchRoot root = (await files.ListSearchRootsAsync()).Value.Single();
+        (await files.DeleteSearchRootAsync(root.RootId)).IsSuccess.Should().BeTrue();
+
+        HttpReply response = await context.Server.SendAsync("POST", "/connector/getSelectedCollection",
+            "{}"u8.ToArray(), ("Content-Type", "application/json"), ("X-Zotero-Connector-API-Version", "3"));
+        response.Status.Should().Be(200);
+        using JsonDocument selection = JsonDocument.Parse(response.Body);
+        selection.RootElement.GetProperty("editable").GetBoolean().Should().BeTrue();
+        selection.RootElement.GetProperty("filesEditable").GetBoolean().Should().BeFalse();
+        selection.RootElement.GetProperty("targets")[0].GetProperty("filesEditable").GetBoolean().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("application/pdf Attachment", "attachment.pdf")]
+    [InlineData("=?UTF-8?Q?=E8=AE=BA=E6=96=87_PDF?=", "论文 PDF.pdf")]
+    [InlineData("=?utf-8?B?6K665paHLnBkZg==?=", "论文.pdf")]
+    public async Task Save_attachment_decodes_the_connector_title_and_creates_the_primary_document(
+        string encodedTitle, string expectedFileName)
     {
         await using AttachmentTestContext context = await AttachmentTestContext.CreateAsync();
         ItemId parent = await context.SaveConnectorItemAsync("x1", "Attachment Paper");
-        string encodedTitle =
-            "=?utf-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes("论文.pdf")) + "?=";
         byte[] pdf = await File.ReadAllBytesAsync(TestFixtures.RealThreePagePdf);
         string metadata =
             "{\"id\":\"a1\",\"parentItemID\":\"x1\",\"contentType\":\"application/pdf\",\"title\":\"" +
@@ -69,7 +135,7 @@ public sealed class ZoteroConnectorAttachmentTests
         string placed = locations.Single();
         File.Exists(placed).Should().BeTrue("the attachment's file must survive the request");
         (await File.ReadAllBytesAsync(placed)).Should().Equal(pdf);
-        Path.GetFileName(placed).Should().Be("论文.pdf");
+        Path.GetFileName(placed).Should().Be(expectedFileName);
         StagingFiles(context.Context.StagingDirectory).Should().BeEmpty(
             "the staged temporary is always consumed or cleaned up");
     }
@@ -228,6 +294,12 @@ public sealed class ZoteroConnectorAttachmentTests
         capabilities.GetProperty("snapshots").GetBoolean().Should().BeFalse();
         capabilities.GetProperty("sessionUpdate").GetBoolean().Should().BeFalse();
         body.RootElement.GetProperty("patchouli").GetProperty("stage").GetString().Should().Be("M3");
+
+        HttpReply resolvers = await context.Server.SendAsync("POST", "/connector/hasAttachmentResolvers",
+            """{"sessionID":"abc","itemID":"x1"}"""u8.ToArray(),
+            ("Content-Type", "application/json"), ("X-Zotero-Connector-API-Version", "3"));
+        resolvers.Status.Should().Be(200);
+        resolvers.Body.Should().Be("false");
 
         // The standalone attachment needs its own item-creation decision and stays honestly 501.
         HttpReply standalone = await context.Server.SendAsync("POST",

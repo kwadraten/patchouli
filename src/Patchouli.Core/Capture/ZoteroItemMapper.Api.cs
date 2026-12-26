@@ -67,6 +67,12 @@ public static partial class ZoteroItemMapper
             }
         }
 
+        if (item.TryGetProperty("notes", out JsonElement notes) &&
+            notes.ValueKind == JsonValueKind.Array && notes.GetArrayLength() > 0)
+        {
+            return Fail(WebCaptureErrorCodes.UnsupportedPayload, "notes", "API child notes are not supported.");
+        }
+
         JsonObject adapted = JsonNode.Parse(item.GetRawText())!.AsObject();
         adapted.Remove("key");
         adapted.Remove("version");
