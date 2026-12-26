@@ -6,7 +6,8 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.Host.ZoteroConnector;
 
-internal sealed partial class TranslatorStore(TranslatorRegistry registry, Func<HttpClient> createClient) : IDeviceTranslatorStore
+internal sealed partial class TranslatorStore(TranslatorRegistry registry, Func<HttpClient> createClient)
+    : IDeviceTranslatorStore
 {
     private const string OfficialUrl = "https://repo.zotero.org/repo/metadata?version=5.0.218&last=0";
 
@@ -16,7 +17,7 @@ internal sealed partial class TranslatorStore(TranslatorRegistry registry, Func<
     private const string ArchiveUrl = "https://codeload.github.com/l0o0/translators_CN/zip/refs/heads/master";
     private const string Prefix = "translators_CN-master/";
 
-    internal TranslatorRegistry Registry => registry;
+    internal TranslatorSnapshot Current => registry.Current;
 
     public IReadOnlyList<InstalledTranslator> Installed
     {
@@ -34,11 +35,26 @@ internal sealed partial class TranslatorStore(TranslatorRegistry registry, Func<
         TranslatorListing[] entries = ParseCatalog(catalog);
         if (registry.Current.Hash is not null)
         {
-            JsonElement[] official = await DownloadOfficialAsync(token).ConfigureAwait(false);
-            await registry.ChangeAsync(state => state with { Official = official }, token).ConfigureAwait(false);
+            await RefreshOfficialAsync(token).ConfigureAwait(false);
         }
 
         return entries;
+    }
+
+    internal async Task RefreshOfficialIfDueAsync(CancellationToken token)
+    {
+        if (registry.NeedsOfficialRefresh)
+        {
+            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            await RefreshOfficialAsync(timeout.Token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RefreshOfficialAsync(CancellationToken token)
+    {
+        JsonElement[] official = await DownloadOfficialAsync(token).ConfigureAwait(false);
+        await registry.ChangeAsync(state => state with { Official = official }, token).ConfigureAwait(false);
     }
 
     public async Task InstallAsync(TranslatorListing listing, CancellationToken token)

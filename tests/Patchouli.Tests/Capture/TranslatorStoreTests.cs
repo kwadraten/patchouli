@@ -16,7 +16,7 @@ public sealed class TranslatorStoreTests
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
         TranslatorRegistry registry = new(context.SearchRoot);
         using TranslatorFeed feed = new();
-        TranslatorStore store = new(registry, () => new HttpClient(feed, false));
+        TranslatorStore store = new(registry, feed.CreateClient);
         using TranslatorStoreSettingsViewModel page = new(() => Task.FromResult<IDeviceTranslatorStore>(store));
         await page.LoadAsync();
         page.Query = "知网";
@@ -55,7 +55,7 @@ public sealed class TranslatorStoreTests
     {
         await using CaptureTestContext context = await CaptureTestContext.CreateAsync();
         using TranslatorFeed feed = new();
-        TranslatorStore store = new(new TranslatorRegistry(context.SearchRoot), () => new HttpClient(feed, false));
+        TranslatorStore store = new(new TranslatorRegistry(context.SearchRoot), feed.CreateClient);
         IReadOnlyList<TranslatorListing> entries = await store.RefreshAsync(default);
         await store.InstallAsync(entries.Single(entry => entry.FileName == "Refer.js"), default);
         await store.InstallAsync(entries.Single(entry => entry.FileName == "CNKI.js"), default);
@@ -69,7 +69,14 @@ internal sealed class TranslatorFeed : HttpMessageHandler
     public const string WebId = "9b2409a0-34b1-480c-a9e0-1bda74eadcd7";
     private const string ImportId = "7b6b135a-ed39-4d90-8e38-65516671c5bc";
     public string Version { get; set; } = "2026-01-01 00:00:00";
+    public bool FailOfficial { get; set; }
+    public string OfficialLabel { get; set; } = "Official";
     public bool FailArchive { get; set; }
+
+    public HttpClient CreateClient()
+    {
+        return new HttpClient(this, false);
+    }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
         CancellationToken cancellationToken)
@@ -81,9 +88,9 @@ internal sealed class TranslatorFeed : HttpMessageHandler
         });
         byte[] body = request.RequestUri!.Host switch
         {
-            "repo.zotero.org" =>
-                """[{"translatorID":"legacy-id","translatorType":4,"label":"Official","lastUpdated":"2020-01-01 00:00:00"},{"translatorID":"9b2409a0-34b1-480c-a9e0-1bda74eadcd7","translatorType":4,"label":"Original","lastUpdated":"2020-01-01 00:00:00"}]"""u8
-                    .ToArray(),
+            "repo.zotero.org" when FailOfficial => throw new HttpRequestException(),
+            "repo.zotero.org" => System.Text.Encoding.UTF8.GetBytes(
+                $$"""[{"translatorID":"legacy-id","translatorType":4,"label":"{{OfficialLabel}}","lastUpdated":"2020-01-01 00:00:00"},{"translatorID":"9b2409a0-34b1-480c-a9e0-1bda74eadcd7","translatorType":4,"label":"Original","lastUpdated":"2020-01-01 00:00:00"}]"""),
             "raw.githubusercontent.com" => System.Text.Encoding.UTF8.GetBytes(catalog),
             "codeload.github.com" => FailArchive ? [] : BuildArchive(catalog),
             _ => throw new InvalidOperationException()

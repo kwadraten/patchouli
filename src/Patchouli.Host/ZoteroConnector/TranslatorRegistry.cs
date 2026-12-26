@@ -119,6 +119,8 @@ internal sealed class TranslatorRegistry(string dataDirectory)
         }
     }
 
+    public bool NeedsOfficialRefresh => File.GetLastWriteTimeUtc(_path) < DateTime.UtcNow.AddHours(-12);
+
     private TranslatorSnapshot Read()
     {
         if (!File.Exists(_path))

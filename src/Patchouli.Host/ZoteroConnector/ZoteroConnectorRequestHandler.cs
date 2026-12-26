@@ -83,7 +83,7 @@ public sealed partial class ZoteroConnectorRequestHandler
 
     private readonly Func<IWebCaptureService?> _captureAccessor;
     private readonly UploadStagingService? _uploads;
-    private readonly TranslatorRegistry? _translators;
+    private readonly TranslatorStore? _translators;
     private readonly Action<Exception, string>? _reportUnexpected;
     private readonly CancellationToken _shutdownToken;
 
@@ -107,7 +107,7 @@ public sealed partial class ZoteroConnectorRequestHandler
         Func<IWebCaptureService?> captureAccessor,
         Action<Exception, string>? reportUnexpected,
         CancellationToken shutdownToken,
-        UploadStagingService? uploads, TranslatorRegistry? translators = null)
+        UploadStagingService? uploads, TranslatorStore? translators = null)
     {
         _translators = translators;
         _captureAccessor = captureAccessor;
@@ -326,8 +326,20 @@ public sealed partial class ZoteroConnectorRequestHandler
 
         if (method == "getTranslators")
         {
+            try
+            {
+                await _translators!.RefreshOfficialIfDueAsync(context.RequestAborted);
+            }
+            catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested &&
+                                       ex is HttpRequestException or IOException or InvalidDataException
+                                           or JsonException
+                                           or UnauthorizedAccessException or OperationCanceledException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Using cached translator metadata: {0}", ex.Message);
+            }
+
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(snapshot.Metadata, context.RequestAborted);
+            await context.Response.WriteAsync(_translators!.Current.Metadata, context.RequestAborted);
             return;
         }
 
