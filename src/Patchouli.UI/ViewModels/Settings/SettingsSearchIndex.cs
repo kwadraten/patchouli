@@ -23,7 +23,10 @@ public static class SettingsSearchIndex
     [
         new("appearance", "appearance_language", UiText.Get("Display"), UiText.Get("ThemeAndReading"),
             UiText.Get("InterfaceLanguage"),
-            [UiText.Get("Chinese"), UiText.Get("EnglishKeyword"), "language", "English", "i18n"]),
+            [
+                UiText.Get("UseSystemSetting"), UiText.Get("Chinese"), UiText.Get("EnglishKeyword"), "language",
+                "English", "i18n"
+            ]),
         new("appearance", "appearance_theme", UiText.Get("Display"), UiText.Get("ThemeAndReading"),
             UiText.Get("ThemeAndColors"),
             [

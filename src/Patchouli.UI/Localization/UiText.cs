@@ -11,9 +11,22 @@ internal static class UiText
     private static readonly IStringLocalizer Strings = new ResourceManagerStringLocalizerFactory(
         Options.Create(new LocalizationOptions()), NullLoggerFactory.Instance).Create(typeof(UiText));
 
-    public static void ApplyLanguage(string language)
+    public static string ResolveLanguage(string preference, CultureInfo systemCulture)
     {
-        CultureInfo culture = CultureInfo.GetCultureInfo(UiPreferences.NormalizeLanguage(language));
+        string language = UiPreferences.NormalizeLanguage(preference);
+        if (language != UiPreferences.SystemLanguage)
+        {
+            return language;
+        }
+
+        return systemCulture.TwoLetterISOLanguageName == UiPreferences.English
+            ? UiPreferences.English
+            : UiPreferences.Chinese;
+    }
+
+    public static void ApplyLanguage(string preference)
+    {
+        CultureInfo culture = CultureInfo.GetCultureInfo(ResolveLanguage(preference, CultureInfo.CurrentUICulture));
         CultureInfo.DefaultThreadCurrentUICulture = culture;
         CultureInfo.CurrentUICulture = culture;
     }

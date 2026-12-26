@@ -37,17 +37,27 @@ public sealed record UiPreferences(
     bool ExpandFullTextSearchResults = true,
     bool ActivateWindowOnProtocolOpen = true,
     int PageTurnDebounceMs = UiPreferences.DefaultPageTurnDebounceMs,
-    string Language = UiPreferences.Chinese)
+    string Language = UiPreferences.SystemLanguage)
 {
+    public const string SystemLanguage = "system";
     public const string Chinese = "zh-CN";
     public const string English = "en";
 
     public static string NormalizeLanguage(string? language)
     {
-        return string.Equals(language, English, StringComparison.OrdinalIgnoreCase)
-               || language?.StartsWith("en-", StringComparison.OrdinalIgnoreCase) == true
-            ? English
-            : Chinese;
+        if (string.Equals(language, English, StringComparison.OrdinalIgnoreCase) ||
+            language?.StartsWith("en-", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return English;
+        }
+
+        if (string.Equals(language, "zh", StringComparison.OrdinalIgnoreCase) ||
+            language?.StartsWith("zh-", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return Chinese;
+        }
+
+        return SystemLanguage;
     }
 
     public const double DefaultReadingFontSize = 14;

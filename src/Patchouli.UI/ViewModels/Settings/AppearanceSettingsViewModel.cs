@@ -66,7 +66,11 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
     public IReadOnlyList<ThemeModeOption> AvailableThemeModes => ThemeModes;
 
     public IReadOnlyList<UiLanguageOption> AvailableLanguages { get; } =
-        [new(UiPreferences.Chinese, "简体中文"), new(UiPreferences.English, "English")];
+    [
+        new(UiPreferences.SystemLanguage, UiText.Get("UseSystemSetting")),
+        new(UiPreferences.Chinese, "简体中文"),
+        new(UiPreferences.English, "English")
+    ];
 
     public UiLanguageOption SelectedLanguage
     {

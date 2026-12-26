@@ -22,9 +22,12 @@ namespace Patchouli.Tests;
 public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headless)
 {
     [Theory]
-    [InlineData(null, "zh-CN")]
-    [InlineData("de", "zh-CN")]
+    [InlineData(null, "system")]
+    [InlineData("", "system")]
+    [InlineData("system", "system")]
+    [InlineData("de", "system")]
     [InlineData("zh-CN", "zh-CN")]
+    [InlineData("zh", "zh-CN")]
     [InlineData("en-GB", "en")]
     [InlineData("EN", "en")]
     public void Language_is_normalized_when_loading_settings(string? language, string expected)
@@ -33,6 +36,18 @@ public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headle
         string ui = language is null ? "{}" : $$"""{"Language":"{{language}}"}""";
         File.WriteAllText(settings.Path, $$"""{"Ui":{{ui}}}""");
         PatchouliAppSettings.Load(settings.Path).Ui.Language.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("system", "en-GB", "en")]
+    [InlineData("system", "zh-TW", "zh-CN")]
+    [InlineData("system", "fr-FR", "zh-CN")]
+    [InlineData("zh-CN", "en-US", "zh-CN")]
+    [InlineData("en", "zh-CN", "en")]
+    public void Only_system_preference_tracks_the_system_ui_culture(
+        string preference, string systemLanguage, string expected)
+    {
+        UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo(systemLanguage)).Should().Be(expected);
     }
 
     [Fact]
@@ -44,12 +59,13 @@ public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headle
         AppearanceSettingsViewModel display = main.Settings.AppearanceSettings;
         SettingsSearchIndex.Entries.Single(entry => entry.CardAnchorId == "appearance_language")
             .DisplayPath.Should().Be("显示 › 主题与阅读 › 界面语言");
-        display.SelectedLanguage.Id.Should().Be("zh-CN");
+        display.SelectedLanguage.Id.Should().Be("system");
+        display.SelectedLanguage.DisplayName.Should().Be("跟随系统");
         UiLanguageOption english = display.AvailableLanguages.Single(option => option.Id == "en");
         display.SelectedLanguage = english;
         display.IsDirty.Should().BeTrue();
         await display.DiscardAsync();
-        display.SelectedLanguage.Id.Should().Be("zh-CN");
+        display.SelectedLanguage.Id.Should().Be("system");
         display.SelectedLanguage = english;
         await display.SaveAsync();
         display.IsDirty.Should().BeFalse();
@@ -57,7 +73,14 @@ public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headle
         SettingsLoadResult<PatchouliAppSettings> startup = PatchouliAppSettings.LoadWithResult(settings.Path);
         startup.Settings.Ui.Language.Should().Be("en");
         await using MainWindowViewModel reopened = new(settingsPath: settings.Path, startupSettings: startup);
-        reopened.Settings.AppearanceSettings.SelectedLanguage.Id.Should().Be("en");
+        AppearanceSettingsViewModel restored = reopened.Settings.AppearanceSettings;
+        restored.SelectedLanguage.Id.Should().Be("en");
+        restored.SelectedLanguage = restored.AvailableLanguages.Single(option => option.Id == "system");
+        await restored.SaveAsync();
+        string preference = PatchouliAppSettings.Load(settings.Path).Ui.Language;
+        preference.Should().Be("system");
+        UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo("zh-CN")).Should().Be("zh-CN");
+        UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo("en-US")).Should().Be("en");
     }
 
     [Fact]
@@ -83,8 +106,14 @@ public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headle
                 card.Title.Should().Be("Interface language");
                 card.Hint.Should().Contain("Restart");
                 ComboBox selector = card.GetVisualDescendants().OfType<ComboBox>().Single();
-                selector.SelectedIndex = 1;
+                selector.SelectedIndex.Should().Be(0);
+                main.Settings.AppearanceSettings.SelectedLanguage.DisplayName.Should().Be("Use system setting");
+                selector.SelectedIndex = 2;
                 main.Settings.AppearanceSettings.SelectedLanguage.Id.Should().Be("en");
+                selector.SelectedIndex = 1;
+                main.Settings.AppearanceSettings.SelectedLanguage.Id.Should().Be("zh-CN");
+                selector.SelectedIndex = 0;
+                main.Settings.AppearanceSettings.SelectedLanguage.Id.Should().Be("system");
             }
             finally
             {

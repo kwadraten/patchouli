@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using System;
+using System.Globalization;
 using System.Linq;
 using Patchouli.Core.Diagnostics;
 using Patchouli.UI.Diagnostics;
@@ -35,7 +36,7 @@ public sealed partial class App : Application
     {
         try
         {
-            if (_startupSettings.Settings.Ui.Language == UiPreferences.Chinese)
+            if (CultureInfo.CurrentUICulture.Name == UiPreferences.Chinese)
             {
                 RichEditorChineseLocalization.Apply();
             }
