@@ -489,7 +489,11 @@ public sealed partial class ZoteroConnectorRequestHandler
             return;
         }
 
-        string fileName = string.IsNullOrWhiteSpace(metadata.Title) ? "attachment.pdf" : metadata.Title.Trim();
+        string? title = metadata.Title?.Trim();
+        string fileName = string.IsNullOrEmpty(title) ||
+                          title.Equals("application/pdf Attachment", StringComparison.OrdinalIgnoreCase)
+            ? "attachment.pdf"
+            : title;
         if (!fileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) &&
             !fileName.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
         {

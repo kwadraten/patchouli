@@ -80,6 +80,7 @@ public sealed class ZoteroConnectorAttachmentTests
     }
 
     [Theory]
+    [InlineData("application/pdf Attachment", "attachment.pdf")]
     [InlineData("=?UTF-8?Q?=E8=AE=BA=E6=96=87_PDF?=", "论文 PDF.pdf")]
     [InlineData("=?utf-8?B?6K665paHLnBkZg==?=", "论文.pdf")]
     public async Task Save_attachment_decodes_the_connector_title_and_creates_the_primary_document(
