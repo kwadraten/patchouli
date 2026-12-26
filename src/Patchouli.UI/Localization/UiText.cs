@@ -11,12 +11,24 @@ internal static class UiText
     private static readonly IStringLocalizer Strings = new ResourceManagerStringLocalizerFactory(
         Options.Create(new LocalizationOptions()), NullLoggerFactory.Instance).Create(typeof(UiText));
 
-    public static string ResolveLanguage(string preference, CultureInfo systemCulture)
+    public static string ResolveLanguage(string preference, CultureInfo systemCulture, string? linuxLanguages = null)
     {
         string language = UiPreferences.NormalizeLanguage(preference);
         if (language != UiPreferences.SystemLanguage)
         {
             return language;
+        }
+
+        if (!string.IsNullOrWhiteSpace(linuxLanguages))
+        {
+            foreach (string locale in linuxLanguages.Split(':', StringSplitOptions.TrimEntries))
+            {
+                string candidate = UiPreferences.NormalizeLanguage(locale.Split('_', '-', '.', '@')[0]);
+                if (candidate != UiPreferences.SystemLanguage)
+                {
+                    return candidate;
+                }
+            }
         }
 
         return systemCulture.TwoLetterISOLanguageName == UiPreferences.English
@@ -26,7 +38,9 @@ internal static class UiText
 
     public static void ApplyLanguage(string preference)
     {
-        CultureInfo culture = CultureInfo.GetCultureInfo(ResolveLanguage(preference, CultureInfo.CurrentUICulture));
+        string? linuxLanguages = OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("LANGUAGE") : null;
+        string language = ResolveLanguage(preference, CultureInfo.CurrentUICulture, linuxLanguages);
+        CultureInfo culture = CultureInfo.GetCultureInfo(language);
         CultureInfo.DefaultThreadCurrentUICulture = culture;
         CultureInfo.CurrentUICulture = culture;
     }

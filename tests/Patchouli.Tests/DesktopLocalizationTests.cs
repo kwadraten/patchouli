@@ -50,6 +50,20 @@ public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headle
         UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo(systemLanguage)).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("system", "en-US", "zh_CN:en", "zh-CN")]
+    [InlineData("system", "zh-CN", "fr_FR:en_GB.UTF-8:zh", "en")]
+    [InlineData("system", "en-US", "zh-Hant:en_US", "zh-CN")]
+    [InlineData("system", "en-GB", "de:fr", "en")]
+    [InlineData("system", "zh-CN", "", "zh-CN")]
+    [InlineData("en", "zh-CN", "zh_CN", "en")]
+    [InlineData("zh-CN", "en-US", "en_US", "zh-CN")]
+    public void Linux_language_list_takes_precedence_over_locale_only_for_system_preference(
+        string preference, string locale, string languages, string expected)
+    {
+        UiText.ResolveLanguage(preference, CultureInfo.GetCultureInfo(locale), languages).Should().Be(expected);
+    }
+
     [Fact]
     public async Task Display_language_supports_discard_save_and_restart()
     {
