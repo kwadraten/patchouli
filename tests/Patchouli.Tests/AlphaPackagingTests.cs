@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Patchouli.Core;
@@ -11,6 +12,47 @@ namespace Patchouli.Tests;
 
 public sealed class AlphaPackagingTests
 {
+    [Fact]
+    public async Task AppImage_launcher_restarts_inside_the_same_bundle_without_replaying_activation()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        string root = Directory.CreateTempSubdirectory("Patchouli AppDir ").FullName;
+        try
+        {
+            string launcher = Path.Combine(root, "AppRun");
+            File.Copy(TestPaths.FromRepositoryRoot("packaging", "linux", "assets", "AppRun"), launcher);
+            string bin = Directory.CreateDirectory(Path.Combine(root, "usr", "bin")).FullName;
+            string desktop = Path.Combine(bin, "Patchouli.UI");
+            File.WriteAllText(desktop, $$"""
+                                         #!/bin/sh
+                                         echo "$@"
+                                         if [ -f started ]; then exit 12; fi
+                                         touch started
+                                         exit {{UI.Program.RestartExitCode}}
+                                         """);
+            File.SetUnixFileMode(desktop, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            ProcessStartInfo start = new("/bin/sh")
+            {
+                WorkingDirectory = root,
+                ArgumentList = { launcher, "--open-uri", "patchouli://library" },
+                RedirectStandardOutput = true
+            };
+            using Process process = Process.Start(start)!;
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            process.ExitCode.Should().Be(12);
+            (await process.StandardOutput.ReadToEndAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Should().Equal("--restart-via-launcher --open-uri patchouli://library", "--restart-via-launcher");
+        }
+        finally
+        {
+            TestTempFileCleanup.DeleteDirectoryWithRetry(root);
+        }
+    }
+
     [Fact]
     public void BuildInfo_exposes_version()
     {

@@ -95,9 +95,8 @@ Description: Personal literature manager for large PDF libraries
             writeText (Path.Combine(appDir, appId + ".desktop")) (desktop.Replace("__EXEC__", "Patchouli.UI"))
             icon (resolve "logo/icon.png") (Path.Combine(appDir, appId + ".png")) 256
             File.CreateSymbolicLink(Path.Combine(appDir, ".DirIcon"), appId + ".png") |> ignore
-            // Installed runtime launcher, not repository automation.
             let launcher = Path.Combine(appDir, "AppRun")
-            writeText launcher "#!/bin/sh\nHERE=\"$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\"\nexport PATH=\"$HERE/usr/bin:$PATH\"\nexec \"$HERE/usr/bin/Patchouli.UI\" \"$@\"\n"
+            File.Copy(resolve "packaging/linux/assets/AppRun", launcher)
             executable launcher
             normalizePermissions appDir
             let tool = insideTmp "AppImage tool" ($".tmp/appimagetool-{unixArch}.AppImage")

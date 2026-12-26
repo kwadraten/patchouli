@@ -16,6 +16,12 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        bool restartViaLauncher = OperatingSystem.IsLinux() && args is ["--restart-via-launcher", ..];
+        if (restartViaLauncher)
+        {
+            args = args[1..];
+        }
+
         if (!args.Contains("--open-uri", StringComparer.Ordinal) &&
             args.Contains("--headless", StringComparer.Ordinal))
         {
@@ -129,7 +135,7 @@ internal static class Program
             coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
-        if (exitCode != RestartExitCode)
+        if (exitCode != RestartExitCode || restartViaLauncher)
         {
             return exitCode;
         }
