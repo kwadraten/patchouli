@@ -2855,7 +2855,8 @@
   <data name="YouCanContinue" xml:space="preserve"><value>此信息不阻止继续操作。</value></data>
   <data name="YouCanContinueRisksAndRecoveryActions" xml:space="preserve"><value>可以继续，但风险和恢复操作会保留。</value></data>
   <data name="YouHaveUnsavedSettings" xml:space="preserve"><value>设置中有未保存的更改。</value></data>
-  <data name="YouReUpToDate" xml:space="preserve"><value>当前已是最新版本。</value></data>
+  <data name="InstalledVersionUpToDate" xml:space="preserve"><value>当前已是最新版本（{0}）。</value></data>
+  <data name="NoStableReleaseFound" xml:space="preserve"><value>未找到正式版本发布信息。</value></data>
   <data name="YourDefaultApplicationWillOpenThisLink" xml:space="preserve"><value>即将使用系统默认应用打开以下链接：
 
 {0}

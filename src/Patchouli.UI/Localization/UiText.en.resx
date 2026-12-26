@@ -2855,7 +2855,8 @@ Only patchouli://, http:// and https:// are supported.</value></data>
   <data name="YouCanContinue" xml:space="preserve"><value>You can continue.</value></data>
   <data name="YouCanContinueRisksAndRecoveryActions" xml:space="preserve"><value>You can continue. Risks and recovery actions will be retained.</value></data>
   <data name="YouHaveUnsavedSettings" xml:space="preserve"><value>You have unsaved settings.</value></data>
-  <data name="YouReUpToDate" xml:space="preserve"><value>You're up to date.</value></data>
+  <data name="InstalledVersionUpToDate" xml:space="preserve"><value>You're up to date (version {0}).</value></data>
+  <data name="NoStableReleaseFound" xml:space="preserve"><value>No stable release was found.</value></data>
   <data name="YourDefaultApplicationWillOpenThisLink" xml:space="preserve"><value>Your default application will open this link:
 
 {0}

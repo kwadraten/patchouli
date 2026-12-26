@@ -46,23 +46,30 @@ namespace Patchouli.UI.Services
                 return;
             }
 
+            await ShowManualCheckResultAsync(outcome);
+        }
+
+        internal async Task ShowManualCheckResultAsync(DeviceUpdateCheckOutcome outcome)
+        {
             switch (outcome.Status)
             {
                 case DeviceUpdateCheckStatus.AlreadyRunning:
-                    _main.Report(outcome.Message ?? UiText.Get("AnUpdateIsAlreadyInProgress"));
+                    _main.Report(UiText.Get("AnUpdateIsAlreadyInProgress"));
                     break;
                 case DeviceUpdateCheckStatus.UpToDate:
-                    _main.Report(outcome.Message ?? UiText.Get("YouReUpToDate"));
+                    string message = outcome.Release is null
+                        ? UiText.Get("NoStableReleaseFound")
+                        : UiText.Format("InstalledVersionUpToDate", Core.BuildInfo.Version);
+                    _main.Report(message);
                     await _main.Dialogs.ShowDialogAsync<bool>(
-                        new InfoDialogViewModel(UiText.Get("CheckForUpdates"),
-                            outcome.Message ?? UiText.Get("YouReUpToDate")));
+                        new InfoDialogViewModel(UiText.Get("CheckForUpdates"), message));
                     break;
                 case DeviceUpdateCheckStatus.UpdateAvailable:
                     _main.Report(UiText.Format("VersionIsAvailable", outcome.Release!.Version));
                     await OfferDownloadAsync(outcome.Release, outcome.Asset!);
                     break;
                 case DeviceUpdateCheckStatus.NotAvailableForPlatform:
-                    _main.Report(outcome.Message ?? UiText.Get("NoInstallerAvailableForThisPlatform"));
+                    _main.Report(UiText.Get("NoInstallerAvailableForThisPlatform"));
                     if (outcome.Release is { } unsupportedRelease &&
                         UpdateVersion.TryParse(Core.BuildInfo.Version, out UpdateVersion? installed) &&
                         installed is not null)
@@ -73,7 +80,7 @@ namespace Patchouli.UI.Services
                     {
                         await _main.Dialogs.ShowDialogAsync<bool>(
                             new InfoDialogViewModel(UiText.Get("CheckForUpdates"),
-                                outcome.Message ?? UiText.Get("NoInstallerAvailableForThisPlatform")));
+                                UiText.Get("NoInstallerAvailableForThisPlatform")));
                     }
 
                     break;

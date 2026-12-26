@@ -31,6 +31,7 @@ using Patchouli.Core.Settings;
 using Patchouli.Host.Watching;
 using Patchouli.Core.Results;
 using Patchouli.Core.Search;
+using Patchouli.Core.Update;
 using Patchouli.Infrastructure.Ocr;
 using Patchouli.Infrastructure.Ocr.MinerU;
 using Patchouli.Infrastructure.Bibliography.Biblatex;
@@ -83,6 +84,29 @@ namespace Patchouli.Tests;
 public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : IDisposable
 {
     private readonly TemporaryAppSettingsFile _settings = new();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Manual_update_status_and_dialog_follow_the_interface_language(bool hasRelease)
+    {
+        using IDisposable scope = UiCultureScope.Enter("en");
+        CapturingDialogService dialogs = new();
+        await using MainWindowViewModel main = new(settingsPath: _settings.Path, dialogs: dialogs);
+        ReleaseInfo? release = hasRelease
+            ? new ReleaseInfo("v0.1.0", UpdateVersion.Parse("0.1.0"), "release", "notes", false, false, null, [])
+            : null;
+        DeviceUpdateCheckOutcome outcome = new(DeviceUpdateCheckStatus.UpToDate, release, null,
+            hasRelease ? "当前已是最新版本。" : "未找到正式版本发布信息。");
+
+        await new UpdateFlowService(main).ShowManualCheckResultAsync(outcome);
+
+        string expected = hasRelease
+            ? $"You're up to date (version {Core.BuildInfo.Version})."
+            : "No stable release was found.";
+        main.Status.Should().Be(expected);
+        dialogs.LastViewModel.Should().BeOfType<InfoDialogViewModel>().Which.Message.Should().Be(expected);
+    }
 
     [Fact]
     public void Library_status_cell_uses_the_shared_fsm_label_and_detail_tooltip()
