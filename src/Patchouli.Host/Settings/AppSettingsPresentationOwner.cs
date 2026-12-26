@@ -5,7 +5,6 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.Host.Settings;
 
-/// <summary>One authoritative store and one explicitly presented legacy read view. Only Current may be saved.</summary>
 public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, IDeviceAppSettingsOwner
 {
     private readonly IAppSettingsStore _store;
@@ -105,8 +104,6 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
 
     public void NotifyLlmCredentialsChanged()
     {
-        // Credentials live outside the settings file: publish the presented LLM values as a fresh
-        // instance so cached clients re-resolve credentials, without faking a settings commit.
         LlmRuntimeSnapshotChanged?.Invoke(this, new LlmRuntimeSnapshotChangedEventArgs(_presented.Llm with { }));
     }
 
@@ -131,7 +128,6 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     private static PatchouliAppSettings DeviceEdit(PatchouliAppSettings current, PatchouliAppSettings update,
         DeviceMetadataLookupOverlay? overlay)
     {
-        // Effective projections are not device edits, including legacy closures capturing AppOptions.
         return overlay is not null && ReferenceEquals(update.MetadataLookup, overlay.Settings)
             ? update with { MetadataLookup = current.MetadataLookup }
             : update;
@@ -186,7 +182,6 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     public Task<SettingsSaveResult> SaveMinerUModelPreferencesAsync(DeviceMinerUModelPreferences preferences,
         CancellationToken cancellationToken = default)
     {
-        // Only the chosen pair comes from the caller; newer device endpoint/flags remain authoritative in Current.
         PatchouliAppSettings current = Current;
         return UpdateAndSavePresentedAsync(current with
         {
@@ -207,15 +202,12 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
 
     public string DefaultRuntimeDatabasePath(IAppPaths? appPaths = null)
     {
-        // Single default-path materialization for the UI; the owner keeps the native location policy.
         return AppRuntimeOptions.Default(appPaths).RuntimeDatabasePath;
     }
 
     public Task<SettingsSaveResult> SaveRuntimeDatabasePathAsync(string runtimeDatabasePath,
         CancellationToken cancellationToken = default)
     {
-        // Field-level patch: only the database path changes; a newer Current remember choice and the
-        // sync/staging/log/search roots survive on the same Runtime-category save path.
         PatchouliAppSettings current = Current;
         return UpdateAndSavePresentedAsync(current with
         {
@@ -226,8 +218,6 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     public Task<SettingsSaveResult> SaveStartupRuntimePreferencesAsync(bool rememberLastDatabase,
         string? runtimeDatabasePath = null, CancellationToken cancellationToken = default)
     {
-        // Field-level patch: the remember-last choice and, when supplied, the verified database path;
-        // newer Current roots and every other category survive.
         PatchouliAppSettings current = Current;
         AppRuntimeOptions runtime = current.Runtime with { RememberLastDatabase = rememberLastDatabase };
         if (runtimeDatabasePath is not null)
@@ -244,7 +234,6 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     public Task<SettingsSaveResult> SaveTranslationEngineAsync(string engineId,
         CancellationToken cancellationToken = default)
     {
-        // Same field-level Current snapshot and existing Llm category save path as the menu used directly.
         PatchouliAppSettings current = Current;
         return UpdateAndSavePresentedAsync(current with
         {
@@ -255,8 +244,6 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
     public Task<SettingsSaveResult> SaveCitationInteropAsync(bool enabled, int port, bool zoteroConnectorEnabled,
         CancellationToken cancellationToken = default)
     {
-        // Field-level Current snapshot: only the fields this page edits change, so newer Current values
-        // and every other category survive on the existing unfiltered CitationInterop save path.
         PatchouliAppSettings current = Current;
         return UpdateAndSavePresentedAsync(current with
         {
@@ -374,11 +361,10 @@ public sealed partial class AppSettingsPresentationOwner : IAppSettingsStore, ID
 
 public sealed partial class AppSettingsStore
 {
-    /// <summary>Host-only path-bearing composition; the public device port never exposes these snapshots or delegates.</summary>
     public static IAppSettingsStore CreatePresentationOwner(string? settingsPath, IAppSettingsStore? suppliedStore,
-        Action<SettingsLoadFailure> failure, Action presentationChanged)
+        Action<SettingsLoadFailure> failure, Action presentationChanged, PatchouliAppSettings? initialSettings = null)
     {
-        PatchouliAppSettings loaded = PatchouliAppSettings.Load(settingsPath, failure);
+        PatchouliAppSettings loaded = initialSettings ?? PatchouliAppSettings.Load(settingsPath, failure);
         AppSettingsPresentationOwner owner = new(suppliedStore ?? new AppSettingsStore(settingsPath, loaded),
             () => PatchouliAppSettings.Load(settingsPath), presentationChanged, loaded);
         return owner;

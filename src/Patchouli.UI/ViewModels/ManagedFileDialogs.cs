@@ -9,12 +9,6 @@ using Patchouli.UI.ViewModels.Dialogs;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// Per-source text pack for <see cref="ManagedFileDialogs.ConfirmAndDownloadAsync"/>: titles,
-/// the intro line and the classified failure codes/messages each caller keeps for
-/// compatibility. The workflow itself — dispatcher guards, confirmation formatting, queue +
-/// modal runner — is shared.
-/// </summary>
 internal sealed record ManagedFileDialogText(
     string Title,
     string RepairTitle,
@@ -26,13 +20,6 @@ internal sealed record ManagedFileDialogText(
     string DeclinedCode,
     string CancelledCode);
 
-/// <summary>
-/// The single desktop managed-file confirmation: checks the captured library context on the
-/// dispatcher, shows one <see cref="ConfirmDialogViewModel"/> (file names, sanitized download
-/// host, byte counts, target paths and explicit replacements — never URL queries), re-checks
-/// the context, then delegates queue admission and progress presentation to
-/// <see cref="IDeviceManagedFileDownloads"/>.
-/// </summary>
 internal static class ManagedFileDialogs
 {
     public static async Task<Result> ConfirmAndDownloadAsync(
@@ -77,9 +64,6 @@ internal static class ManagedFileDialogs
 
         try
         {
-            // Read the generation facts on the dispatcher before showing anything: a
-            // library switch must never let this handler write files through a stale
-            // host instance.
             bool current = await OnUiAsync(() => Task.FromResult(isCurrent()));
             if (!current)
             {
@@ -98,8 +82,6 @@ internal static class ManagedFileDialogs
                 return Result.Failure(text.DeclinedCode, text.DeclinedMessage);
             }
 
-            // Re-check on the dispatcher after the dialog closed: the library may have
-            // switched while the prompt was open.
             current = await OnUiAsync(() => Task.FromResult(isCurrent()));
             if (!current)
             {
@@ -120,11 +102,6 @@ internal static class ManagedFileDialogs
         }
     }
 
-    /// <summary>
-    /// Shows the real confirm dialog on the UI dispatcher; cancellation of the supplied
-    /// token posts a Cancel close so no live prompt can authorize a download after the
-    /// operation was cancelled. Runs on the UI thread only.
-    /// </summary>
     private static async Task<ConfirmDialogResult?> ShowConfirmationAsync(
         IDialogService dialogs, Func<bool> isCurrent, DeviceManagedFilesPlan plan,
         ManagedFileDialogText text, CancellationToken cancellationToken)
@@ -137,18 +114,14 @@ internal static class ManagedFileDialogs
 
         bool repairing = plan.Files.Any(file => file.OverwritesExisting);
         ConfirmDialogViewModel dialog = new(repairing ? text.RepairTitle : text.Title,
-            DescribePlan(plan, text), repairing ? "下载并修复" : "下载", confirmDanger: repairing);
+            DescribePlan(plan, text), repairing ? UiText.Get("DownloadAndRepair") : UiText.Get("Download"),
+            confirmDanger: repairing);
         using CancellationTokenRegistration registration = cancellationToken.Register(() =>
             Dispatcher.UIThread.Post(() =>
                 dialog.RequestClose?.Invoke(ConfirmDialogResult.Cancel)));
         return await dialogs.ShowDialogAsync<ConfirmDialogResult>(dialog);
     }
 
-    /// <summary>
-    /// Human-readable plan: relative path, download host (no query/userinfo — URLs may
-    /// carry secrets), expected bytes and the target path per file — with replacements
-    /// of existing mismatched files called out explicitly — plus the total.
-    /// </summary>
     internal static string DescribePlan(DeviceManagedFilesPlan plan, ManagedFileDialogText text)
     {
         bool repairing = plan.Files.Any(file => file.OverwritesExisting);
@@ -158,24 +131,24 @@ internal static class ManagedFileDialogs
         message.Append('\n');
         foreach (DeviceManagedFile file in plan.Files)
         {
-            string host = file.DownloadHost ?? "未知来源";
+            string host = file.DownloadHost ?? UiText.Get("UnknownSource");
             string size = file.ExpectedBytes is { } bytes
-                ? $"约 {FormatBytes(bytes)}"
-                : "大小未知";
-            message.Append($"\n• {file.RelativePath}（{host}，{size}）\n  → {file.DestinationPath}");
+                ? UiText.Format("AboutFormat", FormatBytes(bytes))
+                : UiText.Get("UnknownSizeLabel");
+            message.Append(UiText.Format("ManagedFileEntry", file.RelativePath, host, size, file.DestinationPath));
             if (file.OverwritesExisting)
             {
-                message.Append("（目标已存在但内容校验不匹配，确认后将替换）");
+                message.Append(UiText.Get("ExistingContentDiffersAndWillBeReplaced"));
             }
         }
 
-        message.Append($"\n\n共 {plan.Files.Count} 个文件");
+        message.Append(UiText.Format("Files", plan.Files.Count));
         if (plan.TotalExpectedBytes > 0)
         {
-            message.Append($"，合计约 {FormatBytes(plan.TotalExpectedBytes)}");
+            message.Append(UiText.Format("AboutTotal", FormatBytes(plan.TotalExpectedBytes)));
         }
 
-        message.Append('。');
+        message.Append(UiText.Get("MessageEnd"));
         return message.ToString();
     }
 

@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Patchouli.UI.Views.SyncCenterPage"
              x:DataType="local:SnapshotViewModel"
@@ -6,11 +7,11 @@
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
              xmlns:local="using:Patchouli.UI.ViewModels">
   <Grid ColumnDefinitions="Auto,*">
-    <!-- Sidebar -->
     <Border Grid.Column="0" Width="260" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0">
       <Border Background="{DynamicResource SurfaceContainerLowBrush}">
         <Grid RowDefinitions="Auto,*" Margin="0,10,0,0">
-          <TextBlock Text="同步中心" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource OnSurfaceBrush}"
+          <TextBlock Text="{loc:Text SyncCenter}" FontSize="18" FontWeight="SemiBold"
+                     Foreground="{DynamicResource OnSurfaceBrush}"
                      Margin="16,6,16,16" />
 
           <ListBox Grid.Row="1" Classes="SidebarListBox" ItemsSource="{Binding NavSections}"
@@ -30,31 +31,32 @@
       </Border>
     </Border>
 
-    <!-- Content Area: no save controls — every button is an immediate operation -->
     <Grid Grid.Column="1" RowDefinitions="Auto,*">
       <Border BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,0,1" Padding="32,16">
-        <TextBlock Text="同步中心" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <TextBlock Text="{loc:Text SyncCenter}" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
       </Border>
 
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="32" Spacing="20" MaxWidth="720">
 
-          <!-- 状态概览 -->
           <Border Classes="Card" IsVisible="{Binding IsOverviewSectionActive}">
             <StackPanel Spacing="10">
-              <TextBlock Text="当前状态" Classes="CardTitle" />
+              <TextBlock Text="{loc:Text CurrentStatus}" Classes="CardTitle" />
               <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" RowSpacing="6">
-                <TextBlock Text="运行状态" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                <TextBlock Text="{loc:Text RuntimeStatus}" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 <TextBlock Grid.Column="1" Text="{Binding OperationStateText}" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryBrush}" />
-                <TextBlock Grid.Row="1" Text="资料库" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                <TextBlock Grid.Row="1" Text="{loc:Text LibraryIdentity}"
+                           Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding LibrarySummary}" TextWrapping="Wrap" />
-                <TextBlock Grid.Row="2" Text="本机设备" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                <TextBlock Grid.Row="2" Text="{loc:Text ThisDevice}"
+                           Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DeviceSummary}" TextWrapping="Wrap" />
-                <TextBlock Grid.Row="3" Text="同步目录" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                <TextBlock Grid.Row="3" Text="{loc:Text SyncFolder}"
+                           Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SyncRootSummary}" TextWrapping="Wrap" />
               </Grid>
-              <Expander Header="技术细节">
+              <Expander Header="{loc:Text TechnicalDetails}">
                 <StackPanel Spacing="6" Margin="0,8,0,0">
                   <TextBlock Text="{Binding LocalSnapshotSummary}" FontSize="12" TextWrapping="Wrap"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" />
@@ -68,46 +70,51 @@
                          Foreground="{DynamicResource ErrorBrush}" IsVisible="{Binding HasLastError}" />
               <TextBlock Text="{Binding OperationMessage}" TextWrapping="Wrap"
                          Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-              <Button Content="刷新状态" Command="{Binding RefreshCommand}" HorizontalAlignment="Left" />
+              <Button Content="{loc:Text RefreshStatus}" Command="{Binding RefreshCommand}" HorizontalAlignment="Left" />
             </StackPanel>
           </Border>
 
-          <!-- 发布与导出 -->
           <Border Classes="Card" IsVisible="{Binding IsPublishSectionActive}">
             <StackPanel Spacing="10">
-              <TextBlock Text="发布与导出" Classes="CardTitle" />
-              <Button Content="发布到同步目录" Command="{Binding PublishCommand}" Classes="Primary"
+              <TextBlock Text="{loc:Text PublishAndExport}" Classes="CardTitle" />
+              <Button Content="{loc:Text PublishToSyncFolder}" Command="{Binding PublishCommand}" Classes="Primary"
                       HorizontalAlignment="Left" />
               <controls:PathPickerTextBox Path="{Binding ExportDestinationDirectory}" PickerMode="Folder"
-                                          DialogTitle="选择快照包目标目录" PlaceholderText="快照包目标目录" />
-              <Button Content="导出快照目录包" Command="{Binding ExportCommand}" HorizontalAlignment="Left" />
+                                          DialogTitle="{loc:Text ChooseSnapshotPackageDestination}"
+                                          PlaceholderText="{loc:Text SnapshotPackageDestination}" />
+              <Button Content="{loc:Text ExportSnapshotDirectoryPackage}" Command="{Binding ExportCommand}"
+                      HorizontalAlignment="Left" />
             </StackPanel>
           </Border>
 
-          <!-- 接收与检查 -->
           <Border Classes="Card" IsVisible="{Binding IsReceiveSectionActive}">
             <StackPanel Spacing="10">
-              <TextBlock Text="接收与检查" Classes="CardTitle" />
-              <Button Content="检查同步根目录中的快照" Command="{Binding CheckCurrentCommand}" HorizontalAlignment="Left" />
+              <TextBlock Text="{loc:Text ReceiveAndInspect}" Classes="CardTitle" />
+              <Button Content="{loc:Text CheckSnapshotsInSyncRoot}" Command="{Binding CheckCurrentCommand}"
+                      HorizontalAlignment="Left" />
               <controls:PathPickerTextBox Path="{Binding PackageManifestPath}" PickerMode="OpenFile"
-                                          DialogTitle="选择快照包 manifest" PlaceholderText="目录包中的 manifests/快照.json" />
-              <Button Content="从快照包打开" Command="{Binding OpenPackageCommand}" HorizontalAlignment="Left" />
+                                          DialogTitle="{loc:Text ChooseSnapshotManifest}"
+                                          PlaceholderText="{loc:Text PackageFileUnderManifestsJson}" />
+              <Button Content="{loc:Text OpenSnapshotPackage}" Command="{Binding OpenPackageCommand}"
+                      HorizontalAlignment="Left" />
               <TextBlock Text="{Binding IncomingSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding WarningCount, StringFormat='警告：{0}'}" />
-              <TextBlock Text="{Binding BlockingConflictCount, StringFormat='阻塞冲突：{0}'}"
+              <TextBlock Text="{Binding WarningCount, StringFormat={loc:Text Warnings}}" />
+              <TextBlock Text="{Binding BlockingConflictCount, StringFormat={loc:Text BlockingConflicts}}"
                          Foreground="{DynamicResource ErrorBrush}" />
-              <Button Content="解决内容冲突" Command="{Binding ResolveConflictsCommand}"
+              <Button Content="{loc:Text ResolveContentConflicts}" Command="{Binding ResolveConflictsCommand}"
                       IsEnabled="{Binding CanResolveContentConflicts}" HorizontalAlignment="Left" />
-              <ToggleSwitch Content="我已检查传入内容并确认应用" IsChecked="{Binding ConfirmApply}"
+              <ToggleSwitch Content="{loc:Text ConfirmIncomingContent}" IsChecked="{Binding ConfirmApply}"
                             IsEnabled="{Binding HasIncomingPlan}" />
-              <Button Content="应用已检查的内容" Command="{Binding ApplyCommand}" IsEnabled="{Binding CanApply}"
+              <Button Content="{loc:Text ApplyReviewedContent}" Command="{Binding ApplyCommand}"
+                      IsEnabled="{Binding CanApply}"
                       Classes="Primary" HorizontalAlignment="Left" />
               <Separator />
-              <Button Content="丢弃已检查的内容" Command="{Binding DiscardIncomingCommand}"
+              <Button Content="{loc:Text DiscardReviewedContent}" Command="{Binding DiscardIncomingCommand}"
                       IsEnabled="{Binding HasIncomingPlan}" Classes="Danger" HorizontalAlignment="Left" />
               <controls:PathPickerTextBox Path="{Binding IncomingCopyDestinationPath}" PickerMode="Folder"
-                                          DialogTitle="选择独立资料库副本目标路径" PlaceholderText="独立资料库副本目标路径" />
-              <Button Content="保留为独立资料库副本" Command="{Binding KeepIncomingCopyCommand}"
+                                          DialogTitle="{loc:Text ChooseDestinationForIndependentLibraryCopy}"
+                                          PlaceholderText="{loc:Text IndependentLibraryCopyDestination}" />
+              <Button Content="{loc:Text KeepAsIndependentLibraryCopy}" Command="{Binding KeepIncomingCopyCommand}"
                       IsEnabled="{Binding HasIncomingPlan}" HorizontalAlignment="Left" />
             </StackPanel>
           </Border>

@@ -85,7 +85,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
     public override async Task SaveAsync()
     {
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
         MetadataLookupAppSettings settings = new(Sources
             .Select(source => new MetadataSourcePreference(source.SourceId, source.Enabled))
             .ToArray());
@@ -96,13 +96,13 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
                 .SequenceEqual(settings.Sources));
             SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
             ValidationState = SettingsValidationState.Valid;
-            Status = "已保存";
+            Status = UiText.Get("Saved");
             LastError = null;
         }
         else
         {
             SaveState = SettingsSaveState.Failed;
-            Status = $"保存失败：{saved.ErrorMessage}";
+            Status = UiText.Format("SaveFailed", saved.ErrorMessage);
             LastError = saved.ErrorMessage;
         }
     }
@@ -111,7 +111,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
     {
         Load(_main.GetEffectiveDeviceSettings().MetadataLookup, false);
         SaveState = SettingsSaveState.Clean;
-        Status = "已放弃更改";
+        Status = UiText.Get("ChangesDiscarded");
         return Task.CompletedTask;
     }
 
@@ -127,7 +127,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
     {
         SetDirty(true);
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
     }
 
     internal void Move(MetadataSourceSettingsRowViewModel source, int offset)
@@ -153,7 +153,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
             MetadataSourceDescriptor descriptor =
                 Definitions.TryGetValue(preference.SourceId, out MetadataSourceDescriptor? definition)
                     ? definition
-                    : new MetadataSourceDescriptor(preference.SourceId, "其他标识符来源");
+                    : new MetadataSourceDescriptor(preference.SourceId, UiText.Get("OtherIdentifierSources"));
             Sources.Add(new MetadataSourceSettingsRowViewModel(this, preference.SourceId, descriptor.Name,
                 descriptor.Description, preference.Enabled,
                 _customExtensions.GetValueOrDefault(preference.SourceId)?.Id));
@@ -162,7 +162,7 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
         RefreshPositions();
         SetDirty(dirty);
         SaveState = dirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
-        Status = dirty ? "有未保存的更改" : "已保存";
+        Status = dirty ? UiText.Get("UnsavedChanges") : UiText.Get("Saved");
     }
 
     private void RefreshPositions()
@@ -178,9 +178,9 @@ public sealed partial class MetadataLookupSettingsViewModel : SettingsSectionVie
     private static readonly IReadOnlyDictionary<string, MetadataSourceDescriptor> Definitions =
         new Dictionary<string, MetadataSourceDescriptor>(StringComparer.OrdinalIgnoreCase)
         {
-            ["calis"] = new("CALIS 联合目录", "ISBN，中国大陆高校联合目录"),
-            ["nlc"] = new("中国国家图书馆", "ISBN，中国国家图书馆公共目录"),
-            ["ndl"] = new("日本国立国会图书馆 (NDL)", "NDLBibID、JPNO、NDLJP"),
+            ["calis"] = new(UiText.Get("CALISUnionCatalog"), UiText.Get("ISBNMainlandChineseUniversityUnionCatalog")),
+            ["nlc"] = new(UiText.Get("NationalLibraryOfChina"), UiText.Get("ISBNNationalLibraryOfChinaPublicCatalog")),
+            ["ndl"] = new(UiText.Get("NationalDietLibraryOfJapanNDL"), "NDLBibID、JPNO、NDLJP"),
             ["cinii"] = new("CiNii", "NCID、NAID、CRID"),
             ["library-of-congress"] = new("Library of Congress", "LCCN"),
             ["dnb"] = new("Deutsche Nationalbibliothek", "DNB ID、GND、URN:NBN:DE"),
@@ -223,7 +223,6 @@ public sealed partial class MetadataSourceSettingsRowViewModel : ViewModelBase
     public RelayCommand MoveUpCommand { get; }
     public RelayCommand MoveDownCommand { get; }
 
-    /// <summary>The built-in FSX extension package id ("metadata." + source id) configured by the gear button.</summary>
     public string ExtensionId { get; }
 
     [ObservableProperty] public partial bool Enabled { get; set; }

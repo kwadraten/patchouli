@@ -15,31 +15,21 @@ using Patchouli.UI.Views.Settings;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>How a listed engine/provider row maps to an extension generation and package source.</summary>
 public enum OcrComponentStatus
 {
-    /// <summary>Built-in component (MinerU): no extension package, own configuration dialog.</summary>
     BuiltIn = (int)DeviceOcrComponentStatus.BuiltIn,
 
-    /// <summary>An active generation exists and its fingerprint matches the displayed source.</summary>
     Active = (int)DeviceOcrComponentStatus.Active,
 
-    /// <summary>An active generation exists but the working/display source fingerprint differs.</summary>
     ActiveSourceChanged = (int)DeviceOcrComponentStatus.ActiveSourceChanged,
 
-    /// <summary>The package exists (bundled, working or custom) but was never activated.</summary>
     Unactivated = (int)DeviceOcrComponentStatus.Unactivated,
 
-    /// <summary>The package source cannot be read or its entry metadata is invalid.</summary>
     SourceInvalid = (int)DeviceOcrComponentStatus.SourceInvalid,
 
-    /// <summary>The registry definition has no extension package bound (non-MinerU).</summary>
     MissingPackage = (int)DeviceOcrComponentStatus.MissingPackage
 }
 
-/// <summary>
-/// Device catalog for layout recognition models, image OCR engines, and PDF text-layer providers.
-/// </summary>
 public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -60,12 +50,13 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
 
         _main = main;
         Kind = kind;
-        Title = kind == ExtensionKind.LayoutRecognition ? "版面识别模型" : kind == ExtensionKind.Ocr ? "OCR 引擎" : "文本层提取算法";
+        Title = kind == ExtensionKind.LayoutRecognition ? UiText.Get("LayoutRecognitionModel") :
+            kind == ExtensionKind.Ocr ? UiText.Get("OCREngine") : UiText.Get("TextLayerExtraction");
         Description = kind == ExtensionKind.LayoutRecognition
             ? ""
             : kind == ExtensionKind.Ocr
-                ? "预设编排从这里选择图像 OCR 引擎；齿轮打开引擎扩展的配置与源码，MinerU 为内置引擎。"
-                : "独立的 PDF 文本层提取提供器，与图像 OCR 引擎解耦；齿轮打开提供器扩展的配置与源码。";
+                ? UiText.Get("PresetsUseTheImageOCREnginesListed")
+                : UiText.Get("PdfTextLayerProviderHint");
         RefreshCommand = new AsyncCommand(() => LoadAsync());
     }
 
@@ -89,13 +80,10 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
         await LoadAsync();
     }
 
-    /// <summary>Test seam: invoked instead of showing the real MinerU dialog window.</summary>
     internal Func<MinerUConfigurationDialogViewModel, Task>? MinerUDialogShower { get; set; }
 
-    /// <summary>Test seam: invoked instead of showing the real generic editor window.</summary>
     internal Func<ExtensionSettingsViewModel, Task>? ComponentEditorShower { get; set; }
 
-    /// <summary>Test seam: resolves the owner window for the generic editor dialog.</summary>
     internal Func<Window?>? OwnerWindowResolver { get; set; }
 
     public override bool SupportsEditing => false;
@@ -105,7 +93,7 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
     public override async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         long generation = Interlocked.Increment(ref _loadGeneration);
-        Status = $"正在读取{Title}…";
+        Status = UiText.Format("ReadingFormat", Title);
         try
         {
             HostServices services = await _main.ServicesAsync();
@@ -127,7 +115,7 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
             }
 
             LastError = null;
-            Status = $"{Title}已加载（{Components.Count} 项）。";
+            Status = UiText.Format("LoadedEntries", Title, Components.Count);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -136,7 +124,7 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
         {
             UnexpectedExceptions.Sink.Report(exception, "ocr-component-catalog", nameof(LoadAsync));
             LastError = exception.Message;
-            Status = $"{Title}加载失败：{exception.Message}";
+            Status = UiText.Format("FailedToLoad", Title, exception.Message);
         }
     }
 
@@ -162,7 +150,7 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
             return OpenComponentEditorAsync(extensionId, false);
         }
 
-        Status = $"{row.Name} 没有关联的扩展包，无法打开配置。";
+        Status = UiText.Format("NoExtensionPackageForSettingsUnavailable", row.Name);
         return Task.CompletedTask;
     }
 
@@ -173,15 +161,10 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
             return OpenComponentEditorAsync(extensionId, true);
         }
 
-        Status = $"{row.Name} 没有扩展源码。";
+        Status = UiText.Format("NoExtensionSourceFor", row.Name);
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// Shows the real MinerU dialog as an owned window (the same pattern the generic editor
-    /// uses — it needs no <see cref="Services.IDialogService"/> registration, which belongs to
-    /// root composition).
-    /// </summary>
     private async Task OpenMinerUDialogAsync()
     {
         MinerUConfigurationDialogViewModel dialog = new(_main);
@@ -195,7 +178,7 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
         Window? owner = OwnerWindowResolver?.Invoke() ?? ResolveOwnerWindow();
         if (owner is null)
         {
-            Status = "找不到可用的窗口来打开 MinerU 配置。";
+            Status = UiText.Get("NoWindowAvailableToOpenMinerUSettings");
             return;
         }
 
@@ -203,11 +186,6 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
         await window.ShowDialog(owner);
     }
 
-    /// <summary>
-    /// Routes every non-MinerU component — activated, never-activated, custom or invalid-source —
-    /// to the shared attributed-FSX configuration editor. The editor itself decides between a
-    /// trusted form and a source-only view; no component has a code-only dead end here.
-    /// </summary>
     private async Task OpenComponentEditorAsync(string extensionId, bool openSource)
     {
         ExtensionSettingsViewModel editor = _main.Settings.CreateExtensionEditor();
@@ -229,7 +207,7 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
         Window? owner = OwnerWindowResolver?.Invoke() ?? ResolveOwnerWindow();
         if (owner is null)
         {
-            Status = "找不到可用的窗口来打开扩展配置。";
+            Status = UiText.Get("NoWindowAvailableForExtensionSettings");
             editor.Dispose();
             return;
         }
@@ -257,30 +235,29 @@ public sealed partial class OcrComponentCatalogSettingsViewModel : SettingsSecti
         OcrComponentStatus status = (OcrComponentStatus)component.Status;
         string statusText = status switch
         {
-            OcrComponentStatus.BuiltIn => component.HasCredential ? "内置引擎 · 凭据已配置" : "内置引擎 · 凭据未配置",
-            OcrComponentStatus.Active => "已激活",
-            OcrComponentStatus.ActiveSourceChanged => "已激活 · 工作源码不同",
-            OcrComponentStatus.Unactivated => "未激活",
-            OcrComponentStatus.MissingPackage => "无扩展包",
-            _ => "源码无效"
+            OcrComponentStatus.BuiltIn => component.HasCredential
+                ? UiText.Get("BuiltInCredentialsConfigured")
+                : UiText.Get("BuiltInNoCredentials"),
+            OcrComponentStatus.Active => UiText.Get("Activated"),
+            OcrComponentStatus.ActiveSourceChanged => UiText.Get("ActiveSourceDiffers"),
+            OcrComponentStatus.Unactivated => UiText.Get("Inactive"),
+            OcrComponentStatus.MissingPackage => UiText.Get("NoExtensionPackage"),
+            _ => UiText.Get("InvalidSource")
         };
         if (component.IsCustom && component.SourceReadError is null)
         {
-            statusText += " · 自定义包";
+            statusText += UiText.Get("CustomPackage");
         }
 
-        string summary = component.SourceReadError is { } error ? $"源码读取失败：{error}" : component.Summary;
+        string summary = component.SourceReadError is { } error
+            ? UiText.Format("FailedToReadSource", error)
+            : component.Summary;
         return new OcrComponentRowViewModel(this, component.Id, component.Name, summary,
             component.Version is { } version ? $"v{version}" : "", statusText, status == OcrComponentStatus.BuiltIn,
             component.ExtensionId is not null, component.ExtensionId, status, component.IsCustom);
     }
 }
 
-/// <summary>
-/// One catalog row. <see cref="ConfigureCommand"/> routes to the MinerU-specific dialog for the
-/// built-in engine and to the shared attributed-FSX configuration editor for every other
-/// component; <see cref="ShowSourceCommand"/> opens the same editor with the source pane expanded.
-/// </summary>
 public sealed class OcrComponentRowViewModel
 {
     internal OcrComponentRowViewModel(OcrComponentCatalogSettingsViewModel owner, string id, string name,

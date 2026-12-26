@@ -1,17 +1,18 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:settings="using:Patchouli.UI.ViewModels.Settings"
         x:Class="Patchouli.UI.Views.ExtensionCreationDialog"
         x:DataType="settings:ExtensionCreationViewModel"
-        Title="添加扩展" Icon="/Assets/AppIcon.ico" Width="480" SizeToContent="Height"
+        Title="{loc:Text AddExtension}" Icon="/Assets/AppIcon.ico" Width="480" SizeToContent="Height"
         CanResize="False" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{DynamicResource SurfaceBrush}">
   <StackPanel Margin="24" Spacing="16" IsEnabled="{Binding !IsBusy}">
-    <TextBlock Text="添加扩展" FontSize="20" FontWeight="SemiBold" />
+    <TextBlock Text="{loc:Text AddExtension}" FontSize="20" FontWeight="SemiBold" />
     <StackPanel Spacing="6">
-      <TextBlock Text="基础扩展" />
+      <TextBlock Text="{loc:Text BaseExtension}" />
       <ComboBox x:Name="TemplateSelector" ItemsSource="{Binding Templates}" SelectedItem="{Binding SelectedTemplate}"
-                HorizontalAlignment="Stretch" AutomationProperties.Name="基础扩展">
+                HorizontalAlignment="Stretch" AutomationProperties.Name="{loc:Text BaseExtension}">
         <ComboBox.ItemTemplate>
           <DataTemplate DataType="settings:ExtensionListItem">
             <StackPanel Spacing="2">
@@ -23,14 +24,14 @@
       </ComboBox>
     </StackPanel>
     <StackPanel Spacing="6">
-      <TextBlock Text="新扩展 ID" />
-      <TextBox x:Name="NewExtensionId" Text="{Binding ExtensionId}" PlaceholderText="例如 translation.my-engine"
-               AutomationProperties.Name="新扩展 ID" />
+      <TextBlock Text="{loc:Text NewExtensionID}" />
+      <TextBox x:Name="NewExtensionId" Text="{Binding ExtensionId}" PlaceholderText="{loc:Text EGTranslationMyEngine}"
+               AutomationProperties.Name="{loc:Text NewExtensionID}" />
     </StackPanel>
     <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="取消" Click="CancelClicked" />
-      <Button x:Name="CreateExtensionButton" Content="创建" Classes="Primary" Click="CreateClicked" />
+      <Button Content="{loc:Text Cancel}" Click="CancelClicked" />
+      <Button x:Name="CreateExtensionButton" Content="{loc:Text Create}" Classes="Primary" Click="CreateClicked" />
     </StackPanel>
   </StackPanel>
 </Window>

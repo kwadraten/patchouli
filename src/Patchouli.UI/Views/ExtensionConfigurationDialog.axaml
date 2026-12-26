@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:settings="using:Patchouli.UI.ViewModels.Settings"
         xmlns:controls="using:Patchouli.UI.Controls"
@@ -11,7 +12,7 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="16" Margin="24">
     <StackPanel Spacing="6">
       <TextBlock Text="{Binding EditorTitle}" FontSize="20" FontWeight="SemiBold" />
-      <TextBlock Text="修改配置后点击保存，对之后启动的任务生效。" FontSize="12" TextWrapping="Wrap"
+      <TextBlock Text="{loc:Text SaveChangesToApplyThemToFuture}" FontSize="12" TextWrapping="Wrap"
                  Foreground="{DynamicResource OnSurfaceVariantBrush}" />
     </StackPanel>
     <TextBlock Grid.Row="1" Text="{Binding Status}" IsVisible="{Binding IsEditorLoading}"
@@ -30,21 +31,24 @@
                   <controls:PathPickerTextBox Path="{Binding Value}" PickerMode="OpenFile"
                                               IsVisible="{Binding IsFilePath}" IsEditable="True"
                                               DialogTitle="{Binding Descriptor.Label}"
-                                              PlaceholderText="留空使用默认路径" />
+                                              PlaceholderText="{loc:Text LeaveBlankForDefaultPath}" />
                   <controls:PathPickerTextBox Path="{Binding Value}" PickerMode="Folder"
                                               IsVisible="{Binding IsDirectoryPath}" IsEditable="True"
                                               DialogTitle="{Binding Descriptor.Label}"
-                                              PlaceholderText="留空使用默认目录" />
-                  <ToggleSwitch IsChecked="{Binding BooleanValue}" IsVisible="{Binding IsBoolean}" Content="启用" />
+                                              PlaceholderText="{loc:Text LeaveBlankForDefaultDirectory}" />
+                  <ToggleSwitch IsChecked="{Binding BooleanValue}" IsVisible="{Binding IsBoolean}"
+                                Content="{loc:Text Enable}" />
                   <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Value}"
                             IsVisible="{Binding IsChoice}" HorizontalAlignment="Stretch" />
                   <ComboBox ItemsSource="{Binding CredentialReferences}" SelectedItem="{Binding Value}"
-                            IsVisible="{Binding IsCredential}" PlaceholderText="不使用凭据" HorizontalAlignment="Stretch" />
+                            IsVisible="{Binding IsCredential}" PlaceholderText="{loc:Text NoCredentials}"
+                            HorizontalAlignment="Stretch" />
                   <StackPanel IsVisible="{Binding IsModel}" Spacing="6">
                     <ComboBox ItemsSource="{Binding Providers}" SelectedItem="{Binding ModelProvider}"
-                              PlaceholderText="跟随默认提供商" HorizontalAlignment="Stretch" />
+                              PlaceholderText="{loc:Text UseDefaultProvider}" HorizontalAlignment="Stretch" />
                     <ComboBox IsEditable="True" ItemsSource="{Binding ModelSuggestions}"
-                              Text="{Binding ModelName}" PlaceholderText="留空跟随默认模型" HorizontalAlignment="Stretch" />
+                              Text="{Binding ModelName}" PlaceholderText="{loc:Text LeaveBlankForDefaultModel}"
+                              HorizontalAlignment="Stretch" />
                   </StackPanel>
                   <TextBlock Text="{Binding Descriptor.Description}" TextWrapping="Wrap" FontSize="12"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" />
@@ -52,34 +56,39 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <TextBlock Text="扩展是可信代码，可访问网络、文件和凭据。仅运行你信任的源码；旧版本无法释放时可重启应用。"
+          <TextBlock Text="{loc:Text ExtensionsRunAsTrustedCodeWithAccess}"
                      TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-          <Expander Header="高级操作">
+          <Expander Header="{loc:Text AdvancedActions}">
             <StackPanel Spacing="8" Margin="8">
-              <TextBlock Text="{Binding SchemaSourceText, StringFormat='配置描述来源：{0}'}" FontSize="12" TextWrapping="Wrap" />
-              <TextBlock Text="{Binding ActiveFingerprintText, StringFormat='Active fingerprint：{0}'}" FontSize="12"
+              <TextBlock Text="{Binding SchemaSourceText, StringFormat={loc:Text SchemaSource}}" FontSize="12"
                          TextWrapping="Wrap" />
-              <TextBlock Text="{Binding ConfigurationRevisionText, StringFormat='配置 revision：{0}'}" FontSize="12" />
-              <Button Content="使用稳定参数（并发 1，间隔 1 秒）"
+              <TextBlock Text="{Binding ActiveFingerprintText, StringFormat={loc:Text ActiveFingerprint}}"
+                         FontSize="12"
+                         TextWrapping="Wrap" />
+              <TextBlock Text="{Binding ConfigurationRevisionText, StringFormat={loc:Text ConfigurationRevision}}"
+                         FontSize="12" />
+              <Button Content="{loc:Text ConservativeSettingsHint}"
                       IsVisible="{Binding IsStableTraditionalTranslation}"
                       Command="{Binding ApplyStableParametersCommand}" />
-              <Button Content="填入默认配置" Command="{Binding ResetCommand}" />
-              <Button Content="清空派生缓存" Command="{Binding ClearCacheCommand}" />
-              <TextBlock Text="源码草稿独立保存。应用源码会切换后续任务使用的版本，已启动的任务保留原版本。"
+              <Button Content="{loc:Text FillInDefaults}" Command="{Binding ResetCommand}" />
+              <Button Content="{loc:Text ClearDerivedCache}" Command="{Binding ClearCacheCommand}" />
+              <TextBlock Text="{loc:Text SourceDraftApplicationHint}"
                          FontSize="12" TextWrapping="Wrap" IsVisible="{Binding !IsSourceReadOnly}" />
-              <Button x:Name="ActivateSourceButton" Content="应用源码" Command="{Binding ActivateCommand}"
+              <Button x:Name="ActivateSourceButton" Content="{loc:Text ApplySource}"
+                      Command="{Binding ActivateCommand}"
                       IsVisible="{Binding !IsSourceReadOnly}" />
-              <Button Content="将运行版本保存为恢复副本" Command="{Binding PromoteCommand}"
+              <Button Content="{loc:Text BackUpActiveVersion}" Command="{Binding PromoteCommand}"
                       IsVisible="{Binding !IsSourceReadOnly}" />
-              <Button Content="回滚运行版本" Command="{Binding RollbackCommand}"
+              <Button Content="{loc:Text RollBackActiveVersion}" Command="{Binding RollbackCommand}"
                       IsVisible="{Binding !IsSourceReadOnly}" />
             </StackPanel>
           </Expander>
-          <Expander Header="样例翻译（会发送请求）" IsVisible="{Binding IsTranslation}">
+          <Expander Header="{loc:Text SampleTranslationSendsARequest}" IsVisible="{Binding IsTranslation}">
             <StackPanel Spacing="8" Margin="8">
               <TextBox Text="{Binding SampleText}" AcceptsReturn="True" MinHeight="64" />
-              <Button Content="测试已应用的引擎" Command="{Binding TestCommand}" />
-              <Button Content="测试当前草稿" Command="{Binding TestDraftCommand}" IsVisible="{Binding !IsSourceReadOnly}" />
+              <Button Content="{loc:Text TestActiveEngine}" Command="{Binding TestCommand}" />
+              <Button Content="{loc:Text TestCurrentDraft}" Command="{Binding TestDraftCommand}"
+                      IsVisible="{Binding !IsSourceReadOnly}" />
               <TextBlock Text="{Binding SampleResult}" TextWrapping="Wrap" FontSize="12" />
             </StackPanel>
           </Expander>
@@ -90,11 +99,11 @@
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
           <ComboBox x:Name="SourceFileSelector" ItemsSource="{Binding SourceFiles}"
                     SelectedItem="{Binding SelectedSourceFile, Mode=TwoWay}" HorizontalAlignment="Stretch"
-                    AutomationProperties.Name="扩展源码文件" />
-          <Button x:Name="CheckAndSaveSourceButton" Grid.Column="1" Content="检查并保存"
+                    AutomationProperties.Name="{loc:Text ExtensionSourceFiles}" />
+          <Button x:Name="CheckAndSaveSourceButton" Grid.Column="1" Content="{loc:Text CheckAndSave}"
                   Command="{Binding CheckAndSaveSourceCommand}" IsVisible="{Binding !IsSourceReadOnly}" />
         </Grid>
-        <TextBlock Grid.Row="1" Text="检查通过后保存源码草稿并更新左侧表单；应用源码后才切换运行版本。"
+        <TextBlock Grid.Row="1" Text="{loc:Text SourceDraftValidationHint}"
                    FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                    IsVisible="{Binding !IsSourceReadOnly}" />
         <Border Grid.Row="2" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
@@ -115,7 +124,7 @@
                     <TextBlock Text="{Binding Severity}" FontSize="12" />
                     <TextBlock Text="{Binding Code}" FontSize="12" />
                     <TextBlock Text="{Binding Location.FileName}" FontSize="12" />
-                    <TextBlock Text="{Binding Location.Line, StringFormat='第 {0} 行'}" FontSize="12" />
+                    <TextBlock Text="{Binding Location.Line, StringFormat={loc:Text Line}}" FontSize="12" />
                   </StackPanel>
                   <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontSize="12" />
                 </StackPanel>
@@ -126,19 +135,20 @@
       </Grid>
     </Grid>
     <StackPanel Grid.Row="3" Spacing="6">
-      <Button x:Name="InstallSdkButton" Content="安装 .NET SDK" IsVisible="{Binding RequiresSdk}"
+      <Button x:Name="InstallSdkButton" Content="{loc:Text InstallNETSDK}" IsVisible="{Binding RequiresSdk}"
               Click="OpenSdkDownloadClicked"
-              ToolTip.Tip="打开 Microsoft 官方 SDK 下载页面；安装后可重新检查源码。" />
+              ToolTip.Tip="{loc:Text OpenMicrosoftSSDKDownloadPageCheck}" />
       <TextBlock x:Name="EditorStatus" Text="{Binding Status}" TextWrapping="Wrap" FontSize="12"
                  Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-      <TextBlock Text="放弃会丢弃未保存的修改；已独立保存的源码草稿和已应用的版本会保留。"
+      <TextBlock Text="{loc:Text DiscardUnsavedChangesSavedDraftsAndApplied}"
                  TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
     </StackPanel>
     <Grid Grid.Row="4" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
-      <Button x:Name="SaveConfigurationButton" Content="保存" Classes="Primary" Click="SaveClicked"
+      <Button x:Name="SaveConfigurationButton" Content="{loc:Text Save}" Classes="Primary" Click="SaveClicked"
               IsEnabled="{Binding CanSaveConfiguration}" />
-      <Button x:Name="DiscardConfigurationButton" Grid.Column="1" Content="放弃" Click="DiscardClicked" />
-      <Button x:Name="ToggleSourceButton" Grid.Column="3" Content="扩展源码" Click="ToggleSourceClicked" />
+      <Button x:Name="DiscardConfigurationButton" Grid.Column="1" Content="{loc:Text Discard}" Click="DiscardClicked" />
+      <Button x:Name="ToggleSourceButton" Grid.Column="3" Content="{loc:Text ExtensionSource}"
+              Click="ToggleSourceClicked" />
     </Grid>
   </Grid>
 </Window>

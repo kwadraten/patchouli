@@ -7,9 +7,6 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>「启动」settings tab: the startup behavior that used to live inside the Library
-/// device card. It owns only the <c>Runtime</c> settings category so saving it never rewrites
-/// scanning rules or unrelated sections.</summary>
 public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -30,7 +27,6 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
 
     partial void OnRememberLastDatabaseChanged(bool value)
     {
-        // The next-launch label follows the toggle, including during sync loads and discards.
         Raise(nameof(RuntimeDatabasePath));
         if (_isConstructing || _isSyncing)
         {
@@ -40,8 +36,6 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
         MarkDirty();
     }
 
-    /// <summary>The database a NEXT launch opens: the remembered choice or the device default. It is this
-    /// device's startup preference, never the current session's live path.</summary>
     [ExcludeFromDerivedGeneration]
     public string RuntimeDatabasePath => RememberLastDatabase
         ? _main.NextLaunchRuntimeDatabasePath
@@ -92,7 +86,7 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
         _isDirty = false;
         SaveState = SettingsSaveState.Clean;
         LastError = null;
-        SetStatus("已放弃更改");
+        SetStatus(UiText.Get("ChangesDiscarded"));
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         return Task.CompletedTask;
@@ -101,14 +95,12 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
     public override async Task SaveAsync()
     {
         long revision = _editRevision;
-        // Only a path this session successfully opened (or the previously persisted preference) may
-        // become the remembered database; a typed-but-failed open must not poison the next launch.
         string? rememberedPath = RememberLastDatabase && !string.IsNullOrWhiteSpace(_main.NextLaunchRuntimeDatabasePath)
             ? Path.GetFullPath(_main.NextLaunchRuntimeDatabasePath)
             : null;
 
         SaveState = SettingsSaveState.Saving;
-        SetStatus("正在保存...");
+        SetStatus(UiText.Get("Saving"));
         SettingsSaveResult saved = await _main.DeviceSettingsOwner.SaveStartupRuntimePreferencesAsync(
             RememberLastDatabase, rememberedPath);
         if (saved.IsSuccess)
@@ -117,14 +109,14 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
             SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
             ValidationState = SettingsValidationState.Valid;
             LastError = null;
-            SetStatus(IsDirty ? "有未保存的更改" : "已保存");
+            SetStatus(IsDirty ? UiText.Get("UnsavedChanges") : UiText.Get("Saved"));
         }
         else
         {
             SaveState = SettingsSaveState.Failed;
             LastError = saved.ErrorMessage;
             ValidationState = SettingsValidationState.Valid;
-            SetStatus($"保存失败：{saved.ErrorMessage}");
+            SetStatus(UiText.Format("SaveFailed", saved.ErrorMessage));
         }
 
         Raise(nameof(IsDirty));
@@ -137,7 +129,7 @@ public sealed partial class StartupSettingsViewModel : SettingsSectionViewModelB
         _isDirty = true;
         SaveState = SettingsSaveState.Dirty;
         LastError = null;
-        SetStatus("有未保存的更改");
+        SetStatus(UiText.Get("UnsavedChanges"));
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
     }

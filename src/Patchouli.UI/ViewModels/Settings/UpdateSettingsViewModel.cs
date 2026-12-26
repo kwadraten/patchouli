@@ -9,11 +9,6 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-/// Issue #15 「更新设置」设置节：自动检查更新开关（设备本地设置，修改后立即
-/// 持久化）与上次检查时间展示。关闭后不再做后台自动检查；手动「检查更新」
-/// 不受该开关影响。
-/// </summary>
 public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -29,7 +24,7 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
 
     [ObservableProperty] public partial bool AutoCheckEnabled { get; set; } = true;
 
-    [ObservableProperty] public partial string LastCheckText { get; private set; } = "尚未检查";
+    [ObservableProperty] public partial string LastCheckText { get; private set; } = UiText.Get("NotCheckedYet");
 
     partial void OnAutoCheckEnabledChanged(bool value)
     {
@@ -38,8 +33,6 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
             return;
         }
 
-        // Device-local system setting: persist immediately like the file
-        // handling behavior settings rather than going through auto-save.
         SaveNowAsync().Observe("settings", "save-update-check-settings");
     }
 
@@ -55,7 +48,7 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
                 await _main.DeviceUpdateCheckSettings.GetSettingsAsync(cancellationToken);
             if (result.IsFailure)
             {
-                SetStatus($"读取更新设置失败：{result.ErrorMessage}");
+                SetStatus(UiText.Format("FailedToReadUpdateSettings", result.ErrorMessage));
                 return;
             }
 
@@ -64,7 +57,7 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
         }
         catch (Exception exception)
         {
-            SetStatus($"读取更新设置失败：{exception.Message}");
+            SetStatus(UiText.Format("FailedToReadUpdateSettings", exception.Message));
         }
     }
 
@@ -78,38 +71,34 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
         return LoadAsync();
     }
 
-    /// <summary>Opens the update check flow manually (same pipeline as the menu entry).</summary>
     public AsyncCommand CheckForUpdatesCommand { get; }
 
     private async Task SaveNowAsync()
     {
         SaveState = SettingsSaveState.Saving;
-        SetStatus("正在保存…");
+        SetStatus(UiText.Get("SavingStatus"));
         try
         {
-            // SaveAutoCheckAsync holds the settings-file write gate across
-            // the read-modify-write, so a concurrent RecordCheckAsync from an
-            // update check cannot interleave and clobber the flag.
             Result<UpdateCheckSettings> saved =
                 await _main.DeviceUpdateCheckSettings.SaveAutoCheckAsync(AutoCheckEnabled);
             if (saved.IsFailure)
             {
-                LastError = saved.ErrorMessage ?? "保存失败。";
+                LastError = saved.ErrorMessage ?? UiText.Get("SaveFailedMessage");
                 SaveState = SettingsSaveState.Failed;
-                SetStatus($"保存失败：{LastError}");
+                SetStatus(UiText.Format("SaveFailed", LastError));
                 return;
             }
 
             LastError = null;
             SaveState = SettingsSaveState.Saved;
             SyncLastCheckText(saved.Value.LastCheckUtc);
-            SetStatus("已保存。");
+            SetStatus(UiText.Get("SavedMessage"));
         }
         catch (Exception exception)
         {
             LastError = exception.Message;
             SaveState = SettingsSaveState.Failed;
-            SetStatus($"保存失败：{exception.Message}");
+            SetStatus(UiText.Format("SaveFailed", exception.Message));
         }
     }
 
@@ -130,8 +119,8 @@ public sealed partial class UpdateSettingsViewModel : SettingsSectionViewModelBa
     private void SyncLastCheckText(DateTimeOffset? lastCheckUtc)
     {
         LastCheckText = lastCheckUtc.HasValue
-            ? $"上次检查：{lastCheckUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
-            : "尚未检查";
+            ? UiText.Format("LastChecked", lastCheckUtc.Value.ToLocalTime())
+            : UiText.Get("NotCheckedYet");
     }
 
     private void SetStatus(string message)

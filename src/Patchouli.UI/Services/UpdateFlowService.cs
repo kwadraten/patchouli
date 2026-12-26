@@ -13,12 +13,6 @@ using Patchouli.UI.ViewModels.Dialogs;
 
 namespace Patchouli.UI.Services
 {
-    /// <summary>
-    /// Issue #15: drives the user-facing update flow — manual/auto check, the
-    /// new-version prompt, optional verified download and the installer launch.
-    /// Package-managed installations receive the Release page link. Installation
-    /// first passes through the normal protected window close lifecycle.
-    /// </summary>
     public sealed class UpdateFlowService
     {
         private readonly MainWindowViewModel _main;
@@ -28,13 +22,9 @@ namespace Patchouli.UI.Services
             _main = main;
         }
 
-        /// <summary>
-        /// Manual check from the menu / settings. Always reports one of the four
-        /// states: checking / up-to-date / update found / check failed.
-        /// </summary>
         public async Task CheckForUpdatesManualAsync(CancellationToken cancellationToken = default)
         {
-            _main.Report("正在检查更新…");
+            _main.Report(UiText.Get("CheckingForUpdates"));
             DeviceUpdateCheckOutcome outcome;
             try
             {
@@ -44,33 +34,35 @@ namespace Patchouli.UI.Services
             }
             catch (OperationCanceledException)
             {
-                _main.Report("已取消检查更新。");
+                _main.Report(UiText.Get("UpdateCheckCanceled"));
                 return;
             }
             catch (Exception exception)
             {
-                _main.ReportError($"检查更新失败：{exception.Message}");
+                _main.ReportError(UiText.Format("UpdateCheckFailed", exception.Message));
                 await _main.Dialogs.ShowDialogAsync<bool>(
-                    new InfoDialogViewModel("检查更新", $"检查更新失败：{exception.Message}"));
+                    new InfoDialogViewModel(UiText.Get("CheckForUpdates"),
+                        UiText.Format("UpdateCheckFailed", exception.Message)));
                 return;
             }
 
             switch (outcome.Status)
             {
                 case DeviceUpdateCheckStatus.AlreadyRunning:
-                    _main.Report(outcome.Message ?? "已有更新任务正在进行。");
+                    _main.Report(outcome.Message ?? UiText.Get("AnUpdateIsAlreadyInProgress"));
                     break;
                 case DeviceUpdateCheckStatus.UpToDate:
-                    _main.Report(outcome.Message ?? "当前已是最新版本。");
+                    _main.Report(outcome.Message ?? UiText.Get("YouReUpToDate"));
                     await _main.Dialogs.ShowDialogAsync<bool>(
-                        new InfoDialogViewModel("检查更新", outcome.Message ?? "当前已是最新版本。"));
+                        new InfoDialogViewModel(UiText.Get("CheckForUpdates"),
+                            outcome.Message ?? UiText.Get("YouReUpToDate")));
                     break;
                 case DeviceUpdateCheckStatus.UpdateAvailable:
-                    _main.Report($"发现新版本 {outcome.Release!.Version}。");
+                    _main.Report(UiText.Format("VersionIsAvailable", outcome.Release!.Version));
                     await OfferDownloadAsync(outcome.Release, outcome.Asset!);
                     break;
                 case DeviceUpdateCheckStatus.NotAvailableForPlatform:
-                    _main.Report(outcome.Message ?? "当前平台没有可用的安装包。");
+                    _main.Report(outcome.Message ?? UiText.Get("NoInstallerAvailableForThisPlatform"));
                     if (outcome.Release is { } unsupportedRelease &&
                         UpdateVersion.TryParse(Core.BuildInfo.Version, out UpdateVersion? installed) &&
                         installed is not null)
@@ -80,26 +72,23 @@ namespace Patchouli.UI.Services
                     else
                     {
                         await _main.Dialogs.ShowDialogAsync<bool>(
-                            new InfoDialogViewModel("检查更新", outcome.Message ?? "当前平台没有可用的安装包。"));
+                            new InfoDialogViewModel(UiText.Get("CheckForUpdates"),
+                                outcome.Message ?? UiText.Get("NoInstallerAvailableForThisPlatform")));
                     }
 
                     break;
                 case DeviceUpdateCheckStatus.CheckFailed:
-                    _main.ReportError(outcome.Message ?? "检查更新失败。");
+                    _main.ReportError(outcome.Message ?? UiText.Get("UpdateCheckFailedMessage"));
                     await _main.Dialogs.ShowDialogAsync<bool>(
-                        new InfoDialogViewModel("检查更新", outcome.Message ?? "检查更新失败，请稍后重试。"));
+                        new InfoDialogViewModel(UiText.Get("CheckForUpdates"),
+                            outcome.Message ?? UiText.Get("UpdateCheckFailedTryAgainLater")));
                     break;
                 default:
-                    _main.Report("检查更新完成。");
+                    _main.Report(UiText.Get("UpdateCheckComplete"));
                     break;
             }
         }
 
-        /// <summary>
-        /// Startup automatic check: fire-and-forget, never blocks startup, never
-        /// throws. Only prompts when a newer release is actually available; stays
-        /// silent otherwise (including network errors, honoring the throttle).
-        /// </summary>
         public void StartAutomaticCheckOnStartup()
         {
             AutomaticCheckOnStartupAsync().Observe("update", "startup-auto-check");
@@ -124,9 +113,6 @@ namespace Patchouli.UI.Services
                 {
                     await ShowReleasePageAsync(current, release);
                 }
-                // All other automatic outcomes stay silent by design: up-to-date
-                // shows nothing, network errors must not nag (throttled by the
-                // persisted last-check timestamp).
             }
             catch (Exception exception)
             {
@@ -134,7 +120,6 @@ namespace Patchouli.UI.Services
             }
         }
 
-        /// <summary>Shows the new-version dialog; downloads only on explicit confirmation.</summary>
         private async Task OfferDownloadAsync(ReleaseInfo release, ReleaseAssetInfo asset)
         {
             if (!UpdateVersion.TryParse(Core.BuildInfo.Version, out UpdateVersion? current) ||
@@ -154,8 +139,8 @@ namespace Patchouli.UI.Services
             if (!downloadStarted)
             {
                 _main.Report(canDownload
-                    ? "已暂不更新。"
-                    : "请从 GitHub Release 页面手动下载适合当前安装方式的更新包。");
+                    ? UiText.Get("UpdateDeferred")
+                    : UiText.Get("DownloadThePackageForYourInstallationFrom"));
                 return;
             }
         }
@@ -189,11 +174,12 @@ namespace Patchouli.UI.Services
             try
             {
                 IDeviceUpdateChecks updates = await _main.DeviceUpdateChecksAsync();
-                DeviceUpdateDownloadOutcome outcome = await downloads.DownloadAsync($"下载更新 {release.Version}", updates,
+                DeviceUpdateDownloadOutcome outcome = await downloads.DownloadAsync(
+                    UiText.Format("DownloadUpdateFormat", release.Version), updates,
                     asset, new DownloadOperationRunner(_main.Dialogs).RunAsync);
                 if (outcome.IsCancelled)
                 {
-                    _main.Report("下载已取消。");
+                    _main.Report(UiText.Get("DownloadCanceled"));
                     return;
                 }
 
@@ -201,24 +187,25 @@ namespace Patchouli.UI.Services
             }
             catch (OperationCanceledException)
             {
-                // The downloader already deleted the partial file.
-                _main.Report("下载已取消。");
+                _main.Report(UiText.Get("DownloadCanceled"));
                 return;
             }
             catch (Exception exception)
             {
-                _main.ReportError($"下载更新失败：{exception.Message}");
+                _main.ReportError(UiText.Format("UpdateDownloadFailed", exception.Message));
                 await _main.Dialogs.ShowDialogAsync<bool>(
-                    new InfoDialogViewModel("下载更新", $"下载更新失败：{exception.Message}，请重试。"));
+                    new InfoDialogViewModel(UiText.Get("DownloadUpdate"),
+                        UiText.Format("UpdateDownloadFailedTryAgain", exception.Message)));
                 return;
             }
 
             if (downloadResult.IsFailure)
             {
-                _main.ReportError(downloadResult.ErrorMessage ?? "下载更新失败。");
+                _main.ReportError(downloadResult.ErrorMessage ?? UiText.Get("UpdateDownloadFailedMessage"));
                 await _main.Dialogs.ShowDialogAsync<bool>(
-                    new InfoDialogViewModel("下载更新",
-                        $"{downloadResult.ErrorMessage ?? "下载更新失败。"}请重试。"));
+                    new InfoDialogViewModel(UiText.Get("DownloadUpdate"),
+                        UiText.Format("TryAgain",
+                            downloadResult.ErrorMessage ?? UiText.Get("UpdateDownloadFailedMessage"))));
                 return;
             }
 
@@ -226,34 +213,34 @@ namespace Patchouli.UI.Services
             if (!isCurrentLibrary())
             {
                 downloads.DeleteDownload(verified.FilePath);
-                _main.Report("书库已切换，已取消更新安装提示。");
+                _main.Report(UiText.Get("LibraryChangedInstallationPromptCanceled"));
                 return;
             }
 
             string verifyText = verified.Sha256Verified
-                ? "安装包 SHA256 校验通过。"
-                : "该版本未提供 SHA256 校验文件；安装包大小与发布页一致，下载经 HTTPS 完成。";
-            _main.Report($"更新已下载。{verifyText}");
+                ? UiText.Get("InstallerSHA256Verified")
+                : UiText.Get("MissingReleaseChecksum");
+            _main.Report(UiText.Format("UpdateDownloaded", verifyText));
 
             ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
-                    $"安装更新 {release.Version}",
-                    $"新版本安装包已下载。\n{verifyText}\n\n" +
-                    "选择「立即安装并退出」将启动安装程序并退出 Patchouli；选择「稍后安装」保留下载的文件位置以便稍后手动安装。",
-                    "立即安装并退出",
-                    "稍后安装",
+                    UiText.Format("InstallUpdate", release.Version),
+                    UiText.Format("InstallerDownloaded", verifyText) +
+                    UiText.Get("InstallNowAndQuitStartsTheInstaller"),
+                    UiText.Get("InstallNowAndQuit"),
+                    UiText.Get("InstallLater"),
                     false));
 
             if (choice != ConfirmDialogResult.Confirm)
             {
                 if (choice == ConfirmDialogResult.Discard)
                 {
-                    _main.Report($"安装包已保留在临时目录：{verified.FilePath}");
+                    _main.Report(UiText.Format("InstallerSavedInTemporaryFolder", verified.FilePath));
                 }
                 else
                 {
                     downloads.DeleteDownload(verified.FilePath);
-                    _main.Report("已取消安装，下载的安装包已清理。");
+                    _main.Report(UiText.Get("InstallationCanceledDownloadedInstallerRemoved"));
                 }
 
                 return;
@@ -269,14 +256,16 @@ namespace Patchouli.UI.Services
                         Result launchResult = await downloads.LaunchInstallerAsync(verified.FilePath);
                         if (launchResult.IsFailure)
                         {
-                            _main.ReportError(launchResult.ErrorMessage ?? "安装程序启动失败。");
+                            _main.ReportError(launchResult.ErrorMessage ?? UiText.Get("InstallerFailedToStart"));
                             await _main.Dialogs.ShowDialogAsync<bool>(
-                                new InfoDialogViewModel("安装更新",
-                                    $"{launchResult.ErrorMessage ?? "安装程序启动失败。"}Patchouli 将继续运行，安装包保留在：{verified.FilePath}"));
+                                new InfoDialogViewModel(UiText.Get("InstallUpdateLabel"),
+                                    UiText.Format("PatchouliWillKeepRunningInstallerSavedAt",
+                                        launchResult.ErrorMessage ?? UiText.Get("InstallerFailedToStart"),
+                                        verified.FilePath)));
                             return false;
                         }
 
-                        _main.Report("安装程序已启动，正在退出 Patchouli…");
+                        _main.Report(UiText.Get("InstallerStartedClosingPatchouli"));
                         return true;
                     });
                 }
@@ -292,7 +281,7 @@ namespace Patchouli.UI.Services
             }
             catch (Exception exception)
             {
-                _main.ReportError($"无法打开 GitHub Release 页面：{exception.Message}");
+                _main.ReportError(UiText.Format("CannotOpenGitHubReleases", exception.Message));
             }
         }
 
@@ -323,7 +312,6 @@ namespace Patchouli.UI.Services
 
 namespace Patchouli.UI.ViewModels
 {
-    // Compose these device operations alongside the main window's existing library context.
     public sealed partial class MainWindowViewModel
     {
         internal static IDeviceNavigationUris GetDeviceNavigationUris()

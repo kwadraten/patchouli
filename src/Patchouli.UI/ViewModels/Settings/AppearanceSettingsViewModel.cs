@@ -10,21 +10,18 @@ using Patchouli.UI.Themes;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>「外观与显示」section: selects the UI color palette, the reading-mode font family
-/// and size, and the reading-mode compare layout (side-by-side or translation below the source
-/// paragraph). Once the settings page is open, edits persist automatically through the debounced
-/// auto-save pipeline, like the other editable sections.</summary>
 public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewModelBase
 {
-    private const string SystemDefaultFontLabel = "系统默认";
-    private const string CompareModeSideBySideLabel = "并排对照";
-    private const string CompareModeStackedLabel = "段落下方";
+    private static string SystemDefaultFontLabel => UiText.Get("SystemDefault");
+    private static string CompareModeSideBySideLabel => UiText.Get("SideBySide");
+    private static string CompareModeStackedLabel => UiText.Get("BelowEachParagraph");
     private const double MinReadingFontSize = 10;
     private const double MaxReadingFontSize = 28;
 
     private readonly MainWindowViewModel _main;
     private string _persistedPaletteId;
     private string _persistedThemeMode;
+    private string _persistedLanguage;
     private string _persistedFontFamily;
     private double _persistedFontSize;
     private string _persistedCompareMode;
@@ -36,9 +33,9 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
     public static readonly IReadOnlyList<ThemeModeOption> ThemeModes =
     [
-        new(UiPreferences.ThemeModeSystem, "跟随系统"),
-        new(UiPreferences.ThemeModeLight, "浅色"),
-        new(UiPreferences.ThemeModeDark, "深色")
+        new(UiPreferences.ThemeModeSystem, UiText.Get("UseSystemSetting")),
+        new(UiPreferences.ThemeModeLight, UiText.Get("Light")),
+        new(UiPreferences.ThemeModeDark, UiText.Get("Dark"))
     ];
 
     public AppearanceSettingsViewModel(MainWindowViewModel main)
@@ -51,6 +48,8 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         _persistedPaletteId = UiColorPalettes.ResolveId(ui.PaletteId);
         SelectedPalette = Palettes.First(option => option.PaletteId == _persistedPaletteId);
         _persistedThemeMode = UiPreferences.NormalizeThemeMode(ui.ThemeMode);
+        _persistedLanguage = UiPreferences.NormalizeLanguage(ui.Language);
+        SelectedLanguage = AvailableLanguages.First(option => option.Id == _persistedLanguage);
         SelectedThemeMode = ThemeModes.FirstOrDefault(option => option.Mode == _persistedThemeMode) ?? ThemeModes[0];
         _persistedFontFamily = NormalizeFontFamily(ui.ReadingFontFamily);
         SelectedReadingFontFamily = _persistedFontFamily;
@@ -66,6 +65,24 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
     public ReadOnlyCollection<PaletteOption> Palettes { get; }
     public IReadOnlyList<ThemeModeOption> AvailableThemeModes => ThemeModes;
 
+    public IReadOnlyList<UiLanguageOption> AvailableLanguages { get; } =
+        [new(UiPreferences.Chinese, "简体中文"), new(UiPreferences.English, "English")];
+
+    public UiLanguageOption SelectedLanguage
+    {
+        get;
+        set
+        {
+            if (value is null || !SetProperty(ref field, value) || _isConstructing || _isSyncing)
+            {
+                return;
+            }
+
+            UpdateDirtyState();
+            MarkDirty(UiText.Get("UnsavedChanges"));
+        }
+    } = null!;
+
     [ObservableProperty] public partial PaletteOption SelectedPalette { get; set; } = null!;
 
     [ObservableProperty] public partial ThemeModeOption SelectedThemeMode { get; set; } = null!;
@@ -79,7 +96,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
         ThemePaletteApplier.Apply(value.PaletteId, SelectedThemeMode?.Mode);
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
     partial void OnSelectedThemeModeChanged(ThemeModeOption value)
@@ -91,13 +108,9 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
         ThemePaletteApplier.Apply(SelectedPalette?.PaletteId, value.Mode);
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
-    /// <summary>Selectable display labels for the reading font family. The first entry is the
-    /// localized 「系统默认」 placeholder whose persisted value is the empty string; the rest are
-    /// the host's system font family names, de-duplicated and sorted. The list is built lazily on
-    /// first access so that constructing the section never touches the Avalonia font manager.</summary>
     [ExcludeFromDerivedGeneration]
     public IReadOnlyList<string> ReadingFontFamilies
     {
@@ -128,8 +141,6 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         }
     }
 
-    /// <summary>The persisted font family name for reading mode. An empty string means the system
-    /// default font; any other value is a concrete family name.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReadingFontFamilies))]
     [NotifyPropertyChangedFor(nameof(SelectedReadingFontOption))]
@@ -150,12 +161,10 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         }
 
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
-    /// <summary>The reading-mode font size, clamped to the supported [10, 28] range.</summary>
-    [ObservableProperty]
-    public partial double ReadingFontSize { get; set; }
+    [ObservableProperty] public partial double ReadingFontSize { get; set; }
 
     partial void OnReadingFontSizeChanged(double value)
     {
@@ -172,20 +181,14 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         }
 
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
-    /// <summary>Display labels for the reading compare layout picker, paired by
-    /// <see cref="LabelToCompareMode"/> with the persisted ids.</summary>
     [ExcludeFromDerivedGeneration]
     public IReadOnlyList<string> ReadingCompareModes { get; } =
         [CompareModeSideBySideLabel, CompareModeStackedLabel];
 
-    /// <summary>Selected compare layout label for whole-book reading: 并排对照 keeps source and
-    /// translation side by side; 段落下方 draws the translation beneath its source paragraph
-    /// (immersive-translate style).</summary>
-    [ObservableProperty]
-    public partial string SelectedReadingCompareMode { get; set; } = CompareModeSideBySideLabel;
+    [ObservableProperty] public partial string SelectedReadingCompareMode { get; set; } = CompareModeSideBySideLabel;
 
     partial void OnSelectedReadingCompareModeChanged(string value)
     {
@@ -195,12 +198,10 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         }
 
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
-    /// <summary>PDF page-turn debounce threshold in milliseconds (0 disables debouncing).</summary>
-    [ObservableProperty]
-    public partial int PageTurnDebounceMs { get; set; } = UiPreferences.DefaultPageTurnDebounceMs;
+    [ObservableProperty] public partial int PageTurnDebounceMs { get; set; } = UiPreferences.DefaultPageTurnDebounceMs;
 
     partial void OnPageTurnDebounceMsChanged(int value)
     {
@@ -217,7 +218,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         }
 
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
     public override bool SupportsEditing => true;
@@ -228,7 +229,6 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
     public override Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        // Unsaved drafts stay in memory when switching sections; only clean sections re-sync.
         if (!IsDirty)
         {
             SyncFromPersisted();
@@ -240,10 +240,11 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
     public override async Task SaveAsync()
     {
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
 
         string paletteId = SelectedPalette.PaletteId;
         string themeMode = SelectedThemeMode.Mode;
+        string language = SelectedLanguage.Id;
         string fontFamily = SelectedReadingFontFamily;
         double fontSize = ReadingFontSize;
         string compareMode = LabelToCompareMode(SelectedReadingCompareMode);
@@ -251,14 +252,14 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
         bool paletteChanged = paletteId != _persistedPaletteId;
         bool modeChanged = themeMode != _persistedThemeMode;
-        if (paletteChanged || modeChanged)
+        if (paletteChanged || modeChanged || language != _persistedLanguage)
         {
-            bool themeSaved = await _main.SaveAppearanceThemeAsync(paletteId, themeMode);
+            bool themeSaved = await _main.SaveAppearanceThemeAsync(paletteId, themeMode, language);
             if (!themeSaved)
             {
-                LastError = "无法保存外观设置。";
+                LastError = UiText.Get("CannotSaveDisplaySettings");
                 SaveState = SettingsSaveState.Failed;
-                Status = "保存失败";
+                Status = UiText.Get("SaveFailedLabel");
                 Raise(nameof(IsDirty));
                 Raise(nameof(CanSave));
                 return;
@@ -266,6 +267,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
 
             _persistedPaletteId = paletteId;
             _persistedThemeMode = themeMode;
+            _persistedLanguage = language;
         }
 
         bool fontChanged = !string.Equals(fontFamily, _persistedFontFamily, StringComparison.Ordinal)
@@ -275,9 +277,9 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             bool fontSaved = await _main.SaveReadingFontImmediatelyAsync(fontFamily, fontSize);
             if (!fontSaved)
             {
-                LastError = "无法保存外观设置。";
+                LastError = UiText.Get("CannotSaveDisplaySettings");
                 SaveState = SettingsSaveState.Failed;
-                Status = "保存失败";
+                Status = UiText.Get("SaveFailedLabel");
                 Raise(nameof(IsDirty));
                 Raise(nameof(CanSave));
                 return;
@@ -292,9 +294,9 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             bool compareModeSaved = await _main.SaveReadingCompareModeImmediatelyAsync(compareMode);
             if (!compareModeSaved)
             {
-                LastError = "无法保存外观设置。";
+                LastError = UiText.Get("CannotSaveDisplaySettings");
                 SaveState = SettingsSaveState.Failed;
-                Status = "保存失败";
+                Status = UiText.Get("SaveFailedLabel");
                 Raise(nameof(IsDirty));
                 Raise(nameof(CanSave));
                 return;
@@ -308,9 +310,9 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             bool debounceSaved = await _main.SavePageTurnDebounceImmediatelyAsync(debounceMs);
             if (!debounceSaved)
             {
-                LastError = "无法保存外观设置。";
+                LastError = UiText.Get("CannotSaveDisplaySettings");
                 SaveState = SettingsSaveState.Failed;
-                Status = "保存失败";
+                Status = UiText.Get("SaveFailedLabel");
                 Raise(nameof(IsDirty));
                 Raise(nameof(CanSave));
                 return;
@@ -323,7 +325,7 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         LastError = null;
         SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
         ValidationState = SettingsValidationState.Valid;
-        Status = IsDirty ? "已保存，仍有新的更改" : "已保存";
+        Status = IsDirty ? UiText.Get("SavedNewChangesPending") : UiText.Get("Saved");
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
     }
@@ -346,6 +348,8 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
             _persistedPaletteId = UiColorPalettes.ResolveId(ui.PaletteId);
             SelectedPalette = Palettes.First(option => option.PaletteId == _persistedPaletteId);
             _persistedThemeMode = UiPreferences.NormalizeThemeMode(ui.ThemeMode);
+            _persistedLanguage = UiPreferences.NormalizeLanguage(ui.Language);
+            SelectedLanguage = AvailableLanguages.First(option => option.Id == _persistedLanguage);
             SelectedThemeMode = ThemeModes.FirstOrDefault(option => option.Mode == _persistedThemeMode) ??
                                 ThemeModes[0];
             _persistedFontFamily = NormalizeFontFamily(ui.ReadingFontFamily);
@@ -381,7 +385,8 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         bool sizeDirty = ReadingFontSize != _persistedFontSize;
         bool compareModeDirty = LabelToCompareMode(SelectedReadingCompareMode) != _persistedCompareMode;
         bool debounceDirty = PageTurnDebounceMs != _persistedPageTurnDebounceMs;
-        _isDirty = paletteDirty || modeDirty || fontDirty || sizeDirty || compareModeDirty || debounceDirty;
+        _isDirty = paletteDirty || modeDirty || SelectedLanguage.Id != _persistedLanguage ||
+                   fontDirty || sizeDirty || compareModeDirty || debounceDirty;
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
     }
@@ -421,8 +426,6 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
         }
         catch (InvalidOperationException)
         {
-            // Headless or uninitialized platforms expose no font manager; the system-default
-            // entry stays as the only choice until the UI host initializes Avalonia.
         }
 
         return names.AsReadOnly();
@@ -439,7 +442,6 @@ public sealed partial class AppearanceSettingsViewModel : SettingsSectionViewMod
     }
 }
 
-/// <summary>A selectable palette with swatch brushes for the picker and its preview.</summary>
 public sealed class PaletteOption
 {
     public PaletteOption(UiColorPalette palette)
@@ -465,5 +467,6 @@ public sealed class PaletteOption
     }
 }
 
-/// <summary>Selectable option for the application appearance theme mode (system, light, dark).</summary>
 public sealed record ThemeModeOption(string Mode, string DisplayName);
+
+public sealed record UiLanguageOption(string Id, string DisplayName);

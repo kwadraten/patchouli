@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -6,7 +7,7 @@
         mc:Ignorable="d" d:DesignWidth="600" d:DesignHeight="420"
         x:Class="Patchouli.UI.Views.DuplicateItemsDialog"
         x:DataType="vm:DuplicateItemsDialogViewModel"
-        Title="检测重复题录"
+        Title="{loc:Text FindDuplicates}"
         Icon="/Assets/AppIcon.ico"
         Width="600" MinHeight="420" SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -19,9 +20,9 @@
           CornerRadius="8" Background="{DynamicResource SurfaceBrush}">
     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16">
       <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
-        <TextBlock Text="检测到以下重复题录" FontSize="16" FontWeight="SemiBold"
+        <TextBlock Text="{loc:Text DuplicateItemsFound}" FontSize="16" FontWeight="SemiBold"
                    Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
-        <TextBlock Grid.Row="1" Text="每对中默认保留排序较早的一边。请选择处理或跳过。"
+        <TextBlock Grid.Row="1" Text="{loc:Text TheFirstItemInEachPairIs}"
                    FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
       </Grid>
 
@@ -45,15 +46,16 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                                 VerticalAlignment="Center">
-                      <Button Content="处理" Command="{Binding ProcessCommand}" CommandParameter="{Binding}" />
-                      <Button Content="跳过" Command="{Binding SkipCommand}" CommandParameter="{Binding}" />
+                      <Button Content="{loc:Text Process}" Command="{Binding ProcessCommand}"
+                              CommandParameter="{Binding}" />
+                      <Button Content="{loc:Text Skip}" Command="{Binding SkipCommand}" CommandParameter="{Binding}" />
                     </StackPanel>
                   </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <TextBlock Text="没有检测到重复题录。" FontSize="13"
+            <TextBlock Text="{loc:Text NoDuplicatesFound}" FontSize="13"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        IsVisible="{Binding NoPairs}" TextWrapping="Wrap" />
           </StackPanel>
@@ -61,7 +63,7 @@
       </Border>
 
       <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Content="关闭" Command="{Binding CloseCommand}" />
+        <Button Content="{loc:Text Close}" Command="{Binding CloseCommand}" />
       </StackPanel>
     </Grid>
   </Border>

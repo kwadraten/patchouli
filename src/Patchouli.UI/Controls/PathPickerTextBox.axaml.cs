@@ -30,7 +30,6 @@ public sealed partial class PathPickerTextBox : UserControl
     public static readonly StyledProperty<string?> PlaceholderTextProperty =
         AvaloniaProperty.Register<PathPickerTextBox, string?>(nameof(PlaceholderText));
 
-    /// <summary>When true the path text stays typeable (browse still applies); default keeps read-only.</summary>
     public static readonly StyledProperty<bool> IsEditableProperty =
         AvaloniaProperty.Register<PathPickerTextBox, bool>(nameof(IsEditable));
 
@@ -103,7 +102,6 @@ public sealed partial class PathPickerTextBox : UserControl
         private set => SetValue(IconDataProperty, value);
     }
 
-    // Geometries belong to the creating dispatcher; independent UI sessions cannot share them.
     private readonly StreamGeometry _folderIcon =
         StreamGeometry.Parse(
             "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z");
@@ -144,7 +142,7 @@ public sealed partial class PathPickerTextBox : UserControl
         {
             IReadOnlyList<IStorageFolder> folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Title = DialogTitle ?? "选择文件夹",
+                Title = DialogTitle ?? UiText.Get("ChooseFolder"),
                 AllowMultiple = false
             });
 
@@ -166,7 +164,7 @@ public sealed partial class PathPickerTextBox : UserControl
         {
             FilePickerOpenOptions options = new()
             {
-                Title = DialogTitle ?? "选择文件",
+                Title = DialogTitle ?? UiText.Get("ChooseFile"),
                 AllowMultiple = false
             };
 
@@ -190,7 +188,7 @@ public sealed partial class PathPickerTextBox : UserControl
         {
             FilePickerSaveOptions options = new()
             {
-                Title = DialogTitle ?? "保存文件"
+                Title = DialogTitle ?? UiText.Get("SaveFile")
             };
 
             if (!string.IsNullOrWhiteSpace(FileFilterName) && !string.IsNullOrWhiteSpace(FileFilterPatterns))

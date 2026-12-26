@@ -16,10 +16,10 @@ public sealed partial class LlmSettingsViewModel
     public ObservableCollection<ExtensionListItem> TranslationEngineOptions { get; } =
     [
         new("translation.llm", "LLM", ""),
-        new("translation.google-free", "Google（免密）", ""),
-        new("translation.deepl-free", "DeepL（免密）", ""),
-        new("translation.microsoft-free", "Microsoft Edge（非官方接口）", ""),
-        new("translation.tencent-free", "腾讯翻译君（非官方接口）", ""),
+        new("translation.google-free", UiText.Get("GoogleKeyless"), ""),
+        new("translation.deepl-free", UiText.Get("DeepLKeyless"), ""),
+        new("translation.microsoft-free", UiText.Get("MicrosoftEdgeUnofficial"), ""),
+        new("translation.tencent-free", UiText.Get("TencentTranslateUnofficial"), ""),
         new("translation.deeplx", "DeepLX", "")
     ];
 
@@ -50,10 +50,6 @@ public sealed partial class LlmSettingsViewModel
         }
     }
 
-    /// <summary>
-    /// Rebuilds the selectable engine list from bundled manifests and working source metadata.
-    /// Selection and configuration still go through the runtime catalog.
-    /// </summary>
     private async Task RefreshTranslationEnginesAsync()
     {
         IDeviceTranslationEngineSources sources = await RequireLegacyContext().ServicesAsync();
@@ -91,13 +87,6 @@ public sealed partial class LlmSettingsViewModel
     }
 }
 
-/// <summary>
-/// One-time migration of the retired host-owned multimodal OCR page into the attributed
-/// <c>ocr.multimodal</c> FSX configuration (screenshot revision): the seed is written only when
-/// the component has never been configured (revision 0 with no saved values) so explicit OCR
-/// provider/model, reasoning effort, concurrency and local-layout choices survive the settings
-/// move.
-/// </summary>
 internal static class OcrMultimodalLegacySeed
 {
     public const string PackageId = "ocr.multimodal";
@@ -108,10 +97,6 @@ internal static class OcrMultimodalLegacySeed
                config.Revision == 0 && config.Values.Count == 0;
     }
 
-    /// <summary>
-    /// Writes the migration snapshot (revision 1) only for a never-configured component; the
-    /// returned snapshot is what the configuration form should display.
-    /// </summary>
     public static async Task<ExtensionConfigSnapshot> EnsureSeededAsync(IExtensionManager manager,
         string extensionId, ExtensionConfigSnapshot config, DeviceLlmSettings legacy,
         Func<(string ProviderId, string Model)> resolveOcrSelection,

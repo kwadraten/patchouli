@@ -11,40 +11,53 @@ using System;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>The reading toolbar's full-document translation entry (issue #20).</summary>
 public sealed partial class PdfWorkspaceViewModel
 {
     private AsyncCommand? _startDocumentTranslationCommand;
     private AsyncCommand? _exportDocumentTranslationCommand;
-    private string _translationExportMode = "双语";
-    private string _readingContentMode = "原文";
+    private DocumentExportMode _translationExportMode = DocumentExportMode.Bilingual;
+    private DocumentExportMode _readingContentMode = DocumentExportMode.Source;
 
-    public IReadOnlyList<string> ReadingContentModes { get; } = ["原文", "译文", "双语"];
+    private readonly Dictionary<string, DocumentExportMode> _contentModes = new()
+    {
+        [UiText.Get("Original")] = DocumentExportMode.Source,
+        [UiText.Get("Translated")] = DocumentExportMode.Translation,
+        [UiText.Get("Bilingual")] = DocumentExportMode.Bilingual
+    };
+
+    public IReadOnlyList<string> ReadingContentModes { get; }
+
+    internal bool ShowsTranslationOnly()
+    {
+        return _readingContentMode == DocumentExportMode.Translation;
+    }
 
     public string SelectedReadingContentMode
     {
-        get => _readingContentMode;
+        get => _contentModes.First(pair => pair.Value == _readingContentMode).Key;
         set
         {
-            if (ReadingContentModes.Contains(value) && value != _readingContentMode)
+            if (value is not null && _contentModes.TryGetValue(value, out DocumentExportMode mode) &&
+                mode != _readingContentMode)
             {
-                _readingContentMode = value;
-                IsTranslationCompareVisible = value == "双语";
+                _readingContentMode = mode;
+                IsTranslationCompareVisible = mode == DocumentExportMode.Bilingual;
                 Raise();
             }
         }
     }
 
-    public IReadOnlyList<string> TranslationExportModes { get; } = ["原文", "译文", "双语"];
+    public IReadOnlyList<string> TranslationExportModes { get; }
 
     public string SelectedTranslationExportMode
     {
-        get => _translationExportMode;
+        get => _contentModes.First(pair => pair.Value == _translationExportMode).Key;
         set
         {
-            if (TranslationExportModes.Contains(value) && value != _translationExportMode)
+            if (value is not null && _contentModes.TryGetValue(value, out DocumentExportMode mode) &&
+                mode != _translationExportMode)
             {
-                _translationExportMode = value;
+                _translationExportMode = mode;
                 Raise();
             }
         }
@@ -54,7 +67,6 @@ public sealed partial class PdfWorkspaceViewModel
     public AsyncCommand ExportDocumentTranslationCommand => _exportDocumentTranslationCommand ??=
         new AsyncCommand(ExportDocumentTranslationAsync, activityTracker: _main.ActivityTracker);
 
-    /// <summary>Starts a translation over every page of the document this workspace is reading.</summary>
     [ExcludeFromDerivedGeneration]
     public AsyncCommand StartDocumentTranslationCommand => _startDocumentTranslationCommand ??=
         new AsyncCommand(RunDocumentTranslationAsync, activityTracker: _main.ActivityTracker);
@@ -64,7 +76,6 @@ public sealed partial class PdfWorkspaceViewModel
         return _main.StartFullTranslationAsync(Item.DocumentInstanceId);
     }
 
-    // Build the scene with the translated source map so its blocks keep their click-to-select links.
     private async Task LoadTranslationAsync()
     {
         using IDisposable? operation = EnterOperation();
@@ -102,7 +113,6 @@ public sealed partial class PdfWorkspaceViewModel
         TranslationScene = scene;
     }
 
-    // Contract-only export seam: no service graph, edit session or render snapshot is supplied.
     internal Func<Task<IDocumentExportUseCases>>? DocumentExportUseCasesHandler { get; set; }
 
     private async Task ExportDocumentTranslationAsync()
@@ -115,7 +125,8 @@ public sealed partial class PdfWorkspaceViewModel
 
         DocumentInstanceId documentId = new(parsedId);
         int generation = _main.LibraryGeneration;
-        string? path = await _main.FilePicker.SaveFileAsync("导出文献内容", "document.md", "Markdown", ["*.md"]);
+        string? path = await _main.FilePicker.SaveFileAsync(UiText.Get("ExportDocumentContent"), "document.md",
+            "Markdown", ["*.md"]);
         if (path is null || generation != _main.LibraryGeneration)
         {
             return;
@@ -129,14 +140,7 @@ public sealed partial class PdfWorkspaceViewModel
             return;
         }
 
-        DocumentExportMode mode = SelectedTranslationExportMode switch
-        {
-            "原文" => DocumentExportMode.Source,
-            "译文" => DocumentExportMode.Translation,
-            _ => DocumentExportMode.Bilingual
-        };
-        Result<DocumentExportPayload> result = await exports.ExportMarkdownAsync(documentId, mode);
-        // The destination is device-only. Never write a response from a stale Library/document.
+        Result<DocumentExportPayload> result = await exports.ExportMarkdownAsync(documentId, _translationExportMode);
         if (generation != _main.LibraryGeneration ||
             !Guid.TryParse(Item.DocumentInstanceId, out Guid currentDocument) || currentDocument != parsedId)
         {
@@ -145,11 +149,11 @@ public sealed partial class PdfWorkspaceViewModel
 
         if (result.IsFailure)
         {
-            _main.ReportError(result.ErrorMessage ?? "导出失败。");
+            _main.ReportError(result.ErrorMessage ?? UiText.Get("ExportFailed"));
             return;
         }
 
         await File.WriteAllTextAsync(path, result.Value.Markdown);
-        _main.Report("文献 Markdown 已导出。");
+        _main.Report(UiText.Get("DocumentExportedAsMarkdown"));
     }
 }

@@ -41,24 +41,13 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
     private Vector _panStartOffset;
 
-    // Reading-mode page rail: the streamed pages cached by index (source + translation scenes),
-    // so a font change or compare toggle rebuilds the combined reading document in page order. The
-    // ReadingView renders one concatenated scene; page boundaries are pinned as badges in the left
-    // rail at the measured top of each page's first block (see UpdateBookReadingBadges).
     private readonly SortedDictionary<int, ReadingScene> _bookReadingSourceScenes = new();
     private readonly SortedDictionary<int, ReadingScene?> _bookReadingTranslationScenes = new();
 
-    // Real measured Y of the reading session's start page: recorded from the measured page offsets
-    // after the initial window settles, so the reader opens on the page it started from rather than
-    // the top of the book. The workspace asks the view to snap here once the window settles.
     private double? _bookReadingAnchorY;
 
-    // When true, the next measured layout applies _bookReadingAnchorY to the scroller. Kept
-    // pending across replay/initial delivery until the ReadingView has been measured at a real width.
     private bool _bookReadingAnchorPending;
 
-    // Lazy, bounded page-image cache for whole-book media blocks: renders each page's pixel buffer
-    // on demand and keeps only the visible page plus one neighbour on either side.
     private BookReadingImageSource? _bookReadingImages;
     private bool _isTabActive = true;
     private bool _isClosed;
@@ -131,22 +120,12 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         DataContextChanged += OnDataContextChanged;
         ReadingView.BlockClicked += OnReadingBlockClicked;
         TranslationReadingView.BlockClicked += OnReadingBlockClicked;
-        // Issue #21: all three reading surfaces (原文预览、译文预览、整书阅读) share one handler
-        // that routes the link's actual target URL through the shared LinkNavigator. The views
-        // are owned by this page for its whole lifetime, so a single constructor subscription
-        // can neither leak nor double-fire; no unsubscribe is needed.
         ReadingView.LinkClicked += OnReadingLinkClicked;
         TranslationReadingView.LinkClicked += OnReadingLinkClicked;
         BookReadingView.LinkClicked += OnReadingLinkClicked;
-        // Tunnel so Ctrl+wheel is handled (and swallowed) before ScrollViewer's own bubble-phase scrolling.
         PdfScrollViewer.AddHandler(PointerWheelChangedEvent, OnScrollPointerWheelChanged,
             RoutingStrategies.Tunnel);
-        // Viewport fit modes need the scroller's live viewport extent; PropertyChanged reports
-        // scrollbar-visibility changes too, which SizeChanged alone would miss.
         PdfScrollViewer.PropertyChanged += OnPdfScrollViewerPropertyChanged;
-        // Sidebar hover reveal: hovering a reading block or a box-tree row temporarily shows the
-        // matching canvas box while the box layer is hidden (ShowBoundingBoxes == false).
-        // handledEventsToo: the reading view marks moves handled while drag-selecting.
         ReadingView.AddHandler(PointerMovedEvent, OnReadingSurfacePointerMoved,
             RoutingStrategies.Bubble, true);
         ReadingView.AddHandler(PointerExitedEvent, OnReadingSurfacePointerExited,
@@ -236,9 +215,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
     {
         if (!_bookReadingInitialized && _workspace is { IsBookReadingMode: true })
         {
-            // The view was recreated after reading mode had already started (e.g. a tab switch
-            // back). The start/page events fired before this subscription existed, so ask the
-            // workspace to replay what it has delivered.
             _workspace.ReplayBookReading();
         }
     }
@@ -286,7 +262,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         _workspaceEventsSubscribed = false;
     }
 
-    /// <inheritdoc/>
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -319,7 +294,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         base.OnDetachedFromVisualTree(e);
     }
 
-    /// <inheritdoc/>
     public void OnTabActivated()
     {
         if (_isClosed || _isTabActive)
@@ -429,9 +403,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         }
     }
 
-    // Issue #21: the view hands over the link's actual target URL; navigation goes through the
-    // shared LinkNavigator (patchouli:// in-app, http(s) behind an explicit confirmation that
-    // shows the real address). A closed page must not navigate at all.
     private void OnReadingLinkClicked(object? sender, ReadingLinkActivation activation)
     {
         if (_isClosed || _workspace is null)
@@ -453,13 +424,11 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         PointerPointProperties properties = e.GetCurrentPoint(control).Properties;
         if (properties.IsMiddleButtonPressed)
         {
-            // Let the press bubble to the ScrollViewer for middle-drag panning.
             return;
         }
 
         if (properties.IsRightButtonPressed && !pdf.IsEditMode)
         {
-            // View mode: the right button is fully disabled (no selection, no context menu).
             e.Handled = true;
             return;
         }
@@ -669,7 +638,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         e.Handled = true;
         Point position = e.GetPosition(scroll);
         Vector offset = scroll.Offset;
-        // Ctrl+wheel is a manual zoom: drop any active fit mode back to Free first.
         pdf.OnManualZoomChanging();
         pdf.AdjustZoom(e.Delta.Y > 0 ? 0.1 : -0.1);
         double scale = pdf.Zoom / oldZoom;
@@ -698,9 +666,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         _workspace.UpdateViewportSize(viewport.Width, viewport.Height);
     }
 
-    // Sidebar hover reveal for the view-mode reading surface: the measured block under the
-    // pointer maps to a source box id; while the box layer is hidden the workspace draws just
-    // that box on the page. Blocks without a box link clear the reveal.
     private void OnReadingSurfacePointerMoved(object? sender, PointerEventArgs e)
     {
         if (_workspace is null || sender is not ReadingView view)
@@ -718,8 +683,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
     private void OnReadingSurfacePointerExited(object? sender, PointerEventArgs e)
     {
-        // PointerExited bubbles for every child the pointer leaves; keep the reveal while the
-        // pointer is still inside the view's bounds.
         if (sender is ReadingView view && new Rect(view.Bounds.Size).Contains(e.GetPosition(view)))
         {
             return;
@@ -728,8 +691,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         _workspace?.SetSidebarHoverBox(null);
     }
 
-    // Sidebar hover reveal for the edit-mode box tree: resolve the TreeRow under the pointer
-    // the same way the drag/drop handlers do.
     private void OnBoxTreePointerMoved(object? sender, PointerEventArgs e)
     {
         if (_workspace is null)
@@ -781,8 +742,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         }
         else
         {
-            // Left press on an already-selected box: keep the multi-selection so a tree
-            // drag can move the whole selection; collapse to this box on release if no drag occurs.
             _treePendingSelectBox = bbox;
         }
 
@@ -904,7 +863,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         }
     }
 
-    // Keep chevron presses from bubbling to the row (selection / drag / double-click editor).
     private void OnTreeExpandTogglePressed(object? sender, PointerPressedEventArgs e)
     {
         e.Handled = true;
@@ -974,8 +932,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         }
     }
 
-    // Unchanged text is not re-applied: re-committing the displayed (rounded) value would
-    // needlessly drop an active fit mode back to free zoom.
     private void CommitZoomInput(TextBox textBox)
     {
         if (_workspace is null)
@@ -998,7 +954,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
             textBox.SetCurrentValue(TextBox.TextProperty, _workspace.ZoomText);
         }
     }
-
 
     private void OnBookReadingStarted()
     {
@@ -1040,10 +995,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         BookReadingView.InvalidateMeasure();
     }
 
-    // Snaps the scroll offset to the start page the view has been measuring since it arrived.
-    // Raised when the initial window settles (before the prefetch guard lifts) and after a
-    // replay. The actual offset is applied as soon as the ReadingView has been measured at a
-    // real width; until then the request stays pending and ScrollChanged retries after layout.
     private void OnBookReadingAnchorRequested()
     {
         if (!_isTabActive || _isReconcilingReadingReplay)
@@ -1063,14 +1014,9 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
     private void OnBookReadingViewMeasured(object? sender, EventArgs e)
     {
         TryApplyBookReadingAnchor();
-        // Badge positions derive from the measured block tops, so re-pin them after every reflow:
-        // a view recreated by a tab switch first measures at the fallback width, and media image
-        // loads change block heights after the initial pass — both would leave stale badges.
         UpdateBookReadingBadges();
     }
 
-    // Computes the start page's measured top and scrolls there. No-op while the ReadingView has
-    // no real width yet (e.g. a recreated view before its first layout pass).
     private void TryApplyBookReadingAnchor()
     {
         if (!_isTabActive || !_bookReadingAnchorPending || _workspace is null)
@@ -1085,8 +1031,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
         if (BookReadingView.Bounds.Width <= 0)
         {
-            // Wait for the first real layout; OnBookReadingScrollChanged retries when the
-            // ScrollViewer measures the recreated view.
             return;
         }
 
@@ -1095,10 +1039,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         _bookReadingAnchorPending = false;
     }
 
-    // A streamed page is cached by index and the whole reading document is reassembled in page
-    // order (source and translation together). The ReadingView lays out one concatenated scene, so
-    // arrival order — append or prepend — no longer drives block surgery; the sorted cache keeps
-    // page order regardless of how batches arrive.
     private void OnBookReadingPageReady(BookReadingPage page)
     {
         if (_workspace is null)
@@ -1123,10 +1063,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         RebuildBookReadingDocument();
     }
 
-    // Rebuilds the combined source/translation scenes from the sorted per-page cache and re-measures
-    // page offsets for the badge rail. Preserves the reading position across the re-flow unless the
-    // session anchor is still pending (the initial window). Runs on every delivered page, on font
-    // changes and on compare toggles.
     private void RebuildBookReadingDocument()
     {
         if (_workspace is null)
@@ -1145,27 +1081,20 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
         (ReadingScene sourceScene, ReadingScene? translationScene) = BookReadingDocument.Assemble(
             _bookReadingSourceScenes, _bookReadingTranslationScenes, _workspace.IsTranslationCompareVisible,
-            _workspace.SelectedReadingContentMode == "译文");
+            _workspace.ShowsTranslationOnly());
         BookReadingView.SourceScene = sourceScene;
-        // The translation column exists only while the compare toggle is on and at least one
-        // page carried a translation; otherwise the view stays single-column.
         BookReadingView.TranslationScene = translationScene;
         BookReadingView.InvalidateMeasure();
 
         double extent = BookReadingView.DesiredSize.Height;
         if (!_bookReadingAnchorPending && extent > 0 && scrollRatio > 0)
         {
-            // Preserve the visible reading position across re-flows (font changes, compare
-            // toggles, and page batches delivered after the session anchor is in place).
             BookReadingScroller.Offset = new Vector(0, scrollRatio * extent);
         }
 
         UpdateBookReadingBadges();
     }
 
-    // Measured top of a page's first block in the scroller's content space, or 0 when the page has
-    // not streamed yet. The reading view sits at Margin.Top inside that content, so a view-local
-    // block top only becomes a scroll offset (and a rail position) after that margin is added.
     private double GetBookReadingPageTop(int pageIndex)
     {
         foreach (ReadingMeasuredBlock block in BookReadingView.GetMeasuredBlocks())
@@ -1179,17 +1108,11 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         return 0;
     }
 
-    // The reading content's coordinate space: the reading view's own space shifted by its top
-    // margin. Both the badge rail and the scroll anchor use it.
     private double ContentTop(double viewLocalTop)
     {
         return BookReadingView.Margin.Top + viewLocalTop;
     }
 
-    // Pins one badge per streamed page in the left rail, aligned with the page's first block. The
-    // rail is part of the scroller's content, so badges scroll with the text and keep that
-    // block-level alignment at any scroll offset. Clicking a badge leaves reading mode and opens
-    // that page in the PDF workbench.
     private void UpdateBookReadingBadges()
     {
         if (!_isTabActive)
@@ -1214,25 +1137,20 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
             Button badge = new()
             {
                 Classes = { "PageBadge" },
-                Content = $"第 {pageNumber} 页",
+                Content = UiText.Format("PageFormat", pageNumber),
                 Tag = pageIndex
             };
-            ToolTip.SetTip(badge, $"退出阅读模式并跳转到第 {pageNumber} 页");
+            ToolTip.SetTip(badge, UiText.Format("ExitReadingModeAndGoToPage", pageNumber));
             badge.Click += OnBookReadingBadgeClick;
             Canvas.SetLeft(badge, 10);
             Canvas.SetTop(badge, ContentTop(block.Bounds.Top));
             BookReadingBadgeRail.Children.Add(badge);
         }
 
-        // Height comes from the measured blocks, not DesiredSize: this runs inside the view's own
-        // measure pass (via Measured), where DesiredSize still holds the previous layout's value.
         BookReadingBadgeRail.Height = BookReadingView.Margin.Top + contentBottom +
                                       BookReadingView.Margin.Bottom;
     }
 
-    // Pulls the next page window when the reader nears either end of the loaded range. Prefetch
-    // is deliberately generous (a full viewport of slack): a batch is cheap, and waiting until
-    // the very edge would show a blank frame while it loads.
     private void OnBookReadingScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
         if (!_isTabActive || _workspace is not { IsBookReadingMode: true } workspace)
@@ -1244,9 +1162,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
         if (_bookReadingAnchorPending)
         {
-            // The reading position is not anchored yet; a scroll event at the document top is
-            // just the first layout of a recreated view. Prefetch decisions must wait until the
-            // anchor is applied so backward batches are not requested from offset zero.
             return;
         }
 
@@ -1268,11 +1183,9 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
             _ = workspace.RequestBookReadingBackwardAsync();
         }
 
-        // Track the page at the viewport centre so the media cache keeps only the pages being read.
         workspace.BookReadingVisiblePage = GetBookReadingPageAt(offsetY + viewport / 2);
     }
 
-    // The page whose first block is the last one at or above <paramref name="offsetY"/>.
     private int GetBookReadingPageAt(double offsetY)
     {
         int page = -1;
@@ -1384,8 +1297,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         }
     }
 
-    // Font family/size changes re-flow the reading surface; the ReadingView owns the text layout,
-    // so the view only re-stamps the properties and re-measures page offsets for the badges.
     private void ApplyBookReadingFont()
     {
         if (_workspace is null)
@@ -1403,8 +1314,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         RebuildBookReadingDocument();
     }
 
-    // The compare toggle and layout mode feed the scene assembly (the translation column is
-    // gated on the toggle), so both changes go through a full document rebuild.
     private void ApplyTranslationCompareVisibility()
     {
         if (_workspace is null)
@@ -1449,8 +1358,6 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         _ = EditBookReadingSelectionAsync(request);
     }
 
-    // 编辑选中文本: leaves reading mode, enters edit mode on the page owning the first selected
-    // box and opens that box in the editor dialog.
     private async Task EditBookReadingSelectionAsync(ReadingEditSelectionRequest request)
     {
         if (_workspace is null)

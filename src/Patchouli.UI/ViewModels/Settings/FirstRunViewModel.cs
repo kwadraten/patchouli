@@ -62,7 +62,6 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         }
     }
 
-    // Compatibility for callers that still pass the standalone workflow and its unused discovery argument.
     internal FirstRunViewModel(object workflow, object? discovery)
         : this(MainWindowViewModel.AdaptLegacyFirstRunWorkflow(workflow))
     {
@@ -180,14 +179,13 @@ public sealed partial class FirstRunViewModel : ViewModelBase
     };
 
     [ExcludeFromDerivedGeneration]
-    public string StepProgressText => CurrentStep switch
+    public string StepProgressText => UiText.Format("FirstRunStepProgress", CurrentStep switch
     {
-        FirstRunStep.Database => "Step 1 of 4",
-        FirstRunStep.Library => "Step 2 of 4",
-        FirstRunStep.Scan => "Step 3 of 4",
-        FirstRunStep.MinerUConfig or FirstRunStep.Complete => "Step 4 of 4",
-        _ => "Step 1 of 4"
-    };
+        FirstRunStep.Library => 2,
+        FirstRunStep.Scan => 3,
+        FirstRunStep.MinerUConfig or FirstRunStep.Complete => 4,
+        _ => 1
+    }, 4);
 
     public AsyncCommand OpenDatabaseCommand { get; }
     public AsyncCommand CreateLibraryCommand { get; }
@@ -209,8 +207,9 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         {
             if (!File.Exists(DatabasePath) || new FileInfo(DatabasePath).Length == 0)
             {
-                State = new FirstRunWorkflowState(FirstRunStep.Database, "所选数据库文件不存在或为空。", null, null, null, null, null,
-                    "所选数据库文件不存在或为空。", false);
+                State = new FirstRunWorkflowState(FirstRunStep.Database, UiText.Get("SelectedDatabaseMissingOrEmpty"),
+                    null, null, null, null, null,
+                    UiText.Get("SelectedDatabaseMissingOrEmpty"), false);
                 return;
             }
 
@@ -228,8 +227,9 @@ public sealed partial class FirstRunViewModel : ViewModelBase
             }
             catch (Exception ex)
             {
-                State = new FirstRunWorkflowState(FirstRunStep.Database, "无效的 Patchouli.NET 数据库格式。", null, null, null,
-                    null, null, $"验证失败：{ex.Message}", false);
+                State = new FirstRunWorkflowState(FirstRunStep.Database,
+                    UiText.Get("InvalidPatchouliNETDatabaseFormat"), null, null, null,
+                    null, null, UiText.Format("ValidationFailed", ex.Message), false);
                 return;
             }
         }
@@ -239,13 +239,15 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         {
             _openedWorkflow = await _openDatabase(DatabasePath);
             State = _existingDatabaseSetup is null
-                ? new FirstRunWorkflowState(FirstRunStep.Library, "数据库已就绪。请创建资料库身份。", null, null, null, null, null,
+                ? new FirstRunWorkflowState(FirstRunStep.Library, UiText.Get("DatabaseReadyCreateALibraryIdentity"),
+                    null, null, null, null, null,
                     null, false)
                 : ToWorkflowState(_existingDatabaseSetup);
         }
         catch (Exception ex)
         {
-            State = new FirstRunWorkflowState(FirstRunStep.Database, "无法打开数据库。", null, null, null, null, null,
+            State = new FirstRunWorkflowState(FirstRunStep.Database, UiText.Get("CannotOpenDatabase"), null, null, null,
+                null, null,
                 ex.Message, false);
         }
         finally
@@ -258,7 +260,7 @@ public sealed partial class FirstRunViewModel : ViewModelBase
     {
         _openedWorkflow = MainWindowViewModel.AdaptFirstRunOrchestrator(orchestrator);
         State = setup is null
-            ? new FirstRunWorkflowState(FirstRunStep.Library, "数据库已就绪。请创建资料库身份。", null,
+            ? new FirstRunWorkflowState(FirstRunStep.Library, UiText.Get("DatabaseReadyCreateALibraryIdentity"), null,
                 null, null, null, null, null, false)
             : ToWorkflowState(setup);
     }
@@ -321,8 +323,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
                 ? await Task.Run(() => workflow.ScanAndImportAsync(scanRoot, libraryId))
                 : await _modalOperations.RunAsync(
                     new ModalOperationOptions(
-                        "初次扫描与导入",
-                        "正在扫描所选目录并导入 PDF 题录。",
+                        UiText.Get("InitialScanAndImport"),
+                        UiText.Get("ScanningFolderAndImportingPDFItems"),
                         true),
                     context => workflow.ScanAndImportAsync(scanRoot, libraryId, context.CancellationToken,
                         context.Report));
@@ -341,13 +343,13 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         {
             State = new FirstRunWorkflowState(
                 FirstRunStep.Scan,
-                "扫描与导入已取消。",
+                UiText.Get("ScanAndImportCanceled"),
                 _state.SelectedPdfPath,
                 _state.CreatedLibraryId,
                 _state.CreatedItemId,
                 _state.CreatedFileAssetId,
                 _state.CreatedDocumentInstanceId,
-                "操作已取消。",
+                UiText.Get("OperationCanceled"),
                 false);
         }
         finally
@@ -378,8 +380,8 @@ public sealed partial class FirstRunViewModel : ViewModelBase
                 ? await Task.Run(() => workflow.ImportPdfAsync(request))
                 : await _modalOperations.RunAsync(
                     new ModalOperationOptions(
-                        "导入 PDF 题录",
-                        "正在读取 PDF 并创建题录。",
+                        UiText.Get("ImportPDFItems"),
+                        UiText.Get("ReadingPDFsAndCreatingItems"),
                         true),
                     context => workflow.ImportPdfAsync(request, context.CancellationToken));
         }
@@ -387,13 +389,13 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         {
             State = new FirstRunWorkflowState(
                 FirstRunStep.Import,
-                "PDF 导入已取消。",
+                UiText.Get("PDFImportCanceled"),
                 SelectedPdf.Path,
                 _state.CreatedLibraryId,
                 _state.CreatedItemId,
                 _state.CreatedFileAssetId,
                 _state.CreatedDocumentInstanceId,
-                "操作已取消。",
+                UiText.Get("OperationCanceled"),
                 false);
         }
         finally
@@ -408,20 +410,20 @@ public sealed partial class FirstRunViewModel : ViewModelBase
         {
             State = new FirstRunWorkflowState(
                 FirstRunStep.MinerUConfig,
-                "完成初始化前请输入 MinerU API token。",
+                UiText.Get("EnterAMinerUAPITokenToFinish"),
                 _state.SelectedPdfPath,
                 _state.CreatedLibraryId,
                 _state.CreatedItemId,
                 _state.CreatedFileAssetId,
                 _state.CreatedDocumentInstanceId,
-                "完成初始化前需要 MinerU API token。",
+                UiText.Get("SetupRequiresAMinerUAPIToken"),
                 false);
             return Task.CompletedTask;
         }
 
         State = new FirstRunWorkflowState(
             FirstRunStep.Complete,
-            "初始化完成。请在文献列表中选择一个已导入题录，并从右键菜单运行 MinerU OCR。",
+            UiText.Get("SetupCompleteRightClickAnImportedItem"),
             _state.SelectedPdfPath,
             _state.CreatedLibraryId,
             _state.CreatedItemId,
@@ -440,8 +442,9 @@ public sealed partial class FirstRunViewModel : ViewModelBase
 
     private void SetWorkflowMissingError()
     {
-        State = new FirstRunWorkflowState(FirstRunStep.Database, "请先打开一个运行时数据库。", null, null, null, null, null,
-            "请先打开一个运行时数据库。", false);
+        State = new FirstRunWorkflowState(FirstRunStep.Database, UiText.Get("OpenARuntimeDatabaseFirst"), null, null,
+            null, null, null,
+            UiText.Get("OpenARuntimeDatabaseFirst"), false);
     }
 
     private void NotifyStateChanged()

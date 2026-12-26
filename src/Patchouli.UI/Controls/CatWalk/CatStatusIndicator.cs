@@ -220,14 +220,16 @@ public class CatStatusIndicator : Control
     {
         if (isBusy)
         {
-            return string.IsNullOrWhiteSpace(activeSummary) ? "正在运行后台任务" : $"正在运行: {activeSummary}";
+            return string.IsNullOrWhiteSpace(activeSummary)
+                ? UiText.Get("BackgroundTasksRunning")
+                : UiText.Format("Running", activeSummary);
         }
 
         if (!string.IsNullOrWhiteSpace(sleepReason))
         {
-            return $"等待中: {sleepReason}";
+            return UiText.Format("Waiting", sleepReason);
         }
 
-        return "空闲：无后台活动";
+        return UiText.Get("IdleNoBackgroundActivity");
     }
 }

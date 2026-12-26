@@ -4,11 +4,6 @@ using System.Linq;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>Per-workspace-kind resolution of the toolbar search-box mode, backed by the
-/// device-local <see cref="UiPreferences.SearchPageModes"/> map. The map keys on
-/// <see cref="WorkspaceTabKind"/> names and stores <see cref="ToPersistedValue"/> ids; missing keys,
-/// unknown kinds and unrecognized values all fall back to <see cref="DefaultMode"/> so old or
-/// hand-edited settings files keep working.</summary>
 public static class SearchPageAwareness
 {
     public const string BibliographicValue = "bibliographic";
@@ -16,23 +11,20 @@ public static class SearchPageAwareness
     public const string DocumentFullTextValue = "document_full_text";
     public const string SettingsValue = "settings";
 
-    /// <summary>Every workspace tab kind the shell can activate, in stable enum order; the
-    /// 搜索框页面感知 settings panel lists one row per entry.</summary>
     public static IReadOnlyList<WorkspaceTabKind> Kinds { get; } =
         Enum.GetValues<WorkspaceTabKind>();
 
     public static IReadOnlyList<SearchModeOption> ModeOptions { get; } =
     [
-        new(SearchMode.Bibliographic, "元数据检索", "在书库题录元数据范围内检索"),
-        new(SearchMode.FullText, "全库全文检索", "在整个书库的 OCR 全文索引中检索"),
-        new(SearchMode.DocumentFullText, "全书全文检索", "仅在当前文档的 OCR 全文中检索"),
-        new(SearchMode.Settings, "设置", "在设置页面中查找设置项")
+        new(SearchMode.Bibliographic, UiText.Get("MetadataSearch"), UiText.Get("SearchLibraryItemMetadata")),
+        new(SearchMode.FullText, UiText.Get("LibraryWideFullTextSearch"), UiText.Get("SearchTheEntireLibrarySOCRFull")),
+        new(SearchMode.DocumentFullText, UiText.Get("BookFullTextSearch"),
+            UiText.Get("SearchOCRTextInTheCurrentDocument")),
+        new(SearchMode.Settings, UiText.Get("Settings"), UiText.Get("FindSettings"))
     ];
 
     public static IReadOnlyList<SearchModeOption> UnscopedModeOptions { get; } = ModeOptions.Take(2).ToArray();
 
-    /// <summary>Modes selectable for one page-awareness row. Document scope belongs to document
-    /// workspaces and settings scope belongs to the settings workspace.</summary>
     public static IReadOnlyList<SearchModeOption> ModeOptionsFor(WorkspaceTabKind kind)
     {
         return kind switch
@@ -43,9 +35,6 @@ public static class SearchPageAwareness
         };
     }
 
-    /// <summary>Mode applied when the persisted map has no entry for the kind: the library grid
-    /// searches metadata, document-centric workspaces search the open book, the settings workspace
-    /// searches settings, and every other surface searches the whole-library full-text index.</summary>
     public static SearchMode DefaultMode(WorkspaceTabKind kind)
     {
         return kind switch
@@ -121,23 +110,22 @@ public static class SearchPageAwareness
         }
     }
 
-    /// <summary>Display label for a workspace tab kind in the 搜索框页面感知 panel.</summary>
     public static string GetKindLabel(WorkspaceTabKind kind)
     {
         return kind switch
         {
-            WorkspaceTabKind.Library => "书库",
-            WorkspaceTabKind.PdfWorkspace => "PDF 工作台",
-            WorkspaceTabKind.Settings => "设置",
-            WorkspaceTabKind.SyncCenter => "同步中心",
-            WorkspaceTabKind.SearchResults => "全文搜索结果",
-            WorkspaceTabKind.OcrQueue => "任务队列",
-            WorkspaceTabKind.ItemEditor => "题录编辑器",
-            WorkspaceTabKind.About => "关于",
-            WorkspaceTabKind.Changelog => "更新日志",
-            WorkspaceTabKind.Agent => "Agent 集成",
-            WorkspaceTabKind.PluginView => "插件视图",
-            WorkspaceTabKind.ExtensionManager => "插件与扩展管理",
+            WorkspaceTabKind.Library => UiText.Get("Library"),
+            WorkspaceTabKind.PdfWorkspace => UiText.Get("PDFWorkspace"),
+            WorkspaceTabKind.Settings => UiText.Get("Settings"),
+            WorkspaceTabKind.SyncCenter => UiText.Get("SyncCenter"),
+            WorkspaceTabKind.SearchResults => UiText.Get("FullTextResults"),
+            WorkspaceTabKind.OcrQueue => UiText.Get("TaskQueue"),
+            WorkspaceTabKind.ItemEditor => UiText.Get("ItemEditorTitle"),
+            WorkspaceTabKind.About => UiText.Get("About"),
+            WorkspaceTabKind.Changelog => UiText.Get("Changelog"),
+            WorkspaceTabKind.Agent => UiText.Get("AgentIntegration"),
+            WorkspaceTabKind.PluginView => UiText.Get("PluginView"),
+            WorkspaceTabKind.ExtensionManager => UiText.Get("ManagePluginsAndExtensions"),
             _ => kind.ToString()
         };
     }

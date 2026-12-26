@@ -5,11 +5,6 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// Workspace-tab container for one plugin web view (placement "tab"). Loads the session HTML
-/// once on first activation and releases it when the tab closes; the visual
-/// <see cref="Controls.PluginWebViewHost"/> owns the actual NativeWebView lifetime.
-/// </summary>
 public sealed class PluginViewViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -29,7 +24,6 @@ public sealed class PluginViewViewModel : ViewModelBase
     public PluginViewSession Session { get; }
     [ExcludeFromDerivedGeneration] public string Title => Session.Title;
 
-    /// <summary>Idempotent first load, triggered by the page on attach/activation.</summary>
     internal async Task EnsureLoadedAsync()
     {
         if (Interlocked.Exchange(ref _loadStarted, 1) != 0)
@@ -42,7 +36,7 @@ public sealed class PluginViewViewModel : ViewModelBase
             IDevicePluginViews plugins = await _main.DevicePluginViewsAsync();
             if (await Session.LoadAsync(plugins))
             {
-                _main.Report($"已打开插件视图：{Title}");
+                _main.Report(UiText.Format("OpenedPluginView", Title));
             }
             else if (Session.ErrorText is { } error)
             {
@@ -51,22 +45,19 @@ public sealed class PluginViewViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
-            // Library shutdown/switch canceled the load; the tab surfaces the session state.
         }
         catch (Exception exception)
         {
-            _main.ReportError($"插件视图加载失败：{exception.Message}");
+            _main.ReportError(UiText.Format("PluginViewFailedToLoad", exception.Message));
         }
     }
 
-    /// <summary>Drops the session when the owning tab is closed (webview is released by the page).</summary>
     internal void OnClosed()
     {
         Session.Release();
     }
 }
 
-// Adapt the current host services at the existing UI composition boundary.
 public sealed partial class MainWindowViewModel
 {
     internal static IDeviceVirtualAddressParser GetDeviceVirtualAddressParser()

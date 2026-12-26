@@ -7,22 +7,12 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// One live plugin web-view session: the declared view, the permission-gated HTML payload
-/// fetched through <see cref="IDevicePluginViews.FetchAsync"/>, the load/error surface for the
-/// hosting container, and the host-provided page context (<see cref="PageUri"/> — non-null
-/// only for pdf-sidebar placements). The session is pure view-model: it never touches
-/// <c>NativeWebView</c>, so headless tests exercise it fully.
-/// </summary>
 public sealed partial class PluginViewSession : ViewModelBase
 {
-    /// <summary>The registry grant verb required before any view content is fetched.</summary>
     public const string RequiredVerb = "view";
 
-    /// <summary>Hard cap on a single plugin-request message body, in UTF-16 chars.</summary>
     internal const int MaxRequestBodyChars = 12 * 1024 * 1024;
 
-    /// <summary>Cap on concurrently in-flight plugin fetch/send bridge calls.</summary>
     internal const int MaxPendingRequests = 16;
 
     private int _loadGeneration;
@@ -40,20 +30,8 @@ public sealed partial class PluginViewSession : ViewModelBase
         View = view;
     }
 
-    /// <summary>
-    /// Host-injected managed-files surface for the <c>files</c> bridge operation: resolves the
-    /// session plugin's declared managed files and their local presence without any download.
-    /// Null means the host offers no managed-file capability; the operation then replies
-    /// "unsupported". Set once by the owning <see cref="MainWindowViewModel"/> before load.
-    /// </summary>
     internal Func<string, CancellationToken, Task<Result<PluginManagedFilesView>>>? ManagedFileStatusAsync { get; set; }
 
-    /// <summary>
-    /// Host-injected <c>files/ensure</c> authority: the callback itself shows the host
-    /// confirmation and runs the managed download under modal progress/cancellation, so a
-    /// document request can never trigger an unconfirmed download. Null means no ensure
-    /// capability; the operation then replies "unsupported".
-    /// </summary>
     internal Func<string, CancellationToken, Task<Result<PluginManagedFilesView>>>? ConfirmManagedFilesAsync
     {
         get;
@@ -64,31 +42,14 @@ public sealed partial class PluginViewSession : ViewModelBase
     public DevicePluginViewInfo View { get; }
     [ExcludeFromDerivedGeneration] public string Title => View.Title;
 
-    /// <summary>True while the view HTML fetch is in flight.</summary>
-    [ObservableProperty]
-    public partial bool IsLoading { get; private set; }
+    [ObservableProperty] public partial bool IsLoading { get; private set; }
 
-    /// <summary>The fetched view HTML; null until the first successful load.</summary>
-    [ObservableProperty]
-    public partial string? Html { get; private set; }
+    [ObservableProperty] public partial string? Html { get; private set; }
 
-    /// <summary>User-facing load failure text (permission denied, fetch error); null on success.</summary>
-    [ObservableProperty]
-    public partial string? ErrorText { get; private set; }
+    [ObservableProperty] public partial string? ErrorText { get; private set; }
 
-    /// <summary>
-    /// Canonical URI of the PDF workspace page this view's context should track, or null for
-    /// tab/window placements. Written by the owning workspace on page/revision changes.
-    /// </summary>
-    [ObservableProperty]
-    public partial string? PageUri { get; internal set; }
+    [ObservableProperty] public partial string? PageUri { get; internal set; }
 
-    /// <summary>
-    /// Permission gate + content fetch. Rejects when the device registry does not grant the
-    /// "view" verb, then fetches <see cref="DevicePluginViewInfo.SourcePath"/> from the plugin.
-    /// A superseding call or <see cref="Release"/> discards the in-flight result so a stale
-    /// load can never repopulate a closed/reused session.
-    /// </summary>
     public async Task<bool> LoadAsync(IDevicePluginViews plugins,
         CancellationToken cancellationToken = default)
     {
@@ -101,7 +62,7 @@ public sealed partial class PluginViewSession : ViewModelBase
         {
             if (!plugins.AllowsVerb(PluginId, RequiredVerb))
             {
-                ErrorText = "插件视图权限未授予（view）。";
+                ErrorText = UiText.Get("PluginViewPermissionMissing");
                 return false;
             }
 
@@ -114,7 +75,7 @@ public sealed partial class PluginViewSession : ViewModelBase
 
             if (result.IsFailure)
             {
-                ErrorText = $"插件视图加载失败：{result.ErrorCode} {result.ErrorMessage}";
+                ErrorText = UiText.Format("PluginViewLoadFailed", result.ErrorCode, result.ErrorMessage);
                 return false;
             }
 
@@ -137,24 +98,12 @@ public sealed partial class PluginViewSession : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// Host-side failure surface for errors that occur outside <see cref="LoadAsync"/> —
-    /// e.g. the native web view could not be materialized (missing runtime, denied data
-    /// folder). Reporting here keeps the failure visible in the hosting container instead
-    /// of crashing the process.
-    /// </summary>
     internal void ReportError(string message)
     {
         IsLoading = false;
         ErrorText = message;
     }
 
-    /// <summary>
-    /// Handles one <c>patchouli:plugin-request</c> message from the view document: a
-    /// permission-gated fetch/send call scoped strictly to this session's own plugin.
-    /// Returns the serialized reply JSON to dispatch back into the document, or null when
-    /// the message is not a plugin request and belongs to another channel.
-    /// </summary>
     public async Task<string?> HandleRequestAsync(string body, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -201,8 +150,6 @@ public sealed partial class PluginViewSession : ViewModelBase
                     "Request 'operation' must be \"fetch\", \"send\" or \"files\".");
             }
 
-            // 'path' belongs to the fetch/send contract only; the files operation addresses
-            // the plugin's whole managed-file set, so its requests carry no path.
             string? path = null;
             if (operation is "fetch" or "send" &&
                 (!TryReadString(root, "path", out path) || !IsValidPluginPath(path)))
@@ -259,8 +206,6 @@ public sealed partial class PluginViewSession : ViewModelBase
                     "Request 'action' for the files operation must be \"status\" or \"ensure\".");
             }
 
-            // The scoped plugin id is always this session's own; a request can never name
-            // another plugin, and every call re-checks the registry grants.
             IDevicePluginViews? plugins = Volatile.Read(ref _plugins);
             if (!_live || plugins is null)
             {
@@ -274,11 +219,6 @@ public sealed partial class PluginViewSession : ViewModelBase
                     "The 'view' grant for this plugin is not allowed.");
             }
 
-            // Fetch/send require the matching registry verb. The files operation is a host
-            // capability rather than a declared verb: "view" plus an injected managed-files
-            // callback is the gate, and the callback itself rejects plugins that declare no
-            // managed files. A dedicated registry verb can be added later without loosening
-            // this floor.
             if (operation != "files" && !plugins.AllowsVerb(PluginId, operation!))
             {
                 return WriteErrorReply(id, "permission_denied",
@@ -356,8 +296,6 @@ public sealed partial class PluginViewSession : ViewModelBase
         }
     }
 
-    /// <summary>Plugin-relative paths only: no schemes, OS paths, backslashes, NUL or
-    /// dot/dotdot components; the root "" stays valid.</summary>
     internal static bool IsValidPluginPath(string path)
     {
         if (path.Length == 0)
@@ -387,14 +325,6 @@ public sealed partial class PluginViewSession : ViewModelBase
         return true;
     }
 
-    /// <summary>
-    /// The <c>files</c> bridge operation: <c>status</c> resolves the session plugin's declared
-    /// managed files (no download); <c>ensure</c> hands the request to the host-confirming
-    /// <see cref="ConfirmManagedFilesAsync"/> callback — the document's request is the user
-    /// intent, the callback's own dialog is the host authority, and no code path reaches a
-    /// download without it. Replies carry only sanitized file metadata (declared relative
-    /// path, state, size, digest, version) — never a local path and never the download URL.
-    /// </summary>
     private async Task<string> HandleFilesRequestAsync(string id, string action,
         CancellationToken cancellationToken)
     {
@@ -521,11 +451,6 @@ public sealed partial class PluginViewSession : ViewModelBase
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    /// <summary>
-    /// Detaches the session from its container: cancels the in-flight fetch and every
-    /// in-flight plugin request, and drops the loaded HTML and page context so a released
-    /// view can never be repopulated by a late response.
-    /// </summary>
     public void Release()
     {
         _loadGeneration++;

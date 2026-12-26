@@ -136,8 +136,8 @@ public sealed partial class FileDocumentViewModel : ViewModelBase
             }
 
             Output = resolved.Value.WasExecuted
-                ? $"冲突已按 {resolved.Value.Descriptor.SelectedAction} 处理。"
-                : "冲突保持未解决。";
+                ? UiText.Format("ConflictResolvedUsing", resolved.Value.Descriptor.SelectedAction)
+                : UiText.Get("ConflictLeftUnresolved");
             return;
         }
 

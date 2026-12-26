@@ -13,21 +13,6 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.Controls;
 
-/// <summary>
-/// Lazily-hosted <see cref="NativeWebView"/> for plugin-declared HTML views. The native web view
-/// is only created while the host is attached and effectively visible with a session bound, and
-/// it is released again when the host hides, detaches or <see cref="Release"/> is called — so a
-/// closed tab/window/sidebar never keeps a live web view, and headless tests never construct
-/// one (they exercise the view-model layer instead).
-///
-/// Security surface: only about: and data: navigations happen in place (the document is loaded
-/// via NavigateToString); http(s) targets open in the system browser; every other scheme is
-/// blocked. Dev tools are disabled and a strict CSP meta tag is injected into the document
-/// head. Host capabilities exposed to content are exactly two message types:
-/// patchouli:request-context (answered with a theme/palette/page snapshot) and
-/// patchouli:plugin-request (permission-gated fetch/send on the session's own plugin only,
-/// re-checking registry grants per call). No tokens or host objects cross the bridge.
-/// </summary>
 public sealed class PluginWebViewHost : ContentControl
 {
     public static readonly StyledProperty<PluginViewSession?> SessionProperty =
@@ -46,20 +31,14 @@ public sealed class PluginWebViewHost : ContentControl
         set => SetValue(SessionProperty, value);
     }
 
-    /// <summary>Test seam: the native web view factory. Headless tests never create one.</summary>
     internal Func<NativeWebView>? WebViewFactory { get; set; }
 
-    /// <summary>Test seam: external-URI launch. Defaults to the top-level platform launcher.</summary>
     internal Func<Uri, Task>? ExternalLauncher { get; set; }
 
-    /// <summary>Test seam: web-view engine availability probe. Defaults to the platform check.</summary>
     internal Func<bool>? RuntimeAvailabilityProbe { get; set; }
 
-    /// <summary>Test-visible state: whether the native web view is currently materialized.</summary>
     internal bool HasLiveWebView => _webView is not null;
 
-    /// <summary>Releases the native web view and every subscription. Idempotent; the host can be
-    /// re-enabled later by binding a session while visible.</summary>
     public void Release()
     {
         ReleaseWebView();
@@ -87,11 +66,6 @@ public sealed class PluginWebViewHost : ContentControl
         }
     }
 
-    /// <summary>
-    /// Effective visibility is what matters (a retained tab page or an inactive sidebar surface
-    /// is hidden via an ancestor's IsVisible, not detached), but Avalonia exposes no public
-    /// notification for it — so while attached we watch every visual ancestor's IsVisible.
-    /// </summary>
     private void ObserveAncestors()
     {
         UnobserveAncestors();
@@ -128,7 +102,6 @@ public sealed class PluginWebViewHost : ContentControl
         }
         else
         {
-            // Never keep a live web view running under an invisible container.
             ReleaseWebView();
         }
     }
@@ -213,11 +186,9 @@ public sealed class PluginWebViewHost : ContentControl
             return;
         }
 
-        // A missing web engine or an environment-creation failure would escape through the
-        // dispatcher and take down the process, so guard what can be guarded up front.
         if (!(RuntimeAvailabilityProbe ?? DetectWebViewRuntimeAvailability)())
         {
-            _session.ReportError("未检测到 WebView2 运行时，插件视图无法加载。");
+            _session.ReportError(UiText.Get("WebView2RuntimeMissingCannotLoadPluginView"));
             return;
         }
 
@@ -229,7 +200,7 @@ public sealed class PluginWebViewHost : ContentControl
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, nameof(PluginWebViewHost), "create-webview");
-            _session.ReportError("插件视图初始化失败。");
+            _session.ReportError(UiText.Get("PluginViewInitializationFailed"));
             return;
         }
 
@@ -300,10 +271,6 @@ public sealed class PluginWebViewHost : ContentControl
         e.EnableDevTools = false;
         if (e is WindowsWebView2EnvironmentRequestedEventArgs webView2)
         {
-            // WebView2 defaults its user-data folder next to the executable, which is not
-            // writable for installed builds (Program Files) nor accessible to the
-            // medium-integrity browser processes under elevated launches — both surface
-            // as E_ACCESSDENIED that crashes the process. Pin it under the app data dir.
             webView2.UserDataFolder = ResolveWebViewUserDataFolder();
         }
     }
@@ -327,11 +294,9 @@ public sealed class PluginWebViewHost : ContentControl
     {
         if (!OperatingSystem.IsWindows())
         {
-            // Non-Windows adapters resolve their own engine; availability is their concern.
             return true;
         }
 
-        // Evergreen WebView2 runtime client registration (documented detection point).
         const string client = @"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
         return HasClientVersion(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\" + client)
                || HasClientVersion(Registry.LocalMachine, @"SOFTWARE\" + client)
@@ -362,7 +327,6 @@ public sealed class PluginWebViewHost : ContentControl
             return;
         }
 
-        // In-place navigation is limited to the loaded document itself.
         if (request.Scheme is "about" or "data")
         {
             return;
@@ -394,9 +358,6 @@ public sealed class PluginWebViewHost : ContentControl
 
     private void OnWebMessageReceived(object? sender, WebMessageReceivedEventArgs e)
     {
-        // Context re-push requests are answered synchronously; everything else is a candidate
-        // plugin-request bridged asynchronously — replies are dropped unless this exact
-        // webview/session/document generation is still live when they arrive.
         if (PluginViewContextScript.IsContextRequestMessage(e.Body))
         {
             PushContext();

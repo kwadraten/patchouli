@@ -17,11 +17,6 @@ using TagEditorCommand = CommunityToolkit.Mvvm.Input.RelayCommand;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// A read-only projection of <see cref="ItemMetadata"/> into collapsible inspector groups.
-/// The view model formats fields for display and exposes lightweight tag editing that routes
-/// writes through <see cref="IItemTagService"/>.
-/// </summary>
 public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDisposable
 {
     private static readonly TimeSpan LoadRequestThrottle = TimeSpan.Zero;
@@ -83,11 +78,8 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
     public ObservableCollection<InspectorGroupViewModel> Groups { get; }
     public ObservableCollection<InspectorTagViewModel> Tags { get; }
 
-    /// <summary>The collections holding the currently loaded item, ordered by collection name.</summary>
     public ObservableCollection<InspectorCollectionViewModel> Collections { get; }
 
-    /// <summary>Display-ordered inspector cards: 基本信息, the tags section, the collections section,
-    /// then the remaining field groups.</summary>
     public ObservableCollection<object> Sections { get; }
 
     internal InspectorTagsSectionViewModel TagsSection { get; }
@@ -191,12 +183,6 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             .ToArray();
     }
 
-    /// <summary>
-    /// Loads the inspector for the given item. Passing <see langword="null"/> clears the inspector.
-    /// Requests are coalesced latest-wins: a newer request supersedes an in-flight load so a slow
-    /// fetch that completes after a newer selection cannot repopulate the inspector with stale
-    /// content. Superseded requests complete immediately; cancellation never surfaces as an error.
-    /// </summary>
     public Task LoadAsync(ItemId? itemId)
     {
         return LoadAsync(itemId, CancellationToken.None);
@@ -210,15 +196,11 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             return Task.CompletedTask;
         }
 
-        // Completing the previous completion hands its caller a finished task while only the
-        // newest request drives the actual projection.
         _latestLoadCompletion?.TrySetResult();
         _latestLoadCompletion =
             new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _latestLoadId = itemId;
         _loadRequests.OnNext(Unit.Default);
-        // This is a publication/coalescing signal, not the database task. Cancelling
-        // a caller's wait is safe: DisposeAsync still drains the actual load lifetime.
         return _latestLoadCompletion.Task.WaitAsync(cancellationToken);
     }
 
@@ -251,8 +233,6 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
         try
         {
-            // Microsoft.Data.Sqlite executes synchronously under the async facade; keep the
-            // reads off the UI thread so selection changes do not stall the library page.
             IItemService itemService = await Task.Run(_itemServiceFactory, cancellationToken);
             Result<ItemMetadata> result =
                 await Task.Run(() => itemService.GetItemAsync(itemId.Value), cancellationToken);
@@ -288,7 +268,6 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // A newer load superseded this one; leave the current state unchanged.
         }
     }
 
@@ -298,7 +277,6 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
         if (disposing)
         {
             _loadLifetime.Dispose();
-            // Release any caller still awaiting an in-flight load.
             _latestLoadCompletion?.TrySetResult();
         }
 
@@ -405,55 +383,61 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
         Groups.Clear();
 
-        InspectorGroupViewModel basic = new("基本信息");
-        basic.Fields.Add(Field("条目类型", CslItemTypeDisplayNames.For(metadata.ItemType)));
-        AddIfPresent(basic.Fields, "标题", metadata.Title);
-        AddIfPresent(basic.Fields, "作者", FormatCreators(metadata.Creators));
-        AddIfPresent(basic.Fields, "出版时间", ItemDateText.Format(
+        InspectorGroupViewModel basic = new(UiText.Get("BasicInformation"));
+        basic.Fields.Add(Field(UiText.Get("EntryType"), BibliographyText.ItemType(metadata.ItemType)));
+        AddIfPresent(basic.Fields, UiText.Get("Title"), metadata.Title);
+        AddIfPresent(basic.Fields, UiText.Get("Author"), FormatCreators(metadata.Creators));
+        AddIfPresent(basic.Fields, UiText.Get("DatePublished"), ItemDateText.Format(
             metadata.Dates.FirstOrDefault(date => date.Role == ItemDateRoles.Issued), metadata.Date));
-        AddIfPresent(basic.Fields, "语言", metadata.Language);
-        AddIfPresent(basic.Fields, "状态", metadata.Status);
-        AddIfPresent(basic.Fields, LabelFor(fieldLabels, "container-title", "期刊/出处"), metadata.PublicationTitle);
-        AddIfPresent(basic.Fields, LabelFor(fieldLabels, "publisher", "出版社/机构"), metadata.Publisher);
-        AddIfPresent(basic.Fields, "会议名", metadata.CollectionTitle);
-        AddIfPresent(basic.Fields, "版本", metadata.Edition);
-        AddIfPresent(basic.Fields, "卷", metadata.Volume);
-        AddIfPresent(basic.Fields, "期", metadata.Issue);
-        AddIfPresent(basic.Fields, "页码", metadata.Pages);
+        AddIfPresent(basic.Fields, UiText.Get("Language"), metadata.Language);
+        AddIfPresent(basic.Fields, UiText.Get("Status"), metadata.Status);
+        AddIfPresent(basic.Fields, LabelFor(fieldLabels, "container-title", UiText.Get("PublicationSource")),
+            metadata.PublicationTitle);
+        AddIfPresent(basic.Fields, LabelFor(fieldLabels, "publisher", UiText.Get("PublisherInstitution")),
+            metadata.Publisher);
+        AddIfPresent(basic.Fields, UiText.Get("Conference"), metadata.CollectionTitle);
+        AddIfPresent(basic.Fields, UiText.Get("Version"), metadata.Edition);
+        AddIfPresent(basic.Fields, UiText.Get("Volume"), metadata.Volume);
+        AddIfPresent(basic.Fields, UiText.Get("IssueNumberShort"), metadata.Issue);
+        AddIfPresent(basic.Fields, UiText.Get("PageRange"), metadata.Pages);
         if (metadata.ItemType is not "manuscript" and not "collection")
         {
-            AddIfPresent(basic.Fields, "出版地", metadata.Place);
+            AddIfPresent(basic.Fields, UiText.Get("PlaceOfPublication"), metadata.Place);
         }
 
         Dictionary<string, string> customFields = ParseCustomFields(metadata.CustomFieldsJson);
         if (customFields.TryGetValue("archive", out string? archive))
         {
-            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive", "档案馆"), archive);
+            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive", UiText.Get("Archive")), archive);
         }
 
         if (customFields.TryGetValue("archive_location", out string? archiveLoc))
         {
-            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive_location", "馆藏位置"), archiveLoc);
+            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive_location", UiText.Get("HoldingLocation")),
+                archiveLoc);
         }
 
         if (customFields.TryGetValue("archive-place", out string? archivePlace))
         {
-            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive-place", "档案所在地"), archivePlace);
+            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive-place", UiText.Get("ArchiveLocationLabel")),
+                archivePlace);
         }
 
         if (customFields.TryGetValue("archive_collection", out string? archiveCol))
         {
-            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive_collection", "档案集合"), archiveCol);
+            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "archive_collection", UiText.Get("ArchiveCollection")),
+                archiveCol);
         }
 
         if (customFields.TryGetValue("event-title", out string? eventTitle))
         {
-            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "event-title", "会议名称"), eventTitle);
+            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "event-title", UiText.Get("ConferenceName")), eventTitle);
         }
 
         if (customFields.TryGetValue("event-place", out string? eventPlace))
         {
-            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "event-place", "会议地点"), eventPlace);
+            AddIfPresent(basic.Fields, LabelFor(fieldLabels, "event-place", UiText.Get("ConferenceLocation")),
+                eventPlace);
         }
 
         if (basic.Fields.Count > 0)
@@ -463,7 +447,7 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
         if (metadata.Identifiers.Count > 0)
         {
-            InspectorGroupViewModel identifiers = new("标识符");
+            InspectorGroupViewModel identifiers = new(UiText.Get("Identifiers"));
             foreach (ItemIdentifier identifier in metadata.Identifiers.OrderBy(static i => i.Scheme,
                          StringComparer.Ordinal))
             {
@@ -472,10 +456,10 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
                         StringComparison.OrdinalIgnoreCase))
                 {
                     schemeLabel = fieldLabels.TryGetValue("call-number", out string? customCallNum)
-                        ? customCallNum
+                        ? BibliographyText.Field(customCallNum)
                         : metadata.ItemType is "manuscript" or "collection"
-                            ? "档案号"
-                            : "索书号";
+                            ? UiText.Get("ArchiveNumber")
+                            : UiText.Get("CallNumber");
                 }
                 else if (string.Equals(identifier.Scheme, BuiltInIdentifierSchemes.ArXiv,
                              StringComparison.OrdinalIgnoreCase))
@@ -493,7 +477,7 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             Groups.Add(identifiers);
         }
 
-        InspectorGroupViewModel extended = new("扩展信息");
+        InspectorGroupViewModel extended = new(UiText.Get("AdditionalInformation"));
         HashSet<string> basicCustomKeys = new(StringComparer.Ordinal)
         {
             "archive", "archive_location", "archive-place", "archive_collection", "event-title", "event-place"
@@ -507,8 +491,8 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
             ExtraCslVariableOption? option = ExtraCslVariableCatalog.Find(key);
             string label = fieldLabels.TryGetValue(key, out string? customLabel)
-                ? customLabel
-                : option?.Label ?? (key == "original_biblatex_entry_type" ? "原始 BibLaTeX 类型" : key);
+                ? BibliographyText.Field(customLabel)
+                : option?.Label ?? (key == "original_biblatex_entry_type" ? UiText.Get("OriginalBibLaTeXType") : key);
             bool wrap = option?.IsMultiline ?? false;
             AddIfPresent(extended.Fields, label, value, wrap);
         }
@@ -518,16 +502,16 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
             Groups.Add(extended);
         }
 
-        InspectorGroupViewModel other = new("其他");
-        AddIfPresent(other.Fields, "副标题", metadata.Subtitle);
-        AddIfPresent(other.Fields, "短标题", metadata.TitleShort);
-        AddIfPresent(other.Fields, "体裁", metadata.Genre);
-        AddIfPresent(other.Fields, "编号", metadata.Number);
-        AddIfPresent(other.Fields, "章节号", metadata.ChapterNumber);
-        AddIfPresent(other.Fields, "版本号", metadata.Version);
-        AddIfPresent(other.Fields, "引文键", metadata.CitationKey);
-        AddIfPresent(other.Fields, "附注", metadata.Note, true);
-        AddIfPresent(other.Fields, "摘要", metadata.Abstract, true);
+        InspectorGroupViewModel other = new(UiText.Get("Other"));
+        AddIfPresent(other.Fields, UiText.Get("Subtitle"), metadata.Subtitle);
+        AddIfPresent(other.Fields, UiText.Get("ShortTitle"), metadata.TitleShort);
+        AddIfPresent(other.Fields, UiText.Get("Genre"), metadata.Genre);
+        AddIfPresent(other.Fields, UiText.Get("Number"), metadata.Number);
+        AddIfPresent(other.Fields, UiText.Get("ChapterNumber"), metadata.ChapterNumber);
+        AddIfPresent(other.Fields, UiText.Get("VersionNumber"), metadata.Version);
+        AddIfPresent(other.Fields, UiText.Get("CitationKey"), metadata.CitationKey);
+        AddIfPresent(other.Fields, UiText.Get("Note"), metadata.Note, true);
+        AddIfPresent(other.Fields, UiText.Get("Abstract"), metadata.Abstract, true);
         if (other.Fields.Count > 0)
         {
             Groups.Add(other);
@@ -535,8 +519,6 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
         Raise(nameof(Groups));
 
-        // Card order in the view: 基本信息 first, then the tags and collections sections, then
-        // the remaining groups.
         Sections.Clear();
         if (Groups.Count > 0)
         {
@@ -555,7 +537,7 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
 
     private static string LabelFor(IReadOnlyDictionary<string, string> fieldLabels, string fieldKey, string fallback)
     {
-        return fieldLabels.TryGetValue(fieldKey, out string? label) ? label : fallback;
+        return fieldLabels.TryGetValue(fieldKey, out string? label) ? BibliographyText.Field(label) : fallback;
     }
 
     private static readonly IReadOnlyDictionary<string, string> EmptyFieldLabels =
@@ -652,10 +634,6 @@ public sealed partial class ItemInspectorViewModel : ViewModelBase, IAsyncDispos
     }
 }
 
-/// <summary>
-/// The tags card in the inspector's section flow; exposes the parent's tag state to its data template
-/// and forwards the parent's change notifications for the bound properties.
-/// </summary>
 public sealed class InspectorTagsSectionViewModel : ViewModelBase
 {
     private readonly ItemInspectorViewModel _parent;
@@ -663,7 +641,6 @@ public sealed class InspectorTagsSectionViewModel : ViewModelBase
     public InspectorTagsSectionViewModel(ItemInspectorViewModel parent)
     {
         _parent = parent;
-        // Forwarding subscriptions are owned by this section and cleaned up when it is disposed.
         IObservable<EventPattern<PropertyChangedEventArgs>> parentPropertyChanged = Observable
             .FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                 handler => _parent.PropertyChanged += handler,
@@ -679,7 +656,7 @@ public sealed class InspectorTagsSectionViewModel : ViewModelBase
             .Subscribe(_ => Raise(nameof(HasNoTags))));
     }
 
-    public string Title => "标签";
+    public string Title => UiText.Get("Tags");
     public ObservableCollection<InspectorTagViewModel> Tags => _parent.Tags;
     public bool HasNoTags => Tags.Count == 0;
 
@@ -694,10 +671,6 @@ public sealed class InspectorTagsSectionViewModel : ViewModelBase
     public TagEditorCommand ToggleTagEditorCommand => _parent.ToggleTagEditorCommand;
 }
 
-/// <summary>
-/// The collections card in the inspector's section flow; exposes the parent's collection state to
-/// its data template and forwards the parent's change notifications for the bound properties.
-/// </summary>
 public sealed class InspectorCollectionsSectionViewModel : ViewModelBase
 {
     private readonly ItemInspectorViewModel _parent;
@@ -705,7 +678,6 @@ public sealed class InspectorCollectionsSectionViewModel : ViewModelBase
     public InspectorCollectionsSectionViewModel(ItemInspectorViewModel parent)
     {
         _parent = parent;
-        // Forwarding subscription is owned by this section and cleaned up when it is disposed.
         Register(Observable
             .FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 handler => _parent.Collections.CollectionChanged += handler,
@@ -713,14 +685,11 @@ public sealed class InspectorCollectionsSectionViewModel : ViewModelBase
             .Subscribe(_ => Raise(nameof(HasNoCollections))));
     }
 
-    public string Title => "集合";
+    public string Title => UiText.Get("Collections");
     public ObservableCollection<InspectorCollectionViewModel> Collections => _parent.Collections;
     public bool HasNoCollections => Collections.Count == 0;
 }
 
-/// <summary>
-/// A single editable tag chip shown in the item inspector.
-/// </summary>
 public sealed class InspectorTagViewModel : ViewModelBase
 {
     public InspectorTagViewModel(string name, Func<InspectorTagViewModel, Task>? remove)
@@ -733,9 +702,6 @@ public sealed class InspectorTagViewModel : ViewModelBase
     public AsyncCommand RemoveCommand { get; }
 }
 
-/// <summary>
-/// A single read-only collection chip shown in the item inspector.
-/// </summary>
 public sealed class InspectorCollectionViewModel : ViewModelBase
 {
     public InspectorCollectionViewModel(string name)
@@ -746,9 +712,6 @@ public sealed class InspectorCollectionViewModel : ViewModelBase
     public string Name { get; }
 }
 
-/// <summary>
-/// A collapsible group of inspector fields.
-/// </summary>
 public sealed class InspectorGroupViewModel : ViewModelBase
 {
     public InspectorGroupViewModel(string title)
@@ -761,9 +724,6 @@ public sealed class InspectorGroupViewModel : ViewModelBase
     public ObservableCollection<InspectorFieldViewModel> Fields { get; }
 }
 
-/// <summary>
-/// A single label/value pair in the item inspector.
-/// </summary>
 public sealed class InspectorFieldViewModel : ViewModelBase
 {
     public InspectorFieldViewModel(string label, string value, bool wrapText)

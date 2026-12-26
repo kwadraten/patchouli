@@ -12,7 +12,6 @@ public interface IProtocolRegistrationService
     void SetRegistered(bool registered);
 }
 
-/// <summary>Device-local, current-user Windows URL registration, shared with the installer.</summary>
 internal sealed partial class ProtocolRegistrationService : IProtocolRegistrationService
 {
     internal const string RegistryPath = @"Software\Classes\patchouli";
@@ -37,7 +36,7 @@ internal sealed partial class ProtocolRegistrationService : IProtocolRegistratio
     {
         if (!OperatingSystem.IsWindows())
         {
-            return new ProtocolRegistrationState(false, false, "当前平台暂不支持在应用内注册协议。");
+            return new ProtocolRegistrationState(false, false, UiText.Get("InAppProtocolRegistrationIsUnavailableOn"));
         }
 
         return ReadWindowsState();
@@ -47,7 +46,7 @@ internal sealed partial class ProtocolRegistrationService : IProtocolRegistratio
     {
         if (!OperatingSystem.IsWindows())
         {
-            throw new PlatformNotSupportedException("当前平台暂不支持在应用内注册协议。");
+            throw new PlatformNotSupportedException(UiText.Get("InAppProtocolRegistrationIsUnavailableOn"));
         }
 
         SetWindowsRegistration(registered);
@@ -62,14 +61,17 @@ internal sealed partial class ProtocolRegistrationService : IProtocolRegistratio
                           key.GetValue("URL Protocol") is string &&
                           command?.GetValue(null) as string == BuildCommand(_executablePath);
         return new ProtocolRegistrationState(true, registered,
-            registered ? "已为当前用户注册 patchouli:// 链接。" : "尚未为当前应用注册 patchouli:// 链接。");
+            registered
+                ? UiText.Get("RegisteredPatchouliLinksForTheCurrentUser")
+                : UiText.Get("ThisAppHasNoPatchouliRegistrationYet"));
     }
 
     internal static string BuildCommand(string executablePath)
     {
         if (executablePath.Contains('"'))
         {
-            throw new ArgumentException("可执行文件路径不能含引号。", nameof(executablePath));
+            throw new ArgumentException(UiText.Get("ExecutablePathsCannotContainQuotationMarks"),
+                nameof(executablePath));
         }
 
         return $"\"{executablePath}\" --open-uri \"%1\"";
@@ -82,7 +84,7 @@ internal sealed partial class ProtocolRegistrationService : IProtocolRegistratio
         {
             if (existing is not null && existing.GetValue(OwnerValue) as string != Owner)
             {
-                throw new InvalidOperationException("patchouli 协议已由其他程序注册，请先在系统设置中更改关联。");
+                throw new InvalidOperationException(UiText.Get("AnotherAppOwnsThePatchouliProtocolChange"));
             }
         }
 
@@ -90,7 +92,7 @@ internal sealed partial class ProtocolRegistrationService : IProtocolRegistratio
         {
             if (!File.Exists(_executablePath))
             {
-                throw new FileNotFoundException("找不到 Patchouli 桌面程序。", _executablePath);
+                throw new FileNotFoundException(UiText.Get("PatchouliDesktopExecutableMissing"), _executablePath);
             }
 
             using RegistryKey key = Registry.CurrentUser.CreateSubKey(_registryPath);

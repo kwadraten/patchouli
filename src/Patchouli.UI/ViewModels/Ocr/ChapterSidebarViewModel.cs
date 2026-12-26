@@ -25,7 +25,6 @@ public sealed record ChapterLogicalTarget(DocumentBoxId? BoxId, string Label)
     }
 }
 
-/// <summary>Independent committed-data editor; never opens an OCR working revision.</summary>
 public sealed partial class ChapterSidebarViewModel : ViewModelBase
 {
     private readonly Func<Task<ChapterSidebarServices>> _services;
@@ -125,7 +124,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
     {
         _targetGeneration++;
         LogicalTargets.Clear();
-        ChapterLogicalTarget physical = new(null, "物理页（不指定逻辑页）");
+        ChapterLogicalTarget physical = new(null, UiText.Get("PhysicalPageNoLogicalPage"));
         LogicalTargets.Add(physical);
         SelectedLogicalTarget = physical;
         if (IsFormOpen)
@@ -161,7 +160,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         }
         else
         {
-            Status = result.ErrorMessage ?? "章节加载失败。";
+            Status = result.ErrorMessage ?? UiText.Get("FailedToLoadChapters");
         }
     }
 
@@ -182,7 +181,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
         if (relatedId is not null && Find(_snapshot.Definition.Chapters, relatedId) is null)
         {
-            Status = "相关章节已被删除，请重新选择。";
+            Status = UiText.Get("ChapterDeletedSelectAgain");
             return;
         }
 
@@ -192,7 +191,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         _insertAfter = asChild ? null : relatedId;
         Title = string.Empty;
         TargetPdfPage = _currentPage().ToString();
-        FormTitle = asChild ? "添加子章节" : "添加章节";
+        FormTitle = asChild ? UiText.Get("AddSubchapter") : UiText.Get("AddChapter");
         IsFormOpen = true;
         HasConflict = false;
         Status = string.Empty;
@@ -222,7 +221,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
         SelectedChapterId = _editingId = id;
         _previewEditing = null;
-        FormTitle = "编辑章节";
+        FormTitle = UiText.Get("EditChapter");
         Title = node.Title;
         TargetPdfPage = node.Target.PdfPage.ToString();
         IsFormOpen = true;
@@ -266,13 +265,14 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         try
         {
             LogicalTargets.Clear();
-            ChapterLogicalTarget physical = new(null, "物理页（不指定逻辑页）");
+            ChapterLogicalTarget physical = new(null, UiText.Get("PhysicalPageNoLogicalPage"));
             LogicalTargets.Add(physical);
             SelectedLogicalTarget = physical;
             ChapterLogicalTarget? original = null;
             if (preferred.HasValue)
             {
-                original = new ChapterLogicalTarget(preferred, "原逻辑页（正在检查已提交版本）");
+                original = new ChapterLogicalTarget(preferred,
+                    UiText.Get("OriginalLogicalPageCheckingCommittedVersion"));
                 LogicalTargets.Add(original);
                 SelectedLogicalTarget = original;
             }
@@ -312,7 +312,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
                     int index = 0;
                     foreach (DocumentBox box in boxes.Value.Where(b => b.BoxType == DocumentBoxType.LogicalPage))
                     {
-                        ChapterLogicalTarget target = new(box.BoxId, $"已提交逻辑页 {++index}");
+                        ChapterLogicalTarget target = new(box.BoxId, UiText.Format("CommittedLogicalPage", ++index));
                         LogicalTargets.Add(target);
                         if (box.BoxId == preferred)
                         {
@@ -333,7 +333,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
                 LogicalTargets.Remove(original);
                 if (unresolved)
                 {
-                    ChapterLogicalTarget stale = new(preferred, "原逻辑页已失效（可保留或改为物理页）");
+                    ChapterLogicalTarget stale = new(preferred, UiText.Get("OriginalLogicalPageInvalidKeepOrSwitch"));
                     LogicalTargets.Add(stale);
                     SelectedLogicalTarget = stale;
                 }
@@ -357,7 +357,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
         if (string.IsNullOrWhiteSpace(Title) || !int.TryParse(TargetPdfPage, out int pdfPage) || pdfPage < 1)
         {
-            Status = "请填写章节标题和有效的 PDF 页码。";
+            Status = UiText.Get("EnterAChapterTitleAndValidPDF");
             return;
         }
 
@@ -373,7 +373,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         IReadOnlyList<ChapterNode> chapters = _snapshot.Definition.Chapters;
         if (_editingId is not null && Find(chapters, _editingId) is null)
         {
-            Status = "此章节已被其他操作删除，输入已保留；请取消后重新添加。";
+            Status = UiText.Get("ChapterDeletedWhileEditing");
             return;
         }
 
@@ -381,7 +381,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
                                    (_insertAfter is not null && (Find(chapters, _insertAfter) is null ||
                                                                  FindParent(chapters, _insertAfter) != _newParent))))
         {
-            Status = "原插入位置已改变，输入已保留；请取消后重新选择添加位置。";
+            Status = UiText.Get("InsertionPointChanged");
             return;
         }
 
@@ -429,7 +429,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         }
 
         _deleteId = id;
-        DeleteMessage = $"删除“{node.Title}”及其 {Count(node.Children)} 个子章节？";
+        DeleteMessage = UiText.Format("DeleteAndItsSubchapters", node.Title, Count(node.Children));
         IsDeletePending = true;
     }
 
@@ -527,7 +527,6 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Drag/drop and keyboard moves share descendant-cycle prevention.</summary>
     public async Task MoveToAsync(string id, string? parent, string? after)
     {
         if (!CanStartOperation || _snapshot is null)
@@ -540,13 +539,13 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
             (parent is not null && Find(node.Children, parent) is not null) ||
             (after is not null && Find(node.Children, after) is not null))
         {
-            Status = "不能将章节移动到自身或其子章节中。";
+            Status = UiText.Get("ChapterMoveWouldCreateCycle");
             return;
         }
 
         if (parent is not null && Find(_snapshot.Definition.Chapters, parent) is null)
         {
-            Status = "目标父章节已被删除，请重新选择。";
+            Status = UiText.Get("ParentChapterDeletedSelectAgain");
             return;
         }
 
@@ -555,7 +554,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
             : Find(_snapshot.Definition.Chapters, parent)!.Children;
         if (after is not null && siblings.All(n => n.ChapterId != after))
         {
-            Status = "目标章节已改变位置，请重新选择。";
+            Status = UiText.Get("TargetChapterMovedSelectAgain");
             return;
         }
 
@@ -615,14 +614,14 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
             if (result.IsFailure)
             {
-                Status = $"保存失败：{result.ErrorMessage}。输入已保留；若映射已更新，请重新加载后核对再保存。";
+                Status = UiText.Format("SaveFailedInputRetainedIfTheMapping", result.ErrorMessage);
                 HasConflict = true;
                 return false;
             }
 
             _snapshot = result.Value;
             HasConflict = false;
-            Status = "章节已保存。";
+            Status = UiText.Get("ChapterSaved");
             await _reload();
             return IsCurrent(id, generation);
         }
@@ -658,13 +657,15 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Status = result.ErrorMessage ?? "重新加载失败。";
+            Status = result.ErrorMessage ?? UiText.Get("ReloadFailed");
             return;
         }
 
         _snapshot = result.Value;
         HasConflict = false;
-        Status = HasPreview ? "映射已重新加载，预览已保留；页面内容变化时请重新扫描。" : "映射已重新加载，输入已保留，请核对后再保存。";
+        Status = HasPreview
+            ? UiText.Get("MappingReloadedPreviewRetainedRescanIfPage")
+            : UiText.Get("MappingReloadedInputRetainedReviewBeforeSaving");
         await _reload();
     }
 
@@ -703,7 +704,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
             {
                 if (IsCurrent(id, generation) && IsScanning)
                 {
-                    Status = $"正在扫描章节：{p.CompletedPages}/{p.TotalPages} 页";
+                    Status = UiText.Format("ScanningChaptersPages", p.CompletedPages, p.TotalPages);
                 }
             });
             Result<ChapterScanResult> result = await Task.Run(() => services.Scanner.ScanAsync(id,
@@ -715,13 +716,13 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
             if (cancellation.IsCancellationRequested)
             {
-                Status = "扫描已取消，已有章节未改变。";
+                Status = UiText.Get("ScanCanceledChaptersUnchanged");
                 return;
             }
 
             if (result.IsFailure)
             {
-                Status = $"扫描失败：{result.ErrorMessage}";
+                Status = UiText.Format("ScanFailed", result.ErrorMessage);
                 return;
             }
 
@@ -751,11 +752,11 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
                     PreviewRows.Add(new ChapterScanRowViewModel(this, node, depth, source?.HeadingLevel ?? depth + 1,
                         !duplicate && !possibleDuplicate,
                         duplicate
-                            ? "已存在：追加时保留人工修改"
+                            ? UiText.Get("ExistingChapterPreserveManualEditsWhenAppending")
                             : ambiguousPriorScan
-                                ? "旧扫描章节无法对应当前结果，疑似重复：默认不选中，请核对。"
+                                ? UiText.Get("UnmatchedScanDuplicateHint")
                                 : possibleDuplicate
-                                    ? "疑似重复：默认不选中，请核对"
+                                    ? UiText.Get("PossibleDuplicateDeselectedForReview")
                                     : string.Empty));
                 }
             }
@@ -768,23 +769,25 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
             RefreshSelectedPreview();
             ReplaceExisting = ConfirmReplacement = false;
             int scannedPages = _scan.PageVersions.Count;
-            Status = $"已扫描 {scannedPages} 页，发现 {PreviewRows.Count} 个标题；{_scan.MissingTextPages.Count} 页缺少文本。" +
+            Status = UiText.Format("ScannedPagesFoundHeadingsPagesWithoutText", scannedPages, PreviewRows.Count,
+                         _scan.MissingTextPages.Count) +
                      (_scan.MissingTextPages.Count > 0
-                         ? $"未扫描页：{string.Join("、", _scan.MissingTextPages)}。"
+                         ? UiText.Format("UnscannedPages",
+                             string.Join(UiText.Get("ListSeparator"), _scan.MissingTextPages))
                          : string.Empty) +
-                     string.Join("；", _scan.Diagnostics.Select(d => d.Message)
+                     string.Join(UiText.Get("ClauseSeparator"), _scan.Diagnostics.Select(d => d.Message)
                          .Concat(PreviewRows.Select(row => row.Diagnostic)
                              .Where(message => !string.IsNullOrWhiteSpace(message))).Distinct());
             if (!HasPreview)
             {
-                Status += "未找到可导入标题，已有目录保持不变。";
+                Status += UiText.Get("NoHeadingsToImportContentsUnchanged");
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             if (IsCurrent(id, generation))
             {
-                Status = "扫描已取消，已有章节未改变。";
+                Status = UiText.Get("ScanCanceledChaptersUnchanged");
             }
         }
         finally
@@ -808,7 +811,7 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         _editingId = null;
         Title = row.Title;
         TargetPdfPage = row.Target.PdfPage.ToString();
-        FormTitle = "修订扫描章节";
+        FormTitle = UiText.Get("EditScannedChapter");
         IsFormOpen = true;
         await LoadLogicalTargetsAsync(row.Target.LogicalPage);
     }
@@ -894,12 +897,11 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
         SelectedPreviewTree.Clear();
         foreach ((ChapterNode node, int depth) in FlattenWithDepth(BuildSelectedPreview(PreviewRows), 0))
         {
-            SelectedPreviewTree.Add(new ChapterPreviewTreeRow(node.Title, $"PDF 第 {node.Target.PdfPage} 页",
+            SelectedPreviewTree.Add(new ChapterPreviewTreeRow(node.Title, UiText.Format("PDFPage", node.Target.PdfPage),
                 new Thickness(depth * 12, 0, 0, 0)));
         }
     }
 
-    /// <summary>Unchecked parents promote selected descendants, without inventing headings.</summary>
     public static IReadOnlyList<ChapterNode> BuildSelectedPreview(IEnumerable<ChapterScanRowViewModel> rows)
     {
         List<(ChapterNode Node, int Depth)> selected = new();
@@ -947,14 +949,14 @@ public sealed partial class ChapterSidebarViewModel : ViewModelBase
 
         if (ReplaceExisting && !ConfirmReplacement)
         {
-            Status = "请确认替换全部章节。";
+            Status = UiText.Get("ConfirmReplacementOfAllChapters");
             return;
         }
 
         IReadOnlyList<ChapterNode> selected = BuildSelectedPreview(PreviewRows);
         if (selected.Count == 0)
         {
-            Status = "请选择至少一个章节，已有目录未改变。";
+            Status = UiText.Get("SelectAtLeastOneChapterContentsUnchanged");
             return;
         }
 
@@ -1130,7 +1132,7 @@ public sealed partial class ChapterScanRowViewModel : ViewModelBase
     public int HeadingLevel { get; }
     public string Diagnostic { get; }
 
-    [ExcludeFromDerivedGeneration] public string SourceText => $"PDF 第 {Target.PdfPage} 页 · H{HeadingLevel}";
+    [ExcludeFromDerivedGeneration] public string SourceText => UiText.Format("PDFPageH", Target.PdfPage, HeadingLevel);
 
     [ExcludeFromDerivedGeneration] public Thickness Indent => new(Math.Min(Depth, 8) * 12, 0, 0, 0);
     [ObservableProperty] public partial string Title { get; set; }

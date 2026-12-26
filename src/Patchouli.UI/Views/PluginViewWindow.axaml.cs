@@ -4,18 +4,12 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.Views;
 
-/// <summary>
-/// Non-modal popup container for a plugin-declared HTML view (placement "window"). The window
-/// only owns the visual host: loading and registry bookkeeping live in
-/// <see cref="MainWindowViewModel"/>; on close the web view and the session are released.
-/// </summary>
 public sealed partial class PluginViewWindow : Window, IPluginViewWindow
 {
-    /// <summary>XAML-loader constructor; runtime instances are created with a session.</summary>
     public PluginViewWindow()
     {
         Session = new PluginViewSession("design-time", new DevicePluginViewInfo(
-            "", "设计预览", "window", "patchouli://plugin/design-time/views/x", "", ""));
+            "", UiText.Get("DesignPreview"), "window", "patchouli://plugin/design-time/views/x", "", ""));
         InitializeComponent();
     }
 

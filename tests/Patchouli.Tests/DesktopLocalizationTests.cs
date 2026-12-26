@@ -1,0 +1,185 @@
+using System;
+using System.Collections;
+using System.Globalization;
+using System.Resources;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
+using FluentAssertions;
+using Patchouli.UI;
+using Patchouli.UI.Controls;
+using Patchouli.UI.Localization;
+using Patchouli.UI.ViewModels;
+using Patchouli.UI.ViewModels.Dialogs;
+using Patchouli.UI.ViewModels.Settings;
+using Patchouli.UI.Views;
+
+namespace Patchouli.Tests;
+
+[Collection("RetainedTabUI")]
+public sealed class DesktopLocalizationTests(AvaloniaSharedSessionFixture headless)
+{
+    [Theory]
+    [InlineData(null, "zh-CN")]
+    [InlineData("de", "zh-CN")]
+    [InlineData("zh-CN", "zh-CN")]
+    [InlineData("en-GB", "en")]
+    [InlineData("EN", "en")]
+    public void Language_is_normalized_when_loading_settings(string? language, string expected)
+    {
+        using TemporaryAppSettingsFile settings = new();
+        string ui = language is null ? "{}" : $$"""{"Language":"{{language}}"}""";
+        File.WriteAllText(settings.Path, $$"""{"Ui":{{ui}}}""");
+        PatchouliAppSettings.Load(settings.Path).Ui.Language.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Display_language_supports_discard_save_and_restart()
+    {
+        using TemporaryAppSettingsFile settings = new();
+        using IDisposable scope = UiCultureScope.Enter("zh-CN");
+        await using MainWindowViewModel main = new(settingsPath: settings.Path);
+        AppearanceSettingsViewModel display = main.Settings.AppearanceSettings;
+        SettingsSearchIndex.Entries.Single(entry => entry.CardAnchorId == "appearance_language")
+            .DisplayPath.Should().Be("显示 › 主题与阅读 › 界面语言");
+        display.SelectedLanguage.Id.Should().Be("zh-CN");
+        UiLanguageOption english = display.AvailableLanguages.Single(option => option.Id == "en");
+        display.SelectedLanguage = english;
+        display.IsDirty.Should().BeTrue();
+        await display.DiscardAsync();
+        display.SelectedLanguage.Id.Should().Be("zh-CN");
+        display.SelectedLanguage = english;
+        await display.SaveAsync();
+        display.IsDirty.Should().BeFalse();
+        UiText.Get("InterfaceLanguage").Should().Be("界面语言");
+        SettingsLoadResult<PatchouliAppSettings> startup = PatchouliAppSettings.LoadWithResult(settings.Path);
+        startup.Settings.Ui.Language.Should().Be("en");
+        await using MainWindowViewModel reopened = new(settingsPath: settings.Path, startupSettings: startup);
+        reopened.Settings.AppearanceSettings.SelectedLanguage.Id.Should().Be("en");
+    }
+
+    [Fact]
+    public async Task English_display_page_binds_the_language_selector()
+    {
+        await headless.Session.Dispatch<bool>(async () =>
+        {
+            using TemporaryAppSettingsFile settings = new();
+            using IDisposable scope = UiCultureScope.Enter("en");
+            await using MainWindowViewModel main = new(settingsPath: settings.Path);
+            await main.OpenSettingsAsync("appearance");
+            main.Settings.ActiveCategory.Title.Should().Be("Display");
+            SettingsSearchIndex.Entries.Single(entry => entry.CardAnchorId == "appearance_language")
+                .DisplayPath.Should().Be("Display › Theme and reading › Interface language");
+            SettingsPage page = new() { DataContext = main.Settings };
+            Window window = new() { Content = page, Width = 1200, Height = 800 };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                SettingsCard card = page.GetVisualDescendants().OfType<SettingsCard>()
+                    .Single(candidate => candidate.AnchorId == "appearance_language");
+                card.Title.Should().Be("Interface language");
+                card.Hint.Should().Contain("Restart");
+                ComboBox selector = card.GetVisualDescendants().OfType<ComboBox>().Single();
+                selector.SelectedIndex = 1;
+                main.Settings.AppearanceSettings.SelectedLanguage.Id.Should().Be("en");
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("Patchouli.UI.Localization.UiText")]
+    [InlineData("Patchouli.Reading.ReadingText")]
+    public void English_satellite_matches_neutral_keys_and_format_arguments(string resource)
+    {
+        ResourceManager manager = new(resource, resource.StartsWith("Patchouli.Reading.", StringComparison.Ordinal)
+            ? typeof(Reading.ReadingView).Assembly
+            : typeof(UiText).Assembly);
+        ResourceSet neutral = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!;
+        ResourceSet english = manager.GetResourceSet(CultureInfo.GetCultureInfo("en"), true, false)!;
+        english.Cast<DictionaryEntry>().Select(entry => entry.Key).Should()
+            .BeEquivalentTo(neutral.Cast<DictionaryEntry>().Select(entry => entry.Key));
+        foreach (DictionaryEntry entry in neutral)
+        {
+            string key = (string)entry.Key;
+            string translation = english.GetString(key)!;
+            translation.Should().NotBeNullOrWhiteSpace(key);
+            string source = (string)entry.Value!;
+            string[] expected = Arguments(source);
+            Arguments(translation).Should().BeEquivalentTo(expected, key);
+            if (expected.Length > 0)
+            {
+                System.Text.CompositeFormat.Parse(translation).MinimumArgumentCount.Should()
+                    .Be(System.Text.CompositeFormat.Parse(source).MinimumArgumentCount, key);
+            }
+        }
+
+        static string[] Arguments(string value)
+        {
+            return Regex.Matches(value, @"\{\d+[^}]*\}").Select(match => match.Value).ToArray();
+        }
+    }
+
+    [Theory]
+    [InlineData("en-US", "Cancel", "Confirm", "Current version: 42")]
+    [InlineData("zh-CN", "取消", "确认", "当前版本：42")]
+    [InlineData("fr-FR", "取消", "确认", "当前版本：42")]
+    public async Task Compiled_dialog_and_view_model_use_the_same_resources(
+        string culture, string cancel, string confirm, string version)
+    {
+        await headless.Session.Dispatch(() =>
+        {
+            using IDisposable scope = UiCultureScope.Enter(culture);
+            ConfirmDialogViewModel model = new("Patchouli", UiText.Format("CurrentVersion", 42));
+            ConfirmDialog dialog = new() { DataContext = model };
+            try
+            {
+                dialog.GetLogicalDescendants().OfType<Button>().Select(button => button.Content)
+                    .Should().Contain(cancel);
+                model.ConfirmText.Should().Be(confirm);
+                model.Message.Should().Be(version);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public void Localized_computed_labels_keep_their_property_notifications()
+    {
+        BlockingOperationDialogViewModel model = new();
+        List<string?> changed = [];
+        model.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        model.IsDetailsVisible = true;
+        changed.Should().Contain(nameof(model.DetailsToggleText));
+        model.DetailsToggleText.Should().Be(UiText.Get("HideDetails"));
+    }
+}
+
+internal static class UiCultureScope
+{
+    [ModuleInitializer]
+    internal static void UseDefaultInterfaceLanguage()
+    {
+        UiText.ApplyLanguage(UiPreferences.Chinese);
+    }
+
+    public static IDisposable Enter(string language)
+    {
+        CultureInfo previous = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+        return System.Reactive.Disposables.Disposable.Create(() => CultureInfo.CurrentUICulture = previous);
+    }
+}

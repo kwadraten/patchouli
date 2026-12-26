@@ -55,9 +55,6 @@ public sealed partial class MainWindow : Window
         _viewModel = viewModel;
         if (closeToTray)
         {
-            // Hiding the only window is only safe while a tray host can still reach the app.
-            // The probe starts now so a normal user close sees a settled answer; a close that
-            // lands earlier waits briefly and then falls back to a real exit instead of a zombie.
             Task<bool> probe = (trayHostProbe ?? TrayHostAvailability.IsAvailableAsync)();
             if (probe.IsCompletedSuccessfully)
             {
@@ -73,9 +70,6 @@ public sealed partial class MainWindow : Window
         DataContext = _viewModel;
         InitializeComponent();
         Opened += OnFirstOpened;
-        // Window-level PDF drop target. Bubble routing means child controls that handle
-        // their own drops (e.g. the ItemEditorPage .bib drop zone) run first; the window
-        // only reacts to drops no child claimed, so a single drop never double-imports.
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnWindowDragOver);
         AddHandler(DragDrop.DropEvent, OnWindowDrop);
@@ -135,7 +129,7 @@ public sealed partial class MainWindow : Window
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, "protocol-activation", "navigate-uri");
-            _viewModel.ReportError($"无法打开文献虚拟链接：{exception.Message}");
+            _viewModel.ReportError(UiText.Format("CannotOpenReferenceLink", exception.Message));
         }
     }
 
@@ -168,8 +162,6 @@ public sealed partial class MainWindow : Window
         Screens.Changed += OnScreensChanged;
         PositionChanged += OnPositionChanged;
         Resized += OnWindowResized;
-        // Position/ScreenFromWindow are not final inside Opened itself (the OS applies
-        // cascade placement afterwards), so clamp once the placement has settled.
         Dispatcher.UIThread.Post(
             () => ClampToWorkingArea(true),
             DispatcherPriority.Loaded);
@@ -213,18 +205,11 @@ public sealed partial class MainWindow : Window
 
     private void ClampToWorkingArea(bool recenter)
     {
-        // The default Width/Height exceed small screens (e.g. 820 DIP on a 672 DIP
-        // working area), pushing the fixed 28 px status bar row behind the taskbar.
-        // WorkingArea/Position are physical pixels while Width/Height are DIPs, so
-        // convert via Scaling.
         if (WindowState != WindowState.Normal)
         {
             return;
         }
 
-        // Posted/deferred invocations can land after the window is closed (headless
-        // tests dispose the platform impl right after Opened); there is nothing to
-        // clamp then.
         Screen? screen;
         try
         {
@@ -261,8 +246,6 @@ public sealed partial class MainWindow : Window
         Width = targetWidth;
         Height = targetHeight;
 
-        // Position works in physical pixels of the whole frame, which is larger than
-        // the client area by the border/title bar (e.g. ~14x45 DIP on Windows).
         Size frameExtra = FrameSize is { } frame
             ? new Size(Math.Max(0, frame.Width - Width), Math.Max(0, frame.Height - Height))
             : new Size(14, 45);
@@ -284,8 +267,6 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleStartup()
     {
-        // Opened precedes the first render. Background priority lets the initial lightweight
-        // shell and loading overlay render before database composition and Library hydration.
         Dispatcher.UIThread.Post(
             () => RunStartupAfterFirstFrameAsync().Observe("application-initialization", "startup-after-first-frame"),
             DispatcherPriority.Background);
@@ -295,17 +276,12 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            // Skill maintenance is independent file I/O under its own gate; run it beside the
-            // library open instead of in front of it, and report its outcome afterwards.
             Task<Core.Results.Result> skillMaintenance =
                 Task.Run(() => _viewModel.AgentSkills.UpdateUserInstallationsAsync());
             await _viewModel.RunInitialStartupAsync(false);
             HostServices.DeviceLlmCatalog
                 .RefreshModelsInBackgroundAsync(new PlatformAppPaths().Resolve().CacheDirectory)
                 .Observe("models-dev", "refresh");
-            // The first-run fast path leaves no session open; starting MCP here would compose a
-            // database at the default path behind the first-run page. The first-run database
-            // open starts MCP itself.
             if (_viewModel.HasOpenRuntimeDatabase)
             {
                 _viewModel.StartMcpServerInBackground();
@@ -314,13 +290,13 @@ public sealed partial class MainWindow : Window
             Core.Results.Result skillResult = await skillMaintenance;
             if (skillResult.IsFailure)
             {
-                _viewModel.ReportError($"升级维护 Agent 用户级 Patchouli Skill 失败：{skillResult.ErrorMessage}");
+                _viewModel.ReportError(UiText.Format("FailedToUpdateTheUserLevelPatchouli", skillResult.ErrorMessage));
             }
         }
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, "application-initialization", "startup-after-first-frame");
-            _viewModel.ReportError($"启动失败：{exception.Message}");
+            _viewModel.ReportError(UiText.Format("StartupFailed", exception.Message));
         }
     }
 
@@ -421,8 +397,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // A file drop the window owns: PDFs import, everything else gets explicit
-        // feedback (never silent success). Mark handled so children never see it.
         e.Handled = true;
         await UnexpectedExceptionBoundary.RunAsync(
             () => ImportDroppedPdfsAsync(files), "pdf-drag-drop-import");
@@ -483,12 +457,12 @@ public sealed partial class MainWindow : Window
         try
         {
             await _viewModel.Clipboard.SetTextAsync(_viewModel.McpEndpoint);
-            _viewModel.Report("MCP 服务地址已复制到剪贴板。");
+            _viewModel.Report(UiText.Get("MCPServiceAddressCopiedToClipboard"));
         }
         catch (Exception ex)
         {
             UnexpectedExceptions.Sink.Report(ex, "ui-event", "copy-mcp-address");
-            _viewModel.Report($"复制失败: {ex.Message}");
+            _viewModel.Report(UiText.Format("CopyFailed", ex.Message));
         }
     }
 
@@ -499,11 +473,6 @@ public sealed partial class MainWindow : Window
         {
             if (!_trayProbeFinished && _trayProbe is { IsCompleted: false })
             {
-                // A user close arrived before the host probe settled. Bound the wait so the
-                // close gesture is never swallowed: a confirmed host hides the window, and a
-                // negative or timed-out probe closes for real on the follow-up. Additional
-                // closes during the wait are cancelled; the resolver already in flight owns
-                // the final decision and posts the real close itself.
                 e.Cancel = true;
                 base.OnClosing(e);
                 if (!_trayProbeResolving)
@@ -515,9 +484,6 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            // _trayProbeFinished/_trayHostAvailable is the single source of truth once the probe
-            // resolved (synchronously at startup or through the bounded wait below); a completed
-            // faulted probe and an awaited-but-unfinished one both read as "no confirmed host".
             if ((_trayProbeFinished && _trayHostAvailable)
                 || (!_trayProbeFinished && _trayProbe is { IsCompletedSuccessfully: true, Result: true }))
             {
@@ -559,10 +525,10 @@ public sealed partial class MainWindow : Window
 
         ConfirmDialogResult? choice = await _viewModel.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "退出前保存设置？",
-                "设置中有未保存的更改。",
-                "保存并退出",
-                "放弃并退出"));
+                UiText.Get("SaveSettingsBeforeQuitting"),
+                UiText.Get("YouHaveUnsavedSettings"),
+                UiText.Get("SaveAndExit"),
+                UiText.Get("DiscardAndQuit")));
         if (choice == ConfirmDialogResult.Confirm)
         {
             bool saved = await _viewModel.SaveDirtySettingsAsync();
@@ -589,11 +555,6 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception)
         {
-            // Fail closed toward a real exit: a failed or timed-out probe means
-            // close-to-tray could strand the process without UI. The probe may still
-            // be running (the wait bound is shorter than the probe's own bound), which
-            // is exactly why OnClosing consults _trayProbeFinished/_trayHostAvailable
-            // instead of the task once this method ran.
             _trayHostAvailable = false;
         }
 
@@ -605,10 +566,6 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            // A missing host would strand the process with no UI to recover it. Post the
-            // close instead of calling it inline: when this continuation resumed on the
-            // original OnClosing stack, a synchronous Close() would re-enter OnClosing
-            // mid-handler.
             Dispatcher.UIThread.Post(Close);
         }
     }

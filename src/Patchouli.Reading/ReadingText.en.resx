@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Chart" xml:space="preserve"><value>Chart</value></data>
+  <data name="Copy" xml:space="preserve"><value>Copy</value></data>
+  <data name="EditSelection" xml:space="preserve"><value>Edit selected text</value></data>
+  <data name="Equation" xml:space="preserve"><value>Equation</value></data>
+  <data name="Image" xml:space="preserve"><value>Image</value></data>
+  <data name="Media" xml:space="preserve"><value>Media</value></data>
+  <data name="ReadingContent" xml:space="preserve"><value>Reading content</value></data>
+  <data name="Untranslated" xml:space="preserve"><value>Not translated</value></data>
+</root>

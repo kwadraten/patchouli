@@ -1,4 +1,5 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:loc="using:Patchouli.UI.Localization"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <SolidColorBrush x:Key="ScrollViewerScrollBarsSeparatorBackground" Color="Transparent" />
   <SolidColorBrush x:Key="ScrollBarTrackHoverBrush" Color="{DynamicResource OnSurfaceColor}" Opacity="0.08" />
@@ -30,7 +31,6 @@
     </Setter>
   </ControlTheme>
 
-  <!-- Keep the full ten-pixel drag target while drawing a six-pixel thumb. -->
   <ControlTheme x:Key="{x:Type ScrollBar}" TargetType="ScrollBar">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="MinWidth" Value="0" />
@@ -47,13 +47,13 @@
                  DeferThumbDrag="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}">
             <Track.DecreaseButton>
               <RepeatButton Name="PART_PageUpButton" Theme="{StaticResource SlimScrollBarPageButton}"
-                            AutomationProperties.Name="向前翻页" />
+                            AutomationProperties.Name="{loc:Text PreviousPage}" />
             </Track.DecreaseButton>
             <Track.IncreaseButton>
               <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource SlimScrollBarPageButton}"
-                            AutomationProperties.Name="向后翻页" />
+                            AutomationProperties.Name="{loc:Text NextPage}" />
             </Track.IncreaseButton>
-            <Thumb Theme="{StaticResource SlimScrollBarThumb}" AutomationProperties.Name="滚动位置" />
+            <Thumb Theme="{StaticResource SlimScrollBarThumb}" AutomationProperties.Name="{loc:Text ScrollPosition}" />
           </Track>
         </Border>
       </ControlTemplate>

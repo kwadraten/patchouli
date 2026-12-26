@@ -32,8 +32,6 @@ public sealed partial class ExtensionConfigurationDialog : Window
         DataContext = editor;
         Opened += (_, _) =>
         {
-            // Component catalogs can request the FSX source pane directly (custom, never-activated
-            // or invalid-source packages); the same toggle still controls it afterwards.
             if (editor.OpenWithSourceExpanded && !IsSourceVisible)
             {
                 ToggleSource();
@@ -56,7 +54,7 @@ public sealed partial class ExtensionConfigurationDialog : Window
             MinWidth = 480;
             Width = _formWidth;
             Position = _formPosition;
-            ToggleSourceButton.Content = "扩展源码";
+            ToggleSourceButton.Content = UiText.Get("ExtensionSource");
         }
         else
         {
@@ -75,7 +73,7 @@ public sealed partial class ExtensionConfigurationDialog : Window
             EditorColumns.ColumnDefinitions[1].Width = new GridLength(1.3, GridUnitType.Star);
             EditorColumns.ColumnSpacing = 20;
             SourcePanel.IsVisible = true;
-            ToggleSourceButton.Content = "隐藏源码 <<";
+            ToggleSourceButton.Content = UiText.Get("HideSource");
         }
     }
 

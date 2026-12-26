@@ -221,8 +221,8 @@ public sealed class SearchPageAwarenessSettingsTests : IDisposable
 
         string xaml = File.ReadAllText(TestPaths.FromRepositoryRoot(
             "src", "Patchouli.UI", "Views", "SettingsPage.axaml"));
-        xaml.Should().Contain("AutomationProperties.Name=\"全库全文检索\"")
-            .And.Contain("Content=\"默认展开命中结果\"");
+        xaml.Should().Contain("AutomationProperties.Name=\"{loc:Text LibraryWideFullTextSearch}\"")
+            .And.Contain("Content=\"{loc:Text ExpandMatchesByDefault}\"");
     }
 
     public void Dispose()

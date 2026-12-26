@@ -16,11 +16,6 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-/// Editable query-rewrite rule table for the current library. Global rules (<c>ProfileId</c> is null)
-/// and per-profile rules are displayed together. The enabled checkbox is dirty-tracked like every
-/// other table cell and is persisted automatically with the rest of the table.
-/// </summary>
 public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -58,18 +53,19 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
         Awareness = new SearchPageAwarenessSettingsViewModel(main);
         RuleTypeOptions =
         [
-            new SearchRewriteRuleTypeOption(SearchRuleType.Literal, "字面匹配"),
-            new SearchRewriteRuleTypeOption(SearchRuleType.Variant, "地区/异体变体"),
-            new SearchRewriteRuleTypeOption(SearchRuleType.Regex, "正则表达式"),
-            new SearchRewriteRuleTypeOption(SearchRuleType.Synonym, "同义词"),
-            new SearchRewriteRuleTypeOption(SearchRuleType.OcrConfusion, "OCR 混淆"),
-            new SearchRewriteRuleTypeOption(SearchRuleType.SimplifiedTraditional, "简繁转换 (OpenCC)")
+            new SearchRewriteRuleTypeOption(SearchRuleType.Literal, UiText.Get("LiteralMatch")),
+            new SearchRewriteRuleTypeOption(SearchRuleType.Variant, UiText.Get("RegionalOrCharacterVariants")),
+            new SearchRewriteRuleTypeOption(SearchRuleType.Regex, UiText.Get("RegularExpression")),
+            new SearchRewriteRuleTypeOption(SearchRuleType.Synonym, UiText.Get("Synonyms")),
+            new SearchRewriteRuleTypeOption(SearchRuleType.OcrConfusion, UiText.Get("OCRConfusions")),
+            new SearchRewriteRuleTypeOption(SearchRuleType.SimplifiedTraditional,
+                UiText.Get("SimplifiedTraditionalOpenCC"))
         ];
         DirectionOptions =
         [
-            new SearchRewriteDirectionOption(SearchRewriteDirection.Expand, "展开"),
-            new SearchRewriteDirectionOption(SearchRewriteDirection.Replace, "替换"),
-            new SearchRewriteDirectionOption(SearchRewriteDirection.Bidirectional, "双向")
+            new SearchRewriteDirectionOption(SearchRewriteDirection.Expand, UiText.Get("Expand")),
+            new SearchRewriteDirectionOption(SearchRewriteDirection.Replace, UiText.Get("Replace")),
+            new SearchRewriteDirectionOption(SearchRewriteDirection.Bidirectional, UiText.Get("Bidirectional"))
         ];
         Scopes.Add(SearchRewriteScopeOption.Global);
     }
@@ -90,11 +86,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
 
     public override bool SupportsEditing => true;
 
-    /// <summary>The 「搜索框页面感知」 tab beside the rewrite table: per-workspace-kind toolbar
-    /// search modes persisted as device-local UI preferences, outside this section's dirty/save
-    /// lifecycle.</summary>
-    [ExcludeFromDerivedGeneration]
-    public SearchPageAwarenessSettingsViewModel Awareness { get; }
+    [ExcludeFromDerivedGeneration] public SearchPageAwarenessSettingsViewModel Awareness { get; }
 
     [ExcludeFromDerivedGeneration] public override bool IsDirty => _isDirty;
 
@@ -172,8 +164,8 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
                 SetDirty(false);
                 SaveState = SettingsSaveState.Saved;
                 ValidationState = SettingsValidationState.Invalid;
-                LastError = "请补全搜索规则中的匹配和替换内容，并检查正则表达式。";
-                Status = "已恢复草稿，请补全有效的搜索规则。";
+                LastError = UiText.Get("InvalidReplacementRule");
+                Status = UiText.Get("DraftRestoredCompleteTheSearchRules");
                 return;
             }
 
@@ -187,7 +179,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
                 SetDirty(false);
                 SaveState = SettingsSaveState.Saved;
                 ValidationState = SettingsValidationState.Valid;
-                Status = "已加载";
+                Status = UiText.Get("Loaded");
                 LastError = null;
             }
             else
@@ -195,7 +187,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
                 SetDirty(false);
                 SaveState = SettingsSaveState.Failed;
                 LastError = rules.ErrorMessage;
-                Status = $"加载失败：{rules.ErrorMessage}";
+                Status = UiText.Format("LoadFailed", rules.ErrorMessage);
             }
         }
         catch (Exception exception)
@@ -203,7 +195,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
             SetDirty(false);
             SaveState = SettingsSaveState.Failed;
             LastError = exception.Message;
-            Status = $"加载失败：{exception.Message}";
+            Status = UiText.Format("LoadFailed", exception.Message);
         }
     }
 
@@ -215,7 +207,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
         SearchRewriteRuleId[] deletions = _pendingDeletions.ToArray();
         int generation = _main.LibraryGeneration;
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
         try
         {
             HostServices services = await _main.ServicesAsync();
@@ -232,7 +224,8 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
                 if (committed.IsFailure)
                 {
                     bool incomplete = committed.ErrorCode is AppErrorCodes.ValidationFailed or AppErrorCodes.NotFound;
-                    (incomplete ? validationErrors : errors).Add($"{row.DisplayLabel}：{committed.ErrorMessage}");
+                    (incomplete ? validationErrors : errors).Add(UiText.Format("LabelAndValue", row.DisplayLabel,
+                        committed.ErrorMessage));
                 }
                 else if (!Rules.Contains(row) && row.RuleId is { } removedId)
                 {
@@ -250,7 +243,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
 
                 if (deleted.IsFailure)
                 {
-                    errors.Add($"删除规则：{deleted.ErrorMessage}");
+                    errors.Add(UiText.Format("DeleteRuleFormat", deleted.ErrorMessage));
                 }
                 else
                 {
@@ -262,15 +255,14 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
             {
                 await _draftStore.WriteAsync(draftKey, CaptureDraft());
                 SaveState = SettingsSaveState.Failed;
-                LastError = string.Join("；", errors);
-                Status = $"应用到书库失败，草稿已保留：{LastError}";
+                LastError = string.Join(UiText.Get("ClauseSeparator"), errors);
+                Status = UiText.Format("FailedToApplyToLibraryDraftRetained", LastError);
                 return;
             }
 
             if (validationErrors.Count > 0 || revision != _editRevision)
             {
                 SearchDraft draft = CaptureDraft();
-                // Identities adopted by successful inserts must be retained to make retries idempotent.
                 long draftRevision = _editRevision;
                 await _draftStore.WriteAsync(draftKey, draft);
                 SetDirty(revision != _editRevision || draftRevision != _editRevision);
@@ -285,14 +277,18 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
             ValidationState = validationErrors.Count == 0
                 ? SettingsValidationState.Valid
                 : SettingsValidationState.Invalid;
-            LastError = validationErrors.Count == 0 ? null : string.Join("；", validationErrors);
-            Status = LastError is null ? "已保存" : $"已保存草稿，请检查当前书库并补全搜索规则：{LastError}";
+            LastError = validationErrors.Count == 0
+                ? null
+                : string.Join(UiText.Get("ClauseSeparator"), validationErrors);
+            Status = LastError is null
+                ? UiText.Get("Saved")
+                : UiText.Format("SearchDraftSaved", LastError);
         }
         catch (Exception exception)
         {
             SaveState = SettingsSaveState.Failed;
             LastError = exception.Message;
-            Status = $"保存失败：{exception.Message}";
+            Status = UiText.Format("SaveFailed", exception.Message);
         }
     }
 
@@ -310,7 +306,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
         SaveState = SettingsSaveState.Clean;
         await LoadAsync();
         SaveState = SettingsSaveState.Clean;
-        Status = "已放弃更改";
+        Status = UiText.Get("ChangesDiscarded");
         LastError = null;
     }
 
@@ -344,7 +340,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
         _editRevision++;
         SetDirty(true);
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
     }
 
     private SearchRewriteRuleRowViewModel CreateRow(SearchRewriteRule? rule, SearchRewriteScopeOption? scope = null,
@@ -385,7 +381,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
         if (string.IsNullOrWhiteSpace(PreviewQuery))
         {
             PreviewIsError = true;
-            PreviewSummary = "请输入示例查询。";
+            PreviewSummary = UiText.Get("EnterASampleQuery");
             PreviewExpandedQueries.Clear();
             PreviewWarnings.Clear();
             return;
@@ -406,7 +402,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
             if (library.IsFailure)
             {
                 PreviewIsError = true;
-                PreviewSummary = "请先创建或打开资料库。";
+                PreviewSummary = UiText.Get("CreateOrOpenALibraryFirst");
                 PreviewExpandedQueries.Clear();
                 PreviewWarnings.Clear();
                 return;
@@ -426,7 +422,7 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
             if (plan.IsFailure)
             {
                 PreviewIsError = true;
-                PreviewSummary = $"预览失败：{plan.ErrorCode} {plan.ErrorMessage}";
+                PreviewSummary = UiText.Format("PreviewFailed", plan.ErrorCode, plan.ErrorMessage);
                 return;
             }
 
@@ -440,16 +436,17 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
                 PreviewWarnings.Add(warning);
             }
 
-            string profileName = plan.Value.EffectiveProfileName ?? "(默认配置)";
+            string profileName = plan.Value.EffectiveProfileName ?? UiText.Get("DefaultConfiguration");
             PreviewIsError = false;
             PreviewSummary =
-                $"原查询：{plan.Value.OriginalQuery} ｜ 生效配置：{profileName} ｜ 展开 {plan.Value.ExpandedQueries.Count} 条" +
-                (plan.Value.PreviewOnly ? "（预览，不影响检索）" : "");
+                UiText.Format("OriginalActiveProfileExpansions", plan.Value.OriginalQuery, profileName,
+                    plan.Value.ExpandedQueries.Count) +
+                (plan.Value.PreviewOnly ? UiText.Get("PreviewOnly") : "");
         }
         catch (Exception exception)
         {
             PreviewIsError = true;
-            PreviewSummary = $"预览失败：{exception.Message}";
+            PreviewSummary = UiText.Format("PreviewFailedFormat", exception.Message);
         }
     }
 
@@ -467,8 +464,8 @@ public sealed partial class SearchRewriteSettingsViewModel : SettingsSectionView
 
     private static string FormatProfileName(SearchProfile profile)
     {
-        string label = profile.Archived ? $"{profile.Name}（已归档）" : profile.Name;
-        return profile.IsDefault ? $"{label}（默认）" : label;
+        string label = profile.Archived ? UiText.Format("ArchivedFormat", profile.Name) : profile.Name;
+        return profile.IsDefault ? UiText.Format("DefaultSuffix", label) : label;
     }
 }
 
@@ -478,11 +475,9 @@ public sealed record SearchRewriteDirectionOption(string Value, string Label);
 
 public sealed record SearchRewriteScopeOption(string Label, SearchProfileId? ProfileId)
 {
-    public static SearchRewriteScopeOption Global { get; } = new("全局", null);
+    public static SearchRewriteScopeOption Global { get; } = new(UiText.Get("Global"), null);
 }
 
-/// <summary>One editable rewrite-rule row. All edits, including the enabled checkbox, mark the
-/// section dirty; <see cref="SearchRewriteSettingsViewModel.SaveAsync"/> persists them.</summary>
 public sealed partial class SearchRewriteRuleRowViewModel : ViewModelBase
 {
     private readonly SearchRewriteSettingsViewModel _parent;
@@ -667,8 +662,6 @@ public sealed partial class SearchRewriteRuleRowViewModel : ViewModelBase
 
     [ExcludeFromDerivedGeneration] public string DisplayLabel => $"{SelectedRuleType.Label} / {SelectedScope.Label}";
 
-    /// <summary>The rewrite engine reads only <see cref="Pattern"/> for OpenCC rules, but the
-    /// service rejects an empty replacement, so a placeholder is stored for those rows.</summary>
     [ExcludeFromDerivedGeneration]
     private string ReplacementForPersistence =>
         IsOpenccRule && string.IsNullOrWhiteSpace(Replacement) ? Pattern : Replacement;
@@ -679,12 +672,12 @@ public sealed partial class SearchRewriteRuleRowViewModel : ViewModelBase
         string replacement = ReplacementForPersistence.Trim();
         if (string.IsNullOrWhiteSpace(pattern))
         {
-            return Result.Failure(AppErrorCodes.ValidationFailed, "匹配内容不能为空。");
+            return Result.Failure(AppErrorCodes.ValidationFailed, UiText.Get("MatchRequired"));
         }
 
         if (string.IsNullOrWhiteSpace(replacement))
         {
-            return Result.Failure(AppErrorCodes.ValidationFailed, "替换内容不能为空。");
+            return Result.Failure(AppErrorCodes.ValidationFailed, UiText.Get("ReplacementRequired"));
         }
 
         string? note = string.IsNullOrWhiteSpace(Note) ? null : Note.Trim();
@@ -703,8 +696,6 @@ public sealed partial class SearchRewriteRuleRowViewModel : ViewModelBase
                     return deleted;
                 }
 
-                // The old rule is gone; a failed re-add below must retry as a plain insert instead
-                // of deleting an already-deleted id.
                 RuleId = null;
                 Raise(nameof(IsExisting));
             }
@@ -733,8 +724,6 @@ public sealed partial class SearchRewriteRuleRowViewModel : ViewModelBase
             return Result.Failure(added.ErrorCode!, added.ErrorMessage!);
         }
 
-        // Adopt the persisted identity immediately so a retry after a partially failed save
-        // updates this rule instead of inserting a duplicate.
         RuleId = added.Value.RuleId;
         _originalProfileId = profileId;
         _originalEnabled = true;

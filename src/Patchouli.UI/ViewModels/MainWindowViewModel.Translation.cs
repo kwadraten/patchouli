@@ -9,15 +9,10 @@ using Patchouli.Host.Composition;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// Direct translation (issue #20) launch surface. The Library context menu and the menu bar start
-/// one host run per selected item; the reading toolbar starts a run for its own document.
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
     private AsyncCommand? _startFullTranslationCommand;
 
-    /// <summary>Starts a full-document translation for every selected Library item.</summary>
     [ExcludeFromDerivedGeneration]
     public AsyncCommand StartFullTranslationCommand => _startFullTranslationCommand ??=
         new AsyncCommand(RunFullTranslationFromLibrarySelectionAsync, activityTracker: ActivityTracker);
@@ -26,7 +21,7 @@ public sealed partial class MainWindowViewModel
     {
         if (!Shell.CanModifyLibraryItems)
         {
-            Report("回收站中的题录不可翻译。");
+            Report(UiText.Get("CannotTranslateItemsInTheTrash"));
             return;
         }
 
@@ -37,13 +32,13 @@ public sealed partial class MainWindowViewModel
                 : [];
         if (items.Count == 0)
         {
-            Report("请先选择一个题录。");
+            Report(UiText.Get("SelectOneItemFirst"));
             return;
         }
 
         if (!HasOpenRuntimeDatabase)
         {
-            Report("请先打开书库。");
+            Report(UiText.Get("OpenALibraryFirst"));
             return;
         }
 
@@ -86,7 +81,7 @@ public sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            ReportError($"无法启动全文翻译：{exception.Message}");
+            ReportError(UiText.Format("CannotStartFullTextTranslation", exception.Message));
             return;
         }
 
@@ -103,7 +98,7 @@ public sealed partial class MainWindowViewModel
             }
             else
             {
-                Report("所选内容没有可翻译的文档；请先为它关联或导入 PDF。");
+                Report(UiText.Get("NoTranslatableDocumentSelectedLinkOrImport"));
             }
 
             return;
@@ -112,30 +107,30 @@ public sealed partial class MainWindowViewModel
         if (failures.Count == 0 && skippedNoDocument == 0)
         {
             Report(startedDocuments == 1
-                ? $"已启动全文翻译：共 {totalPages} 页。"
-                : $"已启动全文翻译：{startedDocuments} 个文档共 {totalPages} 页。");
+                ? UiText.Format("FullTextTranslationStartedPages", totalPages)
+                : UiText.Format("FullTextTranslationStartedDocumentsPages", startedDocuments, totalPages));
             return;
         }
 
-        string summary = $"已启动全文翻译：成功 {startedDocuments} 个文档（共 {totalPages} 页）";
+        string summary = UiText.Format("FullTextTranslationStartedForDocumentsPages", startedDocuments, totalPages);
         if (failures.Count > 0)
         {
-            summary += $"，失败 {failures.Count} 个";
+            summary += UiText.Format("FailedFormat", failures.Count);
         }
 
         if (skippedNoDocument > 0)
         {
-            summary += $"，无可翻译文档 {skippedNoDocument} 个";
+            summary += UiText.Format("NoTranslatableDocument", skippedNoDocument);
         }
 
         if (failures.Count > 0)
         {
-            string detail = failures[0].ErrorMessage ?? failures[0].ErrorCode ?? "未知错误";
-            ReportError($"{summary}：{detail}");
+            string detail = failures[0].ErrorMessage ?? failures[0].ErrorCode ?? UiText.Get("UnknownError");
+            ReportError(UiText.Format("LabelAndValue", summary, detail));
         }
         else
         {
-            Report($"{summary}。");
+            Report(summary + UiText.Get("MessageEnd"));
         }
     }
 
@@ -143,26 +138,21 @@ public sealed partial class MainWindowViewModel
     {
         OcrQueue.FocusedTaskId = status.RunId.ToString();
         OcrQueue.SelectedTaskTabIndex = status.State == TranslationRunLifecycle.Running ? 0 : 1;
-        OcrQueue.SelectedTaskType = "全部任务";
+        OcrQueue.SelectedTaskType = UiText.Get("AllTasks");
         await OpenOcrQueueAsync();
     }
 
-    /// <summary>
-    /// Starts a translation over every page of one document instance and opens the task queue
-    /// page. An empty page list means the host translates the whole document. The host service owns
-    /// validation (missing pages, credentials, unusable model) and returns an actionable failure.
-    /// </summary>
     public async Task StartFullTranslationAsync(string? documentInstanceId)
     {
         if (!HasOpenRuntimeDatabase)
         {
-            Report("请先打开书库。");
+            Report(UiText.Get("OpenALibraryFirst"));
             return;
         }
 
         if (string.IsNullOrWhiteSpace(documentInstanceId) || !Guid.TryParse(documentInstanceId, out Guid documentId))
         {
-            Report("所选内容没有可翻译的文档；请先为它关联或导入 PDF。");
+            Report(UiText.Get("NoTranslatableDocumentSelectedLinkOrImport"));
             return;
         }
 
@@ -185,18 +175,18 @@ public sealed partial class MainWindowViewModel
             }
 
             await FocusTranslationRunInQueueAsync(status);
-            Report($"已启动全文翻译：共 {status.TotalPages} 页。");
+            Report(UiText.Format("FullTextTranslationStartedPages", status.TotalPages));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            ReportError($"无法启动全文翻译：{exception.Message}");
+            ReportError(UiText.Format("CannotStartFullTextTranslation", exception.Message));
         }
     }
 
     private static string DescribeTranslationStartFailure(Result<TranslationRunStatus> failure)
     {
         string detail = string.IsNullOrWhiteSpace(failure.ErrorMessage)
-            ? failure.ErrorCode ?? "未知错误"
+            ? failure.ErrorCode ?? UiText.Get("UnknownError")
             : failure.ErrorMessage!;
         if (detail.Contains("model", StringComparison.OrdinalIgnoreCase) ||
             detail.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
@@ -204,9 +194,9 @@ public sealed partial class MainWindowViewModel
             detail.Contains("api", StringComparison.OrdinalIgnoreCase) ||
             detail.Contains("key", StringComparison.OrdinalIgnoreCase))
         {
-            return $"无法启动全文翻译：{detail}。请检查所选文档的页面，以及「AI集成 → 模型连接」中的模型与凭据。";
+            return UiText.Format("FullTextTranslationStartFailed", detail);
         }
 
-        return $"无法启动全文翻译：{detail}。";
+        return UiText.Format("CannotStartFullTextTranslationFormat", detail);
     }
 }

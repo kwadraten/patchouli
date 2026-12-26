@@ -43,7 +43,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
 
     private long _loadGeneration;
 
-    // Semantic cancellation: persistence file write window requires explicit cancellation token interruption.
     private CancellationTokenSource? _activeSaveCancellation;
     private int _previewGeneration;
     private CliInstallation _cliInstallation = new(null, null, false);
@@ -151,11 +150,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
 
     public AsyncCommand RefreshLibraryPreviewCommand { get; }
 
-    /// <summary>
-    /// Explains the relationship between this preview and the running MCP server. Exposure is
-    /// saved-and-restarted policy, so the preview always renders the persisted settings rather
-    /// than the unsaved draft and must never imply that an edit is already live.
-    /// </summary>
     [ExcludeFromDerivedGeneration]
     public string LibraryPreviewHint
     {
@@ -163,15 +157,15 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         {
             if (_isDirty)
             {
-                return "预览使用已保存的设置；保存并重启 MCP Server 后该更改才会生效。";
+                return UiText.Get("PreviewUsesSavedSettingsSaveAndRestart");
             }
 
             if (RequiresReload)
             {
-                return "正在运行的 MCP Server 仍使用旧设置，重启后预览才与运行输出一致。";
+                return UiText.Get("McpServerRestartRequired");
             }
 
-            return "预览与正在运行的 MCP Server 暴露策略一致。";
+            return UiText.Get("PreviewMatchesTheRunningMCPServerS");
         }
     }
 
@@ -280,7 +274,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         MarkDirty();
     }
 
-    public string TransportDescription => "Streamable HTTP：使用同一个 /mcp 地址，POST 发送 JSON-RPC，GET 建立 SSE。";
+    public string TransportDescription => UiText.Get("StreamableHTTPUsesMcpForJSONRPC");
 
     [ObservableProperty] public partial string AllowedOriginsText { get; set; } = "";
 
@@ -344,7 +338,8 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
 
     [ExcludeFromDerivedGeneration] public bool CanStopMcpServer => _main.CanStopMcpServer;
 
-    [ObservableProperty] public partial string CliStatusText { get; private set; } = "patchouli-cli 未检测到（未随应用安装）";
+    [ObservableProperty]
+    public partial string CliStatusText { get; private set; } = UiText.Get("PatchouliCliMissingNotInstalledWithApp");
 
     [ObservableProperty] public partial bool IsCliInPath { get; private set; }
 
@@ -364,12 +359,12 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
     [ExcludeFromDerivedGeneration]
     public bool HasPendingLeaveDecision => IsDirty || RequiresReload || _isConfirmingLeave;
 
-    /// <summary>Unsaved drafts and saved-but-unapplied settings both need an explicit save and restart.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool NeedsSaveAndRestart => IsDirty || RequiresReload;
+    [ExcludeFromDerivedGeneration] public bool NeedsSaveAndRestart => IsDirty || RequiresReload;
 
     [ExcludeFromDerivedGeneration]
-    public string SaveAndRestartBannerText => IsDirty ? "有未保存的更改，保存并重启服务后生效" : "设置已保存，需重启服务后生效";
+    public string SaveAndRestartBannerText => IsDirty
+        ? UiText.Get("ServiceRestartPending")
+        : UiText.Get("SettingsSavedRestartServiceToApply");
 
     public AsyncCommand DiscardChangesCommand { get; }
 
@@ -390,9 +385,9 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         {
             _discardBaseline = _main.McpAppliedSettings ?? _discardBaseline ?? _persistedSettings;
             ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
-                new ConfirmDialogViewModel("应用 MCP 设置？",
-                    "MCP 设置已更改，需要保存并重启服务后才能生效。请选择放弃更改，或保存并重启后离开。",
-                    "保存并重启", "放弃更改"));
+                new ConfirmDialogViewModel(UiText.Get("ApplyMCPSettings"),
+                    UiText.Get("SaveAndRestartToApplyMCPChanges"),
+                    UiText.Get("SaveSettingsAndRestart"), UiText.Get("DiscardChanges")));
             if (choice == ConfirmDialogResult.Discard)
             {
                 return await DiscardPendingChangesAsync();
@@ -423,7 +418,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             if (restored.IsFailure)
             {
                 LastError = restored.ErrorMessage;
-                SetStatus($"无法放弃 MCP 更改：{restored.ErrorMessage}");
+                SetStatus(UiText.Format("CannotDiscardMCPChanges", restored.ErrorMessage));
                 return false;
             }
 
@@ -465,7 +460,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             LastError = null;
             RefreshRequiresReload();
             await RefreshLibraryPreviewInternalAsync(CancellationToken.None);
-            SetStatus("已放弃更改");
+            SetStatus(UiText.Get("ChangesDiscarded"));
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             RaiseSaveAndRestartState();
@@ -491,7 +486,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
 
     private Task StopMcpAsync()
     {
-        return _main.StopMcpServerAsync("用户手动停止");
+        return _main.StopMcpServerAsync(UiText.Get("StoppedByUser"));
     }
 
     private async Task CopyEndpointAsync()
@@ -499,12 +494,12 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         try
         {
             await _main.Clipboard.SetTextAsync(McpEndpoint);
-            _main.Report("MCP 服务地址已复制到剪贴板。");
+            _main.Report(UiText.Get("MCPServiceAddressCopiedToClipboard"));
         }
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, nameof(McpSettingsViewModel), "CopyEndpoint");
-            _main.ReportError($"复制 MCP 地址失败：{exception.Message}");
+            _main.ReportError(UiText.Format("FailedToCopyMCPAddress", exception.Message));
         }
     }
 
@@ -516,11 +511,11 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         if (result.IsFailure)
         {
             LastError = result.ErrorMessage;
-            SetStatus(result.ErrorMessage ?? "无法加入 PATH。");
+            SetStatus(result.ErrorMessage ?? UiText.Get("CannotAddToPATH"));
             return;
         }
 
-        SetStatus("patchouli-cli 已加入 PATH（可能需要重启终端生效）。");
+        SetStatus(UiText.Get("AddedPatchouliCliToPATHYouMay"));
     }
 
     private async Task RemoveCliFromPathAsync()
@@ -531,11 +526,11 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         if (result.IsFailure)
         {
             LastError = result.ErrorMessage;
-            SetStatus(result.ErrorMessage ?? "无法从 PATH 移除。");
+            SetStatus(result.ErrorMessage ?? UiText.Get("CannotRemoveFromPATH"));
             return;
         }
 
-        SetStatus("patchouli-cli 已从 PATH 移除。");
+        SetStatus(UiText.Get("RemovedPatchouliCliFromPATH"));
     }
 
     private void RefreshCliStatus(HostServices services)
@@ -545,8 +540,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         IsCliInPath = _cliInstallation.InPath;
     }
 
-    /// <summary>Refreshes only the CLI installation status without loading the MCP draft. Used by
-    /// the shared 链接与系统 tab, which displays the CLI row but does not own MCP edits.</summary>
     public async Task RefreshCliStatusAsync()
     {
         RefreshCliStatus(await _main.ServicesAsync());
@@ -556,15 +549,15 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
     {
         if (installation.Path is null)
         {
-            return "patchouli-cli 未检测到（未随应用安装）";
+            return UiText.Get("PatchouliCliMissingNotInstalledWithApp");
         }
 
         string version = string.IsNullOrWhiteSpace(installation.Version)
             ? string.Empty
             : $" v{installation.Version}";
         return installation.InPath
-            ? $"patchouli-cli{version} 已就绪，并已加入 PATH"
-            : $"patchouli-cli{version} 已就绪，尚未加入 PATH";
+            ? UiText.Format("PatchouliCliReadyAndOnPATH", version)
+            : UiText.Format("PatchouliCliReadyMissingFromPATH", version);
     }
 
     private Task SaveAndRestartAsync()
@@ -572,11 +565,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         return TrySaveAndApplyAsync();
     }
 
-    /// <summary>
-    /// Validates and saves the draft, then (re)starts the listener with exactly the saved
-    /// configuration. A stopped server is started by the same path so the explicit port is
-    /// never silently replaced by a fallback port. Failures are reported, never thrown.
-    /// </summary>
     private async Task<bool> TrySaveAndApplyAsync()
     {
         IMcpServerSettingsService service = (await _main.ServicesAsync()).McpSettings;
@@ -586,7 +574,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         {
             LastError = validation.ErrorMessage;
             ValidationState = SettingsValidationState.Invalid;
-            SetStatus($"无法保存并重启 MCP：{validation.ErrorMessage}");
+            SetStatus(UiText.Format("CannotSaveAndRestartMCP", validation.ErrorMessage));
             return false;
         }
 
@@ -603,13 +591,14 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         bool wasRunning = _main.McpServerRunning;
         try
         {
-            await _main.RestartMcpServerAsync("应用新设置");
+            await _main.RestartMcpServerAsync(UiText.Get("ApplyNewSettings"));
         }
         catch (InvalidOperationException exception)
         {
             LastError = exception.Message;
-            SetStatus(wasRunning ? $"MCP 重启失败：{exception.Message}" : $"MCP 启动失败：{exception.Message}");
-            // The draft was persisted, but it has not been applied to a running listener.
+            SetStatus(wasRunning
+                ? UiText.Format("MCPRestartFailed", exception.Message)
+                : UiText.Format("MCPStartupFailed", exception.Message));
             _restartFailed = true;
             RequiresReload = true;
             RaiseSaveAndRestartState();
@@ -620,7 +609,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         RequiresReload = false;
         _discardBaseline = _persistedSettings;
         LastError = null;
-        SetStatus(wasRunning ? "已保存并重启 MCP 服务" : "已保存并启动 MCP 服务");
+        SetStatus(wasRunning ? UiText.Get("SavedAndRestartedMCPService") : UiText.Get("SavedAndStartedMCPService"));
         RaiseSaveAndRestartState();
         return true;
     }
@@ -641,7 +630,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
     {
         if (IsDirty)
         {
-            SetStatus("MCP 设置有未保存的更改，已保留当前草稿。");
+            SetStatus(UiText.Get("UnsavedMCPSettingsCurrentDraftRetained"));
             return;
         }
 
@@ -654,7 +643,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         if (result.IsFailure)
         {
             LastError = result.ErrorMessage;
-            SetStatus(result.ErrorMessage ?? "无法读取 MCP 设置。");
+            SetStatus(result.ErrorMessage ?? UiText.Get("CannotReadMCPSettings"));
             return;
         }
 
@@ -662,7 +651,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             cancellationToken);
         if (loadGeneration != _loadGeneration || editRevision != _editRevision || IsDirty)
         {
-            SetStatus("MCP 设置已在加载期间变更，已保留当前草稿。");
+            SetStatus(UiText.Get("MCPSettingsChangedWhileLoadingCurrentDraft"));
             return;
         }
 
@@ -681,7 +670,9 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         RefreshRequiresReload();
         RefreshCliStatus(await _main.ServicesAsync());
         await RefreshLibraryPreviewInternalAsync(cancellationToken);
-        SetStatus(validation.IsFailure ? $"已保存，启动服务前仍需补全：{validation.ErrorMessage}" : "已加载数据库 MCP 设置。");
+        SetStatus(validation.IsFailure
+            ? UiText.Format("SavedStillRequiredBeforeStartup", validation.ErrorMessage)
+            : UiText.Get("DatabaseMCPSettingsLoaded"));
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         RaiseSaveAndRestartState();
@@ -698,7 +689,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         try
         {
             SaveState = SettingsSaveState.Saving;
-            Status = "正在保存...";
+            Status = UiText.Get("Saving");
             long revision = _editRevision;
             McpServerSettings draft = _settings with
             {
@@ -721,7 +712,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             {
                 SaveState = SettingsSaveState.Failed;
                 LastError = result.ErrorMessage;
-                SetStatus(result.ErrorMessage ?? "MCP 设置保存失败。");
+                SetStatus(result.ErrorMessage ?? UiText.Get("FailedToSaveMCPSettings"));
                 return;
             }
 
@@ -732,12 +723,12 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
                 _settings = result.Value;
                 _isDirty = false;
                 SaveState = SettingsSaveState.Saved;
-                SetStatus("已保存");
+                SetStatus(UiText.Get("Saved"));
             }
             else
             {
                 SaveState = SettingsSaveState.Dirty;
-                SetStatus("已保存旧版本，仍有新的未保存更改");
+                SetStatus(UiText.Get("PreviousVersionSavedNewChangesPending"));
             }
 
             LastError = null;
@@ -751,7 +742,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             if (validation.IsFailure)
             {
                 LastError = validation.ErrorMessage;
-                SetStatus($"已保存，启动服务前仍需补全：{validation.ErrorMessage}");
+                SetStatus(UiText.Format("SavedStillRequiredBeforeStartup", validation.ErrorMessage));
             }
 
             RefreshRequiresReload();
@@ -767,7 +758,7 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             }
 
             SaveState = SettingsSaveState.Dirty;
-            SetStatus("保存已取消，当前草稿仍未保存");
+            SetStatus(UiText.Get("SaveCanceledDraftUnsaved"));
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             RaiseSaveAndRestartState();
@@ -793,8 +784,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         }
         else if (toolName is "patchouli.add")
         {
-            // The settings reader adds a deny for this tool when its override is absent.
-            // Keep an explicit allow marker so a user can opt in globally and survive reload.
             overrides.Add(new McpToolOverride(toolName, true, null));
         }
 
@@ -813,7 +802,8 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        if (text.Contains("失败", StringComparison.Ordinal) || text.Contains("无法", StringComparison.Ordinal))
+        if (text.Contains(UiText.Get("FailedLabel"), StringComparison.OrdinalIgnoreCase) ||
+            text.Contains(UiText.Get("UnableTo"), StringComparison.OrdinalIgnoreCase))
         {
             _main.ReportError(text);
         }
@@ -833,12 +823,11 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         Raise(nameof(LibraryPreviewHint));
         RaiseSaveAndRestartState();
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
     }
 
     private void RefreshRequiresReload()
     {
-        // Constructor defaults are not a persisted baseline until this section has loaded.
         RequiresReload = _restartFailed || (_hasLoadedSettings && _main.McpAppliedSettings is { } running &&
                                             !SameConfiguration(running, _persistedSettings));
         Raise(nameof(LibraryPreviewHint));
@@ -871,8 +860,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
         string toolName = "patchouli." + verb;
         bool legacyGlobalDeny = verb != "send" &&
                                 _settings.ToolOverrides.Any(value => value.ToolName == toolName && !value.Enabled);
-        // Materialize the legacy global deny before removing it, so granting one cell cannot
-        // accidentally grant every other domain for that verb.
         if (legacyGlobalDeny)
         {
             permissions.RemoveAll(value => value.Verb == verb);
@@ -886,8 +873,6 @@ public sealed partial class McpSettingsViewModel : SettingsSectionViewModelBase
             .Where(value => verb == "send" || value.ToolName != toolName).ToList();
         if (verb is "add")
         {
-            // Preserve the user's opt-in across the legacy migration on the next load. The
-            // per-domain deny rows above continue to restrict the other domains.
             overrides.Add(new McpToolOverride(toolName, true, null));
         }
 
@@ -989,7 +974,7 @@ public sealed partial class McpDomainPermissionRowViewModel : ViewModelBase
 {
     public McpDomainPermissionRowViewModel(McpSettingsViewModel parent, string domain, McpServerSettings settings)
     {
-        Domain = domain == "/" ? "根目录 /" : domain;
+        Domain = domain == "/" ? UiText.Get("Root") : domain;
         HasChildren = domain == "runs";
         Children = HasChildren ? parent.RunSendPermissions.Children : [];
         Cells = McpPermissionPolicy.Verbs.Select(verb =>
@@ -1025,7 +1010,9 @@ public sealed partial class McpDomainPermissionCellViewModel : ViewModelBase
         IsAggregate = domain == "runs" && verb == "send";
         Aggregate = parent.RunSendPermissions;
         IsSupported = McpPermissionPolicy.Supports(domain, verb);
-        Description = IsSupported ? domain + " / " + verb : $"{domain} 不支持 {verb}，无法授权。";
+        Description = IsSupported
+            ? domain + " / " + verb
+            : UiText.Format("DoesNotSupportCannotGrantPermission", domain, verb);
         Enabled = IsSupported && enabled;
         _initializing = false;
     }

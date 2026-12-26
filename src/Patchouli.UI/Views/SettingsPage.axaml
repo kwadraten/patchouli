@@ -1,5 +1,6 @@
 <UserControl x:Class="Patchouli.UI.Views.SettingsPage"
              xmlns="https://github.com/avaloniaui"
+             xmlns:loc="using:Patchouli.UI.Localization"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lucide="using:Patchouli.Lucide.Avalonia"
              xmlns:controls="using:Patchouli.UI.Controls"
@@ -22,11 +23,11 @@
     </Style>
   </UserControl.Styles>
   <Grid ColumnDefinitions="Auto,*">
-    <!-- Sidebar -->
     <Border Grid.Column="0" Width="260" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,1,0">
       <Border Background="{DynamicResource SurfaceContainerLowBrush}">
         <Grid RowDefinitions="Auto,*" Margin="0,10,0,0">
-          <TextBlock Text="设置" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource OnSurfaceBrush}"
+          <TextBlock Text="{loc:Text Settings}" FontSize="18" FontWeight="SemiBold"
+                     Foreground="{DynamicResource OnSurfaceBrush}"
                      Margin="16,6,16,16" />
 
           <ListBox Grid.Row="1" Classes="SidebarListBox" ItemsSource="{Binding Categories}"
@@ -46,7 +47,6 @@
       </Border>
     </Border>
 
-    <!-- Content Area -->
     <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
       <Border x:Name="SettingsHeader" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="0,0,0,1"
               Padding="32,16">
@@ -96,18 +96,28 @@
             </Grid>
           </DataTemplate>
 
-          <!-- OCR component catalogs -->
           <DataTemplate DataType="settings:OcrComponentCatalogSettingsViewModel">
             <settingsViews:OcrComponentCatalogView Classes="SettingsContent" />
           </DataTemplate>
 
-          <!-- Appearance -->
           <DataTemplate DataType="settings:AppearanceSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="主题与配色" AnchorId="appearance_theme"
-                                     Hint="明暗模式与界面配色，修改后立即应用。">
+              <controls:SettingsCard Title="{loc:Text InterfaceLanguage}" AnchorId="appearance_language"
+                                     Hint="{loc:Text RestartToApplyLanguage}">
+                <ComboBox ItemsSource="{Binding AvailableLanguages}" SelectedItem="{Binding SelectedLanguage}"
+                          AutomationProperties.Name="{loc:Text InterfaceLanguage}" MinWidth="160"
+                          HorizontalAlignment="Left">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate DataType="settings:UiLanguageOption">
+                      <TextBlock Text="{Binding DisplayName}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </controls:SettingsCard>
+              <controls:SettingsCard Title="{loc:Text ThemeAndColors}" AnchorId="appearance_theme"
+                                     Hint="{loc:Text ThemeAndColorChangesApplyImmediately}">
                 <StackPanel Spacing="12">
-                  <controls:SettingRow Label="明暗模式">
+                  <controls:SettingRow Label="{loc:Text ThemeMode}">
                     <ComboBox ItemsSource="{Binding AvailableThemeModes}" SelectedItem="{Binding SelectedThemeMode}"
                               MinWidth="160" HorizontalAlignment="Left">
                       <ComboBox.ItemTemplate>
@@ -117,7 +127,7 @@
                       </ComboBox.ItemTemplate>
                     </ComboBox>
                   </controls:SettingRow>
-                  <controls:SettingRow Label="配色方案">
+                  <controls:SettingRow Label="{loc:Text ColorPalette}">
                     <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding SelectedPalette}"
                               MinWidth="240" HorizontalAlignment="Left">
                       <ComboBox.ItemTemplate>
@@ -134,89 +144,90 @@
                   </controls:SettingRow>
                   <StackPanel Orientation="Horizontal" Spacing="6" Margin="192,0,0,0">
                     <Border Width="40" Height="24" CornerRadius="4" Background="{Binding SelectedPalette.SurfaceBrush}"
-                            BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1" ToolTip.Tip="背景" />
+                            BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
+                            ToolTip.Tip="{loc:Text Background}" />
                     <Border Width="40" Height="24" CornerRadius="4"
                             Background="{Binding SelectedPalette.TertiaryBrush}"
-                            BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1" ToolTip.Tip="强调底色" />
+                            BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
+                            ToolTip.Tip="{loc:Text AccentBackground}" />
                     <Border Width="40" Height="24" CornerRadius="4" Background="{Binding SelectedPalette.AccentBrush}"
-                            ToolTip.Tip="主色" />
+                            ToolTip.Tip="{loc:Text Primary}" />
                     <Border Width="40" Height="24" CornerRadius="4" Background="{Binding SelectedPalette.TextBrush}"
-                            ToolTip.Tip="正文文字" />
+                            ToolTip.Tip="{loc:Text BodyText}" />
                   </StackPanel>
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="阅读" AnchorId="appearance_reading">
+              <controls:SettingsCard Title="{loc:Text Reading}" AnchorId="appearance_reading">
                 <StackPanel Spacing="12">
-                  <controls:SettingRow Label="字体">
+                  <controls:SettingRow Label="{loc:Text Font}">
                     <ComboBox ItemsSource="{Binding ReadingFontFamilies}"
                               SelectedItem="{Binding SelectedReadingFontOption}"
                               MinWidth="240" HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="字号">
+                  <controls:SettingRow Label="{loc:Text FontSize}">
                     <NumericUpDown Value="{Binding ReadingFontSize}" Minimum="10" Maximum="28"
                                    Increment="1" Width="120" HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="对照翻译布局">
+                  <controls:SettingRow Label="{loc:Text TranslationLayout}">
                     <ComboBox ItemsSource="{Binding ReadingCompareModes}"
                               SelectedItem="{Binding SelectedReadingCompareMode}"
                               MinWidth="160" HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="翻页防抖（毫秒）">
+                  <controls:SettingRow Label="{loc:Text PageTurnDelayMs}">
                     <NumericUpDown Value="{Binding PageTurnDebounceMs}" Minimum="0" Maximum="1000"
                                    Increment="20" FormatString="0" Width="120" HorizontalAlignment="Left"
-                                   ToolTip.Tip="快速连续翻页时等待该时长后再加载目标页；设为 0 表示不防抖。" />
+                                   ToolTip.Tip="{loc:Text DelayLoadingUntilYouStopTurningPages}" />
                   </controls:SettingRow>
                 </StackPanel>
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>
 
-          <!-- Startup -->
           <DataTemplate DataType="settings:StartupSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="启动行为" AnchorId="startup_database" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text StartupBehavior}" AnchorId="startup_database"
+                                     Status="{Binding Status}">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="记住上次打开的数据库"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text RememberTheLastDatabase}"
                                 IsChecked="{Binding RememberLastDatabase, Mode=TwoWay}"
-                                ToolTip.Tip="关闭后每次启动使用默认运行数据库；已保存的路径不会被删除。" />
-                  <TextBlock Text="{Binding RuntimeDatabasePath, StringFormat='运行数据库：{0}'}"
+                                ToolTip.Tip="{loc:Text WhenDisabledStartupUsesTheDefaultDatabase}" />
+                  <TextBlock Text="{Binding RuntimeDatabasePath, StringFormat={loc:Text RuntimeDatabase}}"
                              Classes="SettingsStatus" TextWrapping="Wrap" />
                 </StackPanel>
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>
 
-          <!-- System integration: protocol, foreground activation, CLI and network proxy -->
           <DataTemplate DataType="settings:SystemIntegrationSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="patchouli:// 协议" AnchorId="system_protocol"
-                                     Hint="从其他应用打开文献虚拟链接时唤起 Patchouli 并定位资源。"
+              <controls:SettingsCard Title="{loc:Text PatchouliProtocol}" AnchorId="system_protocol"
+                                     Hint="{loc:Text OpenPatchouliAndNavigateToAResource}"
                                      Status="{Binding VirtualLinks.RegistrationStatus}">
-                <ToggleSwitch Classes="SettingsToggle" Content="注册 patchouli:// 协议"
+                <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text RegisterPatchouliProtocol}"
                               IsChecked="{Binding VirtualLinks.RegisterProtocol, Mode=TwoWay}"
                               IsEnabled="{Binding VirtualLinks.CanChangeRegistration}" />
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="前台显示" AnchorId="system_activation">
-                <ToggleSwitch Classes="SettingsToggle" Content="打开链接时前台显示窗口"
+              <controls:SettingsCard Title="{loc:Text WindowActivation}" AnchorId="system_activation">
+                <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text BringWindowToFrontWhenOpeningLinks}"
                               IsChecked="{Binding VirtualLinks.ActivateWindowOnProtocolOpen, Mode=TwoWay}"
-                              ToolTip.Tip="关闭后打开链接不会抢占当前窗口；最小化或托盘状态会显示任务栏或托盘提示。" />
+                              ToolTip.Tip="{loc:Text LinkFocusHint}" />
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="命令行工具 (patchouli-cli)" AnchorId="system_cli"
+              <controls:SettingsCard Title="{loc:Text CommandLinePatchouliCli}" AnchorId="system_cli"
                                      Status="{Binding Mcp.CliStatusText}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="加入 PATH" Command="{Binding Mcp.AddCliToPathCommand}" />
+                  <Button Content="{loc:Text AddToPATH}" Command="{Binding Mcp.AddCliToPathCommand}" />
                   <Button Command="{Binding Mcp.RemoveCliFromPathCommand}" Classes="Danger"
-                          ToolTip.Tip="从 PATH 移除" AutomationProperties.Name="从 PATH 移除">
+                          ToolTip.Tip="{loc:Text RemoveFromPATH}" AutomationProperties.Name="{loc:Text RemoveFromPATH}">
                     <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                   </Button>
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="网络代理" AnchorId="system_proxy"
-                                     Hint="作用于应用发起的下载、模型、样式与更新请求；密码只保存在本机凭据库。">
+              <controls:SettingsCard Title="{loc:Text NetworkProxy}" AnchorId="system_proxy"
+                                     Hint="{loc:Text AppliesToDownloadsModelsStylesAndUpdates}">
                 <settingsViews:NetworkProxySettingsView DataContext="{Binding NetworkProxy}" />
               </controls:SettingsCard>
             </StackPanel>
@@ -228,14 +239,13 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Library -->
           <DataTemplate DataType="settings:LibrarySettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="路径信息" AnchorId="library_paths">
+              <controls:SettingsCard Title="{loc:Text Paths}" AnchorId="library_paths">
                 <StackPanel Spacing="4">
-                  <TextBlock Text="{Binding RuntimeDatabasePath, StringFormat='运行数据库：\{0\}'}"
+                  <TextBlock Text="{Binding RuntimeDatabasePath, StringFormat={loc:Text RuntimeDatabase}}"
                              Classes="SettingsStatus" TextWrapping="Wrap" />
-                  <TextBlock Text="{Binding DefaultSyncRootPath, StringFormat='同步根目录：\{0\}'}"
+                  <TextBlock Text="{Binding DefaultSyncRootPath, StringFormat={loc:Text SyncRootFormat}}"
                              Classes="SettingsStatus" TextWrapping="Wrap" />
                 </StackPanel>
               </controls:SettingsCard>
@@ -243,59 +253,67 @@
               <ContentControl Content="{Binding RemoteSharing}" HorizontalContentAlignment="Stretch">
                 <ContentControl.ContentTemplate>
                   <DataTemplate x:DataType="vm:CatalogSharingViewModel">
-                    <controls:SettingsCard Title="远程访问（共享本机书库）" AnchorId="library_remote_access"
+                    <controls:SettingsCard Title="{loc:Text RemoteAccessShareLocalLibrary}"
+                                           AnchorId="library_remote_access"
                                            Status="{Binding StatusText}">
                       <StackPanel Spacing="12" IsEnabled="{Binding !Busy}">
                         <WrapPanel>
-                          <CheckBox Content="启用远程访问" IsChecked="{Binding Enabled, Mode=OneWay}"
+                          <CheckBox Content="{loc:Text EnableRemoteAccess}" IsChecked="{Binding Enabled, Mode=OneWay}"
                                     Command="{Binding ToggleCommand}" Margin="0,0,12,0" />
                           <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="监听端口" VerticalAlignment="Center" />
+                            <TextBlock Text="{loc:Text ListeningPort}" VerticalAlignment="Center" />
                             <NumericUpDown Width="120" Minimum="1" Maximum="65535" Value="{Binding Port, Mode=TwoWay}"
-                                           IsEnabled="{Binding !IsListening}" AutomationProperties.Name="监听端口" />
-                            <Button Content="刷新" Command="{Binding RefreshCommand}" />
+                                           IsEnabled="{Binding !IsListening}"
+                                           AutomationProperties.Name="{loc:Text ListeningPort}" />
+                            <Button Content="{loc:Text Refresh}" Command="{Binding RefreshCommand}" />
                           </StackPanel>
                         </WrapPanel>
 
                         <StackPanel Spacing="6">
-                          <TextBlock Text="长期可轮换凭据" FontWeight="SemiBold" />
+                          <TextBlock Text="{loc:Text RotatableLongTermCredential}" FontWeight="SemiBold" />
                           <TextBox Text="{Binding PersistentToken, Mode=TwoWay}" MaxLength="128"
-                                   PlaceholderText="输入或生成长期凭据" AutomationProperties.Name="长期凭据"
+                                   PlaceholderText="{loc:Text EnterOrGenerateALongTermCredential}"
+                                   AutomationProperties.Name="{loc:Text LongTermCredential}"
                                    Classes="Monospace" />
                           <WrapPanel>
-                            <CheckBox Content="仅只读" IsChecked="{Binding PersistentReadOnly, Mode=TwoWay}"
-                                      AutomationProperties.Name="长期凭据仅只读" Margin="0,0,12,0" />
+                            <CheckBox Content="{loc:Text ReadOnly}"
+                                      IsChecked="{Binding PersistentReadOnly, Mode=TwoWay}"
+                                      AutomationProperties.Name="{loc:Text ReadOnlyLongTermCredential}"
+                                      Margin="0,0,12,0" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                              <Button Content="应用" Command="{Binding ApplyPersistentTokenCommand}" />
-                              <Button Content="生成/轮换" Command="{Binding GeneratePersistentTokenCommand}" />
-                              <Button Content="复制" Command="{Binding CopyPersistentTokenCommand}" />
-                              <Button Content="清除" Command="{Binding ClearPersistentTokenCommand}" />
+                              <Button Content="{loc:Text Apply}" Command="{Binding ApplyPersistentTokenCommand}" />
+                              <Button Content="{loc:Text GenerateOrRotate}"
+                                      Command="{Binding GeneratePersistentTokenCommand}" />
+                              <Button Content="{loc:Text Copy}" Command="{Binding CopyPersistentTokenCommand}" />
+                              <Button Content="{loc:Text Clear}" Command="{Binding ClearPersistentTokenCommand}" />
                             </StackPanel>
                           </WrapPanel>
                         </StackPanel>
 
                         <StackPanel Spacing="6">
-                          <TextBlock Text="短期凭据签发" FontWeight="SemiBold" />
+                          <TextBlock Text="{loc:Text IssueTemporaryCredentials}" FontWeight="SemiBold" />
                           <WrapPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,12,0">
-                              <TextBlock Text="有效期（分钟）" VerticalAlignment="Center" />
+                              <TextBlock Text="{loc:Text LifetimeMinutes}" VerticalAlignment="Center" />
                               <NumericUpDown Width="100" Minimum="1" Maximum="525600"
                                              Value="{Binding ShortLivedTtlMinutes, Mode=TwoWay}"
-                                             AutomationProperties.Name="有效期（分钟）" />
-                              <Button Content="15 分" Command="{Binding SetShortLivedTtl15Command}" />
-                              <Button Content="60 分" Command="{Binding SetShortLivedTtl60Command}" />
+                                             AutomationProperties.Name="{loc:Text LifetimeMinutes}" />
+                              <Button Content="{loc:Text Label15Min}" Command="{Binding SetShortLivedTtl15Command}" />
+                              <Button Content="{loc:Text Label60Min}" Command="{Binding SetShortLivedTtl60Command}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                              <CheckBox Content="仅只读" IsChecked="{Binding ShortLivedReadOnly, Mode=TwoWay}"
-                                        AutomationProperties.Name="短期凭据仅只读" />
-                              <Button Content="签发" Command="{Binding IssueCommand}" />
-                              <Button Content="撤销" Command="{Binding RevokeCommand}" />
+                              <CheckBox Content="{loc:Text ReadOnly}"
+                                        IsChecked="{Binding ShortLivedReadOnly, Mode=TwoWay}"
+                                        AutomationProperties.Name="{loc:Text ReadOnlyTemporaryCredential}" />
+                              <Button Content="{loc:Text Issue}" Command="{Binding IssueCommand}" />
+                              <Button Content="{loc:Text Undo}" Command="{Binding RevokeCommand}" />
                             </StackPanel>
                           </WrapPanel>
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasSecret}">
                             <TextBox Text="{Binding IssuedSecret, Mode=OneWay}" IsReadOnly="True"
-                                     AutomationProperties.Name="已签发的短期凭据" Classes="Monospace" />
-                            <Button Grid.Column="1" Content="复制" Command="{Binding CopyCommand}" />
+                                     AutomationProperties.Name="{loc:Text IssuedTemporaryCredential}"
+                                     Classes="Monospace" />
+                            <Button Grid.Column="1" Content="{loc:Text Copy}" Command="{Binding CopyCommand}" />
                           </Grid>
                           <TextBlock Text="{Binding ExpiresLabel}" Classes="SettingsStatus"
                                      IsVisible="{Binding ExpiresLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -306,24 +324,26 @@
                 </ContentControl.ContentTemplate>
               </ContentControl>
 
-              <controls:SettingsCard Title="排除规则" AnchorId="library_exclusions" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text Exclusions}" AnchorId="library_exclusions"
+                                     Status="{Binding Status}">
                 <StackPanel Spacing="8">
                   <TextBox Text="{Binding ExclusionPatternsText}"
-                           PlaceholderText="每行一个正则表达式；相对路径使用 / 分隔"
+                           PlaceholderText="{loc:Text RelativePathRegexHint}"
                            AcceptsReturn="True" MinHeight="120" Classes="Monospace" />
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="文件搜索目录" AnchorId="library_roots">
+              <controls:SettingsCard Title="{loc:Text FileSearchDirectories}" AnchorId="library_roots">
                 <StackPanel Spacing="10">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <controls:PathPickerTextBox Path="{Binding FileSearchRootInput}"
                                                 SelectedRoot="{Binding SelectedFileSearchRoot}" PickerMode="Folder"
-                                                DialogTitle="选择文件搜索根目录" PlaceholderText="目录路径" />
-                    <Button Classes="FormFieldAction" Grid.Column="1" Content="添加并扫描"
+                                                DialogTitle="{loc:Text ChooseAFileSearchRoot}"
+                                                PlaceholderText="{loc:Text DirectoryPath}" />
+                    <Button Classes="FormFieldAction" Grid.Column="1" Content="{loc:Text AddAndScan}"
                             Command="{Binding AddFileSearchRootCommand}" Padding="16,0" />
                   </Grid>
-                  <Button Content="立即重新扫描" Command="{Binding RescanFileSearchRootsCommand}"
+                  <Button Content="{loc:Text RescanNow}" Command="{Binding RescanFileSearchRootsCommand}"
                           HorizontalAlignment="Left" />
                   <ItemsControl ItemsSource="{Binding FileSearchRoots}">
                     <ItemsControl.ItemTemplate>
@@ -334,16 +354,17 @@
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                        TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RootPath}" />
                             <Button Grid.Column="1" Command="{Binding MoveUpCommand}" Padding="8,4"
-                                    ToolTip.Tip="上移（第一个目录是“移动到第一个文件搜索根”导入的目标）"
-                                    AutomationProperties.Name="上移">
+                                    ToolTip.Tip="{loc:Text ImportDirectoryOrderHint}"
+                                    AutomationProperties.Name="{loc:Text MoveUp}">
                               <lucide:Lucide Icon="ChevronUp" Width="16" Height="16" />
                             </Button>
                             <Button Grid.Column="2" Command="{Binding MoveDownCommand}" Padding="8,4"
-                                    ToolTip.Tip="下移" AutomationProperties.Name="下移">
+                                    ToolTip.Tip="{loc:Text MoveDown}" AutomationProperties.Name="{loc:Text MoveDown}">
                               <lucide:Lucide Icon="ChevronDown" Width="16" Height="16" />
                             </Button>
                             <Button Grid.Column="3" Command="{Binding DeleteCommand}" Classes="Danger"
-                                    Padding="8,4" ToolTip.Tip="移除" AutomationProperties.Name="移除">
+                                    Padding="8,4" ToolTip.Tip="{loc:Text Remove}"
+                                    AutomationProperties.Name="{loc:Text Remove}">
                               <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                             </Button>
                           </Grid>
@@ -356,12 +377,12 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Import -->
           <DataTemplate DataType="settings:ImportSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="整本失败阈值" AnchorId="import_threshold" Status="{Binding Status}">
-                <controls:SettingRow Label="失败页比例阈值"
-                                     Hint="失败页比例超过阈值时回滚整本导入；其余失败页保留为占位页。">
+              <controls:SettingsCard Title="{loc:Text BookImportFailureThreshold}" AnchorId="import_threshold"
+                                     Status="{Binding Status}">
+                <controls:SettingRow Label="{loc:Text FailedPageRatio}"
+                                     Hint="{loc:Text RollBackTheEntireImportAboveThis}">
                   <StackPanel Orientation="Horizontal" Spacing="8">
                     <NumericUpDown Value="{Binding MaxFailedPageRatioPercent}" Minimum="0" Maximum="90"
                                    Increment="5" Width="120" />
@@ -370,10 +391,10 @@
                   </StackPanel>
                 </controls:SettingRow>
               </controls:SettingsCard>
-              <controls:SettingsCard Title="文件处理行为" AnchorId="import_behavior">
+              <controls:SettingsCard Title="{loc:Text FileHandling}" AnchorId="import_behavior">
                 <StackPanel Spacing="12">
-                  <controls:SettingRow Label="MCP add 导入 PDF"
-                                       Hint="移动操作会改变源文件位置；首个搜索目录不可写时导入失败。">
+                  <controls:SettingRow Label="{loc:Text PDFsImportedByMCPAdd}"
+                                       Hint="{loc:Text MovingChangesTheSourceLocationImportFails}">
                     <ComboBox ItemsSource="{Binding BehaviorOptions}" SelectedItem="{Binding McpAddBehaviorOption}"
                               MinWidth="240" HorizontalAlignment="Left">
                       <ComboBox.ItemTemplate>
@@ -383,7 +404,7 @@
                       </ComboBox.ItemTemplate>
                     </ComboBox>
                   </controls:SettingRow>
-                  <controls:SettingRow Label="窗口拖放 PDF">
+                  <controls:SettingRow Label="{loc:Text PDFsDroppedIntoTheWindow}">
                     <ComboBox ItemsSource="{Binding BehaviorOptions}"
                               SelectedItem="{Binding PdfDragDropBehaviorOption}"
                               MinWidth="240" HorizontalAlignment="Left">
@@ -399,10 +420,9 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Local file management -->
           <DataTemplate DataType="settings:LocalFileManagementSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="页面渲染缓存" AnchorId="local_renders"
+              <controls:SettingsCard Title="{loc:Text PageRenderCache}" AnchorId="local_renders"
                                      IsVisible="{Binding HasPageRenderCache}">
                 <StackPanel Spacing="12">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
@@ -418,15 +438,16 @@
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                       </StackPanel>
                     </StackPanel>
-                    <Button Grid.Column="1" Content="打开目录" Command="{Binding OpenPageRenderCacheCommand}"
+                    <Button Grid.Column="1" Content="{loc:Text OpenFolder}"
+                            Command="{Binding OpenPageRenderCacheCommand}"
                             Padding="12,4" VerticalAlignment="Center" />
                     <Button Grid.Column="2" Command="{Binding ClearPageRenderCacheCommand}" Classes="Danger"
-                            Padding="12,4" VerticalAlignment="Center" ToolTip.Tip="清理"
-                            AutomationProperties.Name="清理">
+                            Padding="12,4" VerticalAlignment="Center" ToolTip.Tip="{loc:Text CleanUp}"
+                            AutomationProperties.Name="{loc:Text CleanUp}">
                       <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                     </Button>
                   </Grid>
-                  <controls:SettingRow Label="上限" Hint="超出后按最近使用时间清理旧缓存。">
+                  <controls:SettingRow Label="{loc:Text Limit}" Hint="{loc:Text EvictLeastRecentlyUsedEntriesWhenOver}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                       <NumericUpDown Value="{Binding RenderCacheLimitMiB}" Minimum="32" Maximum="16384"
                                      Increment="128" FormatString="0" Width="140" />
@@ -434,17 +455,18 @@
                                  Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     </StackPanel>
                   </controls:SettingRow>
-                  <controls:SettingRow Label="PNG 质量" Hint="仅影响新渲染的页面。">
+                  <controls:SettingRow Label="{loc:Text PNGQuality}" Hint="{loc:Text AppliesToNewlyRenderedPagesOnly}">
                     <NumericUpDown Value="{Binding RenderCachePngQuality}" Minimum="1" Maximum="100"
                                    Increment="5" FormatString="0" Width="120" />
                   </controls:SettingRow>
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="托管位置" AnchorId="local_managed" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text ManagedLocations}" AnchorId="local_managed"
+                                     Status="{Binding Status}">
                 <controls:SettingsCard.Actions>
-                  <Button Command="{Binding RefreshCommand}" ToolTip.Tip="刷新"
-                          AutomationProperties.Name="刷新">
+                  <Button Command="{Binding RefreshCommand}" ToolTip.Tip="{loc:Text Refresh}"
+                          AutomationProperties.Name="{loc:Text Refresh}">
                     <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                   </Button>
                 </controls:SettingsCard.Actions>
@@ -465,12 +487,13 @@
                                          Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             </StackPanel>
                           </StackPanel>
-                          <Button Grid.Column="1" Content="下载" Command="{Binding DownloadCommand}"
+                          <Button Grid.Column="1" Content="{loc:Text Download}" Command="{Binding DownloadCommand}"
                                   IsVisible="{Binding CanDownload}" Padding="12,4" />
-                          <Button Grid.Column="2" Content="打开目录" Command="{Binding OpenCommand}" Padding="12,4" />
+                          <Button Grid.Column="2" Content="{loc:Text OpenFolder}" Command="{Binding OpenCommand}"
+                                  Padding="12,4" />
                           <Button Grid.Column="3" Command="{Binding ClearCommand}" Classes="Danger"
-                                  IsVisible="{Binding CanClear}" Padding="12,4" ToolTip.Tip="清理"
-                                  AutomationProperties.Name="清理">
+                                  IsVisible="{Binding CanClear}" Padding="12,4" ToolTip.Tip="{loc:Text CleanUp}"
+                                  AutomationProperties.Name="{loc:Text CleanUp}">
                             <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                           </Button>
                         </Grid>
@@ -482,32 +505,32 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Sync -->
           <DataTemplate DataType="settings:SyncSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="本机同步绑定" AnchorId="sync_binding"
-                                     Hint="MCP 配置、凭据与运行状态仅保存在本机。">
+              <controls:SettingsCard Title="{loc:Text DeviceSyncSettings}" AnchorId="sync_binding"
+                                     Hint="{loc:Text MCPSettingsCredentialsAndRuntimeStateStay}">
                 <StackPanel Spacing="10">
-                  <TextBlock Text="{Binding DeviceId, StringFormat='设备 ID：\{0\}'}" Classes="SettingsStatus" />
-                  <controls:SettingRow Label="设备名称">
-                    <TextBox Text="{Binding DeviceName}" PlaceholderText="设备名称" MinWidth="320"
+                  <TextBlock Text="{Binding DeviceId, StringFormat={loc:Text DeviceID}}" Classes="SettingsStatus" />
+                  <controls:SettingRow Label="{loc:Text DeviceName}">
+                    <TextBox Text="{Binding DeviceName}" PlaceholderText="{loc:Text DeviceName}" MinWidth="320"
                              HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="同步目录" HorizontalContentAlignment="Stretch">
+                  <controls:SettingRow Label="{loc:Text SyncFolder}" HorizontalContentAlignment="Stretch">
                     <controls:PathPickerTextBox Path="{Binding SyncRoot}" PickerMode="Folder"
-                                                DialogTitle="选择本机同步目录" PlaceholderText="本机同步目录" />
+                                                DialogTitle="{loc:Text ChooseLocalSyncFolder}"
+                                                PlaceholderText="{loc:Text LocalSyncFolder}" />
                   </controls:SettingRow>
-                  <TextBlock Text="{Binding SnapshotOperationStateText, StringFormat='最近同步状态：{0}'}"
+                  <TextBlock Text="{Binding SnapshotOperationStateText, StringFormat={loc:Text LastSyncStatus}}"
                              Classes="SettingsStatusSuccess" />
                   <TextBlock Text="{Binding SnapshotOperationMessage}" Classes="SettingsStatus" TextWrapping="Wrap" />
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="随库同步" AnchorId="sync_scope">
+              <controls:SettingsCard Title="{loc:Text SyncWithLibrary}" AnchorId="sync_scope">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="随库同步元数据来源优先级"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text SyncMetadataSourcePrioritiesWithLibrary}"
                                 IsChecked="{Binding SyncMetadataLookup}" />
-                  <Expander Header="同步范围" HorizontalAlignment="Stretch">
+                  <Expander Header="{loc:Text SyncScope}" HorizontalAlignment="Stretch">
                     <Grid Grid.IsSharedSizeScope="True">
                       <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -522,10 +545,11 @@
                             <ColumnDefinition SharedSizeGroup="ScopeColC" Width="0.8*" />
                             <ColumnDefinition SharedSizeGroup="ScopeColD" Width="1.2*" />
                           </Grid.ColumnDefinitions>
-                          <TextBlock Text="设置项" FontSize="11" FontWeight="SemiBold" />
-                          <TextBlock Grid.Column="1" Text="同步策略" FontSize="11" FontWeight="SemiBold" />
-                          <TextBlock Grid.Column="2" Text="存储位置" FontSize="11" FontWeight="SemiBold" />
-                          <TextBlock Grid.Column="3" Text="传播方式" FontSize="11" FontWeight="SemiBold" />
+                          <TextBlock Text="{loc:Text Setting}" FontSize="11" FontWeight="SemiBold" />
+                          <TextBlock Grid.Column="1" Text="{loc:Text SyncPolicy}" FontSize="11" FontWeight="SemiBold" />
+                          <TextBlock Grid.Column="2" Text="{loc:Text StorageLocation}" FontSize="11"
+                                     FontWeight="SemiBold" />
+                          <TextBlock Grid.Column="3" Text="{loc:Text Propagation}" FontSize="11" FontWeight="SemiBold" />
                         </Grid>
                       </Border>
                       <ItemsControl Grid.Row="1" ItemsSource="{Binding SettingScopeRows}">
@@ -565,21 +589,21 @@
                     </Grid>
                   </Expander>
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="打开同步中心" Command="{Binding OpenSyncCenterCommand}" />
-                    <Button Content="立即发布" Command="{Binding PublishSnapshotCommand}" />
-                    <Button Content="检查传入快照" Command="{Binding CheckIncomingSnapshotCommand}" />
-                    <Button Content="导出快照包" Command="{Binding ExportSnapshotPackageCommand}" />
+                    <Button Content="{loc:Text OpenSyncCenter}" Command="{Binding OpenSyncCenterCommand}" />
+                    <Button Content="{loc:Text PublishNow}" Command="{Binding PublishSnapshotCommand}" />
+                    <Button Content="{loc:Text CheckIncomingSnapshots}"
+                            Command="{Binding CheckIncomingSnapshotCommand}" />
+                    <Button Content="{loc:Text ExportSnapshotPackage}" Command="{Binding ExportSnapshotPackageCommand}" />
                   </StackPanel>
                 </StackPanel>
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>
 
-          <!-- OCR presets -->
           <DataTemplate DataType="settings:OcrProviderSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="预设选择" AnchorId="ocr_presets"
-                                     Hint="「自动」沿用引擎默认；预设变更不影响正在运行的任务。">
+              <controls:SettingsCard Title="{loc:Text PresetSelection}" AnchorId="ocr_presets"
+                                     Hint="{loc:Text EngineDefaultsHint}">
                 <StackPanel Spacing="10">
                   <controls:SettingRow Label="{Binding DocumentPresetPicker.ScopeLabel}">
                     <ComboBox ItemsSource="{Binding DocumentPresetPicker.Options}"
@@ -599,21 +623,22 @@
                               SelectedItem="{Binding RegionPresetPicker.SelectedOption}"
                               HorizontalAlignment="Stretch" />
                   </controls:SettingRow>
-                  <ToggleSwitch Classes="SettingsToggle" Content="启用不同OCR预设并行"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text RunDifferentOCRPresetsInParallel}"
                                 IsChecked="{Binding EnableDifferentOcrPresetsParallel}"
-                                AutomationProperties.Name="启用不同OCR预设并行" />
+                                AutomationProperties.Name="{loc:Text RunDifferentOCRPresetsInParallel}" />
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="预设编排" AnchorId="ocr_presets_rows" Status="{Binding PresetStatus}">
+              <controls:SettingsCard Title="{loc:Text PresetConfiguration}" AnchorId="ocr_presets_rows"
+                                     Status="{Binding PresetStatus}">
                 <controls:SettingsCard.Actions>
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Command="{Binding RefreshPresetRowsCommand}" ToolTip.Tip="刷新预设列表"
-                            AutomationProperties.Name="刷新预设列表">
+                    <Button Command="{Binding RefreshPresetRowsCommand}" ToolTip.Tip="{loc:Text RefreshPresets}"
+                            AutomationProperties.Name="{loc:Text RefreshPresets}">
                       <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                     </Button>
-                    <Button Command="{Binding AddPresetRowCommand}" ToolTip.Tip="新建 OCR 预设"
-                            AutomationProperties.Name="新建 OCR 预设">
+                    <Button Command="{Binding AddPresetRowCommand}" ToolTip.Tip="{loc:Text NewOCRPreset}"
+                            AutomationProperties.Name="{loc:Text NewOCRPreset}">
                       <lucide:Lucide Icon="Plus" Width="16" Height="16" />
                     </Button>
                   </StackPanel>
@@ -623,15 +648,15 @@
                           CanUserResizeColumns="True" MinHeight="140" MaxHeight="360"
                           HorizontalAlignment="Stretch">
                   <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="预设名称" Width="1.4*">
+                    <DataGridTemplateColumn Header="{loc:Text PresetName}" Width="1.4*">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate DataType="settings:OcrPresetCompositionRowViewModel">
-                          <TextBox Text="{Binding Name}" PlaceholderText="预设名称"
+                          <TextBox Text="{Binding Name}" PlaceholderText="{loc:Text PresetName}"
                                    IsEnabled="{Binding CanEdit}" Margin="2" VerticalAlignment="Center" />
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="图像 OCR 引擎" Width="*">
+                    <DataGridTemplateColumn Header="{loc:Text ImageOCREngine}" Width="*">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate DataType="settings:OcrPresetCompositionRowViewModel">
                           <ComboBox ItemsSource="{Binding EngineOptions}" SelectedItem="{Binding SelectedEngine}"
@@ -646,7 +671,7 @@
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="文本层提供器" Width="*">
+                    <DataGridTemplateColumn Header="{loc:Text TextLayerProvider}" Width="*">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate DataType="settings:OcrPresetCompositionRowViewModel">
                           <ComboBox ItemsSource="{Binding ProviderOptions}" SelectedItem="{Binding SelectedProvider}"
@@ -661,17 +686,17 @@
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="缺文本层回退" Width="Auto">
+                    <DataGridTemplateColumn Header="{loc:Text MissingTextLayerFallback}" Width="Auto">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate DataType="settings:OcrPresetCompositionRowViewModel">
                           <ToggleSwitch IsChecked="{Binding MissingTextFallback}"
                                         IsEnabled="{Binding CanChooseMissingTextFallback}"
                                         HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4"
-                                        ToolTip.Tip="页面没有可用原生文本层时，将该页交给图像 OCR 引擎识别（默认开启）；取消勾选则该页报告错误" />
+                                        ToolTip.Tip="{loc:Text UseImageOCRWhenAPageHas}" />
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="状态" Width="*">
+                    <DataGridTemplateColumn Header="{loc:Text Status}" Width="*">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate DataType="settings:OcrPresetCompositionRowViewModel">
                           <TextBlock Text="{Binding StatusText}" FontSize="12" TextWrapping="Wrap"
@@ -680,23 +705,23 @@
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="操作" Width="Auto">
+                    <DataGridTemplateColumn Header="{loc:Text Actions}" Width="Auto">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate DataType="settings:OcrPresetCompositionRowViewModel">
                           <StackPanel Orientation="Horizontal" Spacing="4" Margin="2" VerticalAlignment="Center">
                             <Button Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}"
-                                    ToolTip.Tip="保存预设（组件变更会冻结为新版本）"
-                                    AutomationProperties.Name="保存预设">
+                                    ToolTip.Tip="{loc:Text SavePresetAndSnapshotComponentChangesAs}"
+                                    AutomationProperties.Name="{loc:Text SavePreset}">
                               <lucide:Lucide Icon="Save" Width="16" Height="16" />
                             </Button>
                             <Button Command="{Binding RefreshConfigCommand}" IsEnabled="{Binding CanEdit}"
-                                    ToolTip.Tip="重新捕获当前组件配置为新版本"
-                                    AutomationProperties.Name="刷新组件配置">
+                                    ToolTip.Tip="{loc:Text CaptureCurrentComponentSettingsAsANew}"
+                                    AutomationProperties.Name="{loc:Text RefreshComponentSettings}">
                               <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                             </Button>
                             <Button Command="{Binding ArchiveCommand}" Classes="Danger"
-                                    ToolTip.Tip="归档预设（历史版本保留）"
-                                    AutomationProperties.Name="归档预设">
+                                    ToolTip.Tip="{loc:Text ArchivePresetAndRetainHistory}"
+                                    AutomationProperties.Name="{loc:Text ArchivePreset}">
                               <lucide:Lucide Icon="Archive" Width="16" Height="16" />
                             </Button>
                           </StackPanel>
@@ -709,7 +734,6 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- OCR components: three catalog cards in one tab -->
           <DataTemplate DataType="settings:OcrComponentsSettingsViewModel">
             <StackPanel Classes="SettingsContent">
               <settingsViews:OcrComponentCatalogView DataContext="{Binding LayoutModels}" />
@@ -718,43 +742,44 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Translation -->
           <DataTemplate DataType="settings:TranslationDefaultsViewModel">
             <ContentControl Content="{Binding Settings}">
               <ContentControl.ContentTemplate>
                 <DataTemplate DataType="settings:LlmSettingsViewModel">
                   <StackPanel Classes="SettingsContent">
-                    <controls:SettingsCard Title="文献翻译" AnchorId="translation_defaults"
+                    <controls:SettingsCard Title="{loc:Text DocumentTranslation}" AnchorId="translation_defaults"
                                            Status="{Binding TranslationErrorMessage}"
                                            StatusForeground="{DynamicResource ErrorBrush}">
                       <StackPanel Spacing="12">
-                        <controls:SettingRow Label="默认引擎">
+                        <controls:SettingRow Label="{loc:Text DefaultEngine}">
                           <ComboBox ItemsSource="{Binding TranslationEngineOptions}"
                                     SelectedItem="{Binding SelectedTranslationEngine}"
                                     DisplayMemberBinding="{Binding Name}" MinWidth="240"
                                     HorizontalAlignment="Left" />
                         </controls:SettingRow>
-                        <controls:SettingRow Label="默认目标语言"
-                                             Hint="引擎未覆盖时使用。">
+                        <controls:SettingRow Label="{loc:Text DefaultTargetLanguage}"
+                                             Hint="{loc:Text UsedUnlessTheEngineOverridesIt}">
                           <ComboBox x:Name="TranslationTargetLanguageSelector"
                                     ItemsSource="{Binding TranslationLanguageOptions}"
                                     SelectedItem="{Binding SelectedTranslationLanguage}"
                                     DisplayMemberBinding="{Binding DisplayName}" MinWidth="240"
                                     MaxDropDownHeight="360" HorizontalAlignment="Left"
-                                    AutomationProperties.Name="目标语言" />
+                                    AutomationProperties.Name="{loc:Text TargetLanguage}" />
                         </controls:SettingRow>
                       </StackPanel>
                     </controls:SettingsCard>
 
-                    <controls:SettingsCard Title="翻译引擎" AnchorId="translation_engines">
+                    <controls:SettingsCard Title="{loc:Text TranslationEngine}" AnchorId="translation_engines">
                       <controls:SettingsCard.Actions>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                           <Button Command="{Binding RefreshTranslationEnginesCommand}"
-                                  ToolTip.Tip="刷新列表" AutomationProperties.Name="刷新列表">
+                                  ToolTip.Tip="{loc:Text RefreshList}"
+                                  AutomationProperties.Name="{loc:Text RefreshList}">
                             <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                           </Button>
                           <Button Tag="Translation" Click="AddExtensionClicked"
-                                  ToolTip.Tip="添加扩展" AutomationProperties.Name="添加扩展">
+                                  ToolTip.Tip="{loc:Text AddExtension}"
+                                  AutomationProperties.Name="{loc:Text AddExtension}">
                             <lucide:Lucide Icon="Plus" Width="16" Height="16" />
                           </Button>
                         </StackPanel>
@@ -771,12 +796,14 @@
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                                   <Button Tag="{Binding Id}" Click="ExtensionSourceClicked"
-                                          ToolTip.Tip="查看扩展源码" AutomationProperties.Name="扩展源码">
+                                          ToolTip.Tip="{loc:Text ViewExtensionSource}"
+                                          AutomationProperties.Name="{loc:Text ExtensionSource}">
                                     <lucide:Lucide Icon="BookOpen" Width="16" Height="16" />
                                   </Button>
                                   <Button x:Name="ConfigureExtensionButton" Tag="{Binding Id}"
                                           Click="ConfigureExtensionClicked" VerticalAlignment="Center"
-                                          ToolTip.Tip="配置引擎" AutomationProperties.Name="配置引擎">
+                                          ToolTip.Tip="{loc:Text ConfigureEngine}"
+                                          AutomationProperties.Name="{loc:Text ConfigureEngine}">
                                     <lucide:Lucide Icon="Settings" Width="16" Height="16" />
                                   </Button>
                                 </StackPanel>
@@ -792,20 +819,19 @@
             </ContentControl>
           </DataTemplate>
 
-          <!-- LLM -->
           <DataTemplate DataType="settings:LlmSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="默认模型" AnchorId="llm_default"
-                                     Hint="引擎未指定服务商或模型时使用。">
+              <controls:SettingsCard Title="{loc:Text DefaultModel}" AnchorId="llm_default"
+                                     Hint="{loc:Text UsedWhenTheEngineSpecifiesNoProvider}">
                 <StackPanel Spacing="10">
-                  <controls:SettingRow Label="服务商">
+                  <controls:SettingRow Label="{loc:Text Provider}">
                     <ComboBox ItemsSource="{Binding ChatProviderOptions}"
                               DisplayMemberBinding="{Binding DisplayName}"
                               SelectedItem="{Binding SelectedChatProvider}"
                               PlaceholderText="{Binding ChatProviderPlaceholder}"
                               HorizontalAlignment="Stretch" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="模型">
+                  <controls:SettingRow Label="{loc:Text Model}">
                     <ComboBox IsEditable="True" ItemsSource="{Binding ChatModelOptions}"
                               SelectedItem="{Binding SelectedChatModel}" Text="{Binding ChatModel}"
                               HorizontalAlignment="Stretch" />
@@ -813,23 +839,23 @@
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="服务商配置" AnchorId="llm_providers">
+              <controls:SettingsCard Title="{loc:Text ProviderSettings}" AnchorId="llm_providers">
                 <controls:SettingsCard.Actions>
                   <StackPanel Orientation="Horizontal" Spacing="8">
                     <ComboBox ItemsSource="{Binding AvailableProviderOptions}"
                               DisplayMemberBinding="{Binding DisplayName}"
                               SelectedItem="{Binding SelectedProviderToAdd}"
                               IsEnabled="{Binding !HasPendingProvider}" MinWidth="180" />
-                    <Button Command="{Binding AddProviderCommand}" ToolTip.Tip="添加 Provider"
-                            AutomationProperties.Name="添加 Provider">
+                    <Button Command="{Binding AddProviderCommand}" ToolTip.Tip="{loc:Text AddProvider}"
+                            AutomationProperties.Name="{loc:Text AddProvider}">
                       <lucide:Lucide Icon="Plus" Width="16" Height="16" />
                     </Button>
-                    <Button Content="取消添加" Command="{Binding CancelAddProviderCommand}"
+                    <Button Content="{loc:Text CancelAdding}" Command="{Binding CancelAddProviderCommand}"
                             IsVisible="{Binding HasPendingProvider}" />
                   </StackPanel>
                 </controls:SettingsCard.Actions>
                 <StackPanel Spacing="8">
-                  <TextBlock Text="尚未添加 Provider。选择服务后填写模型和凭据，即可启用。"
+                  <TextBlock Text="{loc:Text EmptyProvidersHint}"
                              IsVisible="{Binding HasNoProviders}" Classes="SettingsStatus" TextWrapping="Wrap" />
                   <ItemsControl ItemsSource="{Binding VisibleProviders}">
                     <ItemsControl.ItemTemplate>
@@ -842,13 +868,13 @@
                                 <Border IsVisible="{Binding RequiresBaseUrl}" Padding="6,0" CornerRadius="4"
                                         VerticalAlignment="Center"
                                         Background="{DynamicResource SurfaceContainerHighestBrush}">
-                                  <TextBlock Text="必须填写 Base URL" FontSize="11"
+                                  <TextBlock Text="{loc:Text BaseURLIsRequired}" FontSize="11"
                                              Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                 </Border>
                                 <Border IsVisible="{Binding IsAzure}" Padding="6,0" CornerRadius="4"
                                         VerticalAlignment="Center"
                                         Background="{DynamicResource SurfaceContainerHighestBrush}">
-                                  <TextBlock Text="Azure 专属字段" FontSize="11"
+                                  <TextBlock Text="{loc:Text AzureFields}" FontSize="11"
                                              Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                 </Border>
                               </StackPanel>
@@ -856,7 +882,8 @@
                                          VerticalAlignment="Center"
                                          Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             </Grid>
-                            <controls:SettingRow Label="认证方式" IsVisible="{Binding SupportsSubscription}">
+                            <controls:SettingRow Label="{loc:Text Authentication}"
+                                                 IsVisible="{Binding SupportsSubscription}">
                               <ComboBox ItemsSource="{Binding AuthenticationOptions}"
                                         DisplayMemberBinding="{Binding DisplayName}"
                                         SelectedItem="{Binding SelectedAuthenticationOption}"
@@ -865,18 +892,22 @@
                             <StackPanel IsVisible="{Binding IsSubscription}" Spacing="8">
                               <TextBlock Text="{Binding SubscriptionStatusText}" FontSize="12" TextWrapping="Wrap" />
                               <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="登录订阅" Command="{Binding LoginSubscriptionCommand}"
+                                <Button Content="{loc:Text SignInToSubscription}"
+                                        Command="{Binding LoginSubscriptionCommand}"
                                         IsEnabled="{Binding !IsSubscriptionBusy}" />
-                                <Button Content="刷新模型" Command="{Binding RefreshSubscriptionModelsCommand}"
+                                <Button Content="{loc:Text RefreshModels}"
+                                        Command="{Binding RefreshSubscriptionModelsCommand}"
                                         IsEnabled="{Binding !IsSubscriptionBusy}" />
-                                <Button Content="退出订阅" Command="{Binding LogoutSubscriptionCommand}"
+                                <Button Content="{loc:Text SignOut}" Command="{Binding LogoutSubscriptionCommand}"
                                         IsEnabled="{Binding !IsSubscriptionBusy}" />
-                                <Button Content="取消登录" Command="{Binding CancelSubscriptionLoginCommand}"
+                                <Button Content="{loc:Text CancelSignIn}"
+                                        Command="{Binding CancelSubscriptionLoginCommand}"
                                         IsVisible="{Binding LoginSubscriptionCommand.IsRunning}" />
                               </StackPanel>
                               <ComboBox ItemsSource="{Binding SubscriptionModels}"
                                         SelectedItem="{Binding SelectedSubscriptionModel}"
-                                        PlaceholderText="登录后选择订阅账号可用的模型" HorizontalAlignment="Stretch" />
+                                        PlaceholderText="{loc:Text SignInToChooseAModelAvailable}"
+                                        HorizontalAlignment="Stretch" />
                             </StackPanel>
                             <StackPanel Spacing="8" IsVisible="{Binding !IsSubscription}">
                               <controls:SettingRow Label="Base URL">
@@ -892,7 +923,8 @@
                               <TextBlock Text="{Binding DiagnosticText}" FontSize="11" VerticalAlignment="Center"
                                          Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
                               <Button Grid.Column="1" Classes="Danger" Command="{Binding RemoveConnectionCommand}"
-                                      ToolTip.Tip="移除连接" AutomationProperties.Name="移除连接">
+                                      ToolTip.Tip="{loc:Text RemoveConnection}"
+                                      AutomationProperties.Name="{loc:Text RemoveConnection}">
                                 <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                               </Button>
                             </Grid>
@@ -900,15 +932,17 @@
                               <Separator />
                               <controls:SettingRow Label="Subscription"
                                                    IsVisible="{Binding IsAzureSubscriptionRequired}">
-                                <TextBox Text="{Binding Subscription}" PlaceholderText="Azure 资源（subscription）名称"
+                                <TextBox Text="{Binding Subscription}"
+                                         PlaceholderText="{loc:Text AzureResourceSubscriptionName}"
                                          HorizontalAlignment="Stretch" />
                               </controls:SettingRow>
                               <controls:SettingRow Label="Deployment" IsVisible="{Binding IsAzureDeploymentRequired}">
-                                <TextBox Text="{Binding Deployment}" PlaceholderText="Azure 部署名称"
+                                <TextBox Text="{Binding Deployment}" PlaceholderText="{loc:Text AzureDeploymentName}"
                                          HorizontalAlignment="Stretch" />
                               </controls:SettingRow>
                               <controls:SettingRow Label="API Version">
-                                <TextBox Text="{Binding ApiVersion}" PlaceholderText="留空使用默认 api-version"
+                                <TextBox Text="{Binding ApiVersion}"
+                                         PlaceholderText="{loc:Text LeaveBlankForDefaultApiVersion}"
                                          HorizontalAlignment="Stretch" />
                               </controls:SettingRow>
                             </StackPanel>
@@ -922,22 +956,22 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Agent -->
           <DataTemplate DataType="settings:AgentIntegrationSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="Agent 集成" AnchorId="agents_integration" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text AgentIntegration}" AnchorId="agents_integration"
+                                     Status="{Binding Status}">
                 <controls:SettingsCard.Actions>
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <ToggleSwitch Content="启用" IsChecked="{Binding Enabled}" />
+                    <ToggleSwitch Content="{loc:Text Enable}" IsChecked="{Binding Enabled}" />
                     <Button Padding="12,4" Command="{Binding DetectAllCommand}" IsEnabled="{Binding !IsDetecting}"
-                            ToolTip.Tip="重新检测" AutomationProperties.Name="重新检测">
+                            ToolTip.Tip="{loc:Text DetectAgain}" AutomationProperties.Name="{loc:Text DetectAgain}">
                       <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                     </Button>
-                    <Button Content="取消" Command="{Binding CancelOperationCommand}" IsVisible="False" />
+                    <Button Content="{loc:Text Cancel}" Command="{Binding CancelOperationCommand}" IsVisible="False" />
                   </StackPanel>
                 </controls:SettingsCard.Actions>
                 <StackPanel Spacing="10">
-                  <TextBlock Text="关闭后保留检测结果与路径设置，但不会启动 Agent。"
+                  <TextBlock Text="{loc:Text DisableAgentHint}"
                              Classes="SettingsStatus" TextWrapping="Wrap" IsVisible="{Binding !Enabled}" />
                   <ItemsControl ItemsSource="{Binding Agents}">
                     <ItemsControl.ItemTemplate>
@@ -953,7 +987,7 @@
                                   <Border IsVisible="{Binding IsDefault}" Padding="6,0" CornerRadius="4"
                                           VerticalAlignment="Center"
                                           Background="{DynamicResource SurfaceContainerHighestBrush}">
-                                    <TextBlock Text="默认" FontSize="11"
+                                    <TextBlock Text="{loc:Text Default}" FontSize="11"
                                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                   </Border>
                                 </StackPanel>
@@ -972,13 +1006,13 @@
                               </StackPanel>
                               <RadioButton Grid.Column="2" GroupName="AgentSelection" VerticalAlignment="Center"
                                            IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanManageAgent}"
-                                           ToolTip.Tip="设为默认 Agent" />
+                                           ToolTip.Tip="{loc:Text SetAsDefaultAgent}" />
                               <Button Grid.Column="3" Padding="8,4" Command="{Binding RedetectCommand}"
-                                      IsEnabled="{Binding CanManageAgent}" ToolTip.Tip="重新检测">
+                                      IsEnabled="{Binding CanManageAgent}" ToolTip.Tip="{loc:Text DetectAgain}">
                                 <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                               </Button>
                               <Button Grid.Column="4" Padding="8,4" Command="{Binding TogglePathEditorCommand}"
-                                      IsEnabled="{Binding CanManageAgent}" ToolTip.Tip="自定义路径">
+                                      IsEnabled="{Binding CanManageAgent}" ToolTip.Tip="{loc:Text CustomPath}">
                                 <lucide:Lucide Icon="FolderOpen" Width="16" Height="16" />
                               </Button>
                               <Button Grid.Column="5" Padding="8,4" Command="{Binding ToggleSkillCommand}"
@@ -997,7 +1031,7 @@
                               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <TextBlock Text="{Binding InstallStageText}" FontSize="11" VerticalAlignment="Center"
                                            Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
-                                <Button Grid.Column="1" Content="取消" Padding="10,2"
+                                <Button Grid.Column="1" Content="{loc:Text Cancel}" Padding="10,2"
                                         Command="{Binding CancelInstallCommand}" />
                               </Grid>
                             </StackPanel>
@@ -1006,7 +1040,7 @@
                                       IsEnabled="{Binding CanManageAgent}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                   <lucide:Lucide Icon="Download" Width="16" Height="16" />
-                                  <TextBlock Text="一键安装" />
+                                  <TextBlock Text="{loc:Text QuickInstall}" />
                                 </StackPanel>
                               </Button>
                             </StackPanel>
@@ -1021,26 +1055,27 @@
                                       IsEnabled="{Binding CanManageAgent}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                   <lucide:Lucide Icon="FolderOpen" Width="16" Height="16" />
-                                  <TextBlock Text="自定义路径" />
+                                  <TextBlock Text="{loc:Text CustomPath}" />
                                 </StackPanel>
                               </Button>
                               <Button Padding="12,4" Command="{Binding OpenRepositoryCommand}"
                                       IsEnabled="{Binding CanManageAgent}" IsVisible="{Binding HasRepository}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                   <lucide:Lucide Icon="ArrowUpRight" Width="16" Height="16" />
-                                  <TextBlock Text="官方安装说明" />
+                                  <TextBlock Text="{loc:Text OfficialInstallationGuide}" />
                                 </StackPanel>
                               </Button>
                             </StackPanel>
                             <StackPanel Spacing="6" IsVisible="{Binding IsPathEditorOpen}"
                                         IsEnabled="{Binding CanManageAgent}">
                               <controls:PathPickerTextBox Path="{Binding CustomPath}" PickerMode="OpenFile"
-                                                          DialogTitle="选择 Agent 可执行文件"
-                                                          PlaceholderText="选择已安装的 Agent 可执行文件" />
+                                                          DialogTitle="{loc:Text ChooseAgentExecutable}"
+                                                          PlaceholderText="{loc:Text SelectInstalledAgentExecutable}" />
                               <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="恢复自动检测" Padding="12,4"
+                                <Button Content="{loc:Text RestoreAutomaticDetection}" Padding="12,4"
                                         Command="{Binding ClearCustomPathCommand}" IsEnabled="{Binding HasCustomPath}" />
-                                <Button Content="重新检测" Padding="12,4" Command="{Binding RedetectCommand}"
+                                <Button Content="{loc:Text DetectAgain}" Padding="12,4"
+                                        Command="{Binding RedetectCommand}"
                                         IsEnabled="{Binding CanManageAgent}" />
                               </StackPanel>
                             </StackPanel>
@@ -1054,21 +1089,21 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- MCP service -->
           <DataTemplate DataType="settings:McpSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:ServiceStatusCard Title="服务状态" AnchorId="mcp_service"
+              <controls:ServiceStatusCard Title="{loc:Text ServiceStatus}" AnchorId="mcp_service"
                                           StatusText="{Binding McpStatusText}"
-                                          Endpoint="{Binding McpEndpoint, StringFormat='端点：\{0\}'}">
+                                          Endpoint="{Binding McpEndpoint, StringFormat={loc:Text Endpoint}}">
                 <controls:ServiceStatusCard.Actions>
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="停止" Command="{Binding StopMcpCommand}" ToolTip.Tip="关闭 MCP 服务。" />
-                    <Button Content="启动" Command="{Binding StartMcpCommand}" Classes="Primary" />
+                    <Button Content="{loc:Text Stop}" Command="{Binding StopMcpCommand}"
+                            ToolTip.Tip="{loc:Text StopTheMCPService}" />
+                    <Button Content="{loc:Text Start}" Command="{Binding StartMcpCommand}" Classes="Primary" />
                   </StackPanel>
                 </controls:ServiceStatusCard.Actions>
                 <controls:ServiceStatusCard.EndpointActions>
-                  <Button Content="复制" Command="{Binding CopyEndpointCommand}"
-                          ToolTip.Tip="复制端点到剪贴板" Padding="10,2" />
+                  <Button Content="{loc:Text Copy}" Command="{Binding CopyEndpointCommand}"
+                          ToolTip.Tip="{loc:Text CopyEndpointToClipboard}" Padding="10,2" />
                 </controls:ServiceStatusCard.EndpointActions>
                 <controls:ServiceStatusCard.Banner>
                   <Border Background="{DynamicResource ErrorContainerBrush}"
@@ -1078,8 +1113,9 @@
                       <TextBlock Text="{Binding SaveAndRestartBannerText}" FontWeight="Bold"
                                  Foreground="{DynamicResource OnErrorContainerBrush}" />
                       <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="保存并重启服务" Command="{Binding SaveAndRestartCommand}" Classes="Primary" />
-                        <Button Content="放弃更改" Command="{Binding DiscardChangesCommand}"
+                        <Button Content="{loc:Text SaveAndRestartService}" Command="{Binding SaveAndRestartCommand}"
+                                Classes="Primary" />
+                        <Button Content="{loc:Text DiscardChanges}" Command="{Binding DiscardChangesCommand}"
                                 IsVisible="{Binding IsDirty}" />
                       </StackPanel>
                     </StackPanel>
@@ -1087,69 +1123,73 @@
                 </controls:ServiceStatusCard.Banner>
               </controls:ServiceStatusCard>
 
-              <controls:SettingsCard Title="监听设置" AnchorId="mcp_listen" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text ListenerSettings}" AnchorId="mcp_listen"
+                                     Status="{Binding Status}">
                 <StackPanel Spacing="10">
-                  <controls:SettingRow Label="端口" Hint="修改后需保存并重启服务。">
+                  <controls:SettingRow Label="{loc:Text Port}" Hint="{loc:Text SaveAndRestartTheServiceToApply}">
                     <NumericUpDown Value="{Binding Port}" Minimum="1024" Maximum="65535" Width="160"
                                    HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="Bind 地址">
-                    <TextBox Text="{Binding BindAddress}" PlaceholderText="127.0.0.1 或 0.0.0.0"
+                  <controls:SettingRow Label="{loc:Text BindAddress}">
+                    <TextBox Text="{Binding BindAddress}" PlaceholderText="{loc:Text BindAddressPlaceholder}"
                              MinWidth="320" HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <controls:SettingRow Label="协议">
+                  <controls:SettingRow Label="{loc:Text Protocol}">
                     <TextBlock Text="Streamable HTTP" VerticalAlignment="Center"
                                ToolTip.Tip="{Binding TransportDescription}" />
                   </controls:SettingRow>
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="外部访问控制" AnchorId="mcp_external">
+              <controls:SettingsCard Title="{loc:Text ExternalAccess}" AnchorId="mcp_external">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="允许局域网访问" IsChecked="{Binding AllowExternalAccess}" />
-                  <ToggleSwitch Classes="SettingsToggle" Content="JSON-RPC 请求需要 Bearer Token"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text AllowLANAccess}"
+                                IsChecked="{Binding AllowExternalAccess}" />
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text RequireABearerTokenForJSONRPC}"
                                 IsChecked="{Binding AuthRequired}" />
                   <Border Background="{DynamicResource ErrorContainerBrush}" BorderBrush="{DynamicResource ErrorBrush}"
                           BorderThickness="1" CornerRadius="4" Padding="12"
                           IsVisible="{Binding IsAllowExternalAccessWarningVisible}">
                     <StackPanel Spacing="6">
-                      <TextBlock Text="警告：暴露于 0.0.0.0 但未配置鉴权 Token" FontWeight="Bold"
+                      <TextBlock Text="{loc:Text UnauthenticatedListenerWarning}" FontWeight="Bold"
                                  Foreground="{DynamicResource OnErrorContainerBrush}" />
-                      <TextBlock Text="为了保护您的电脑，外部请求将被阻塞。请生成一个 Server Token 启用鉴权。"
+                      <TextBlock Text="{loc:Text ExternalRequestsAreBlockedToProtectYour}"
                                  Foreground="{DynamicResource OnErrorContainerBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                   </Border>
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="安全鉴权" AnchorId="mcp_token">
+              <controls:SettingsCard Title="{loc:Text SecurityAuthentication}" AnchorId="mcp_token">
                 <controls:SettingRow Label="Server Token" HorizontalContentAlignment="Stretch">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox Text="{Binding ServerToken}" PlaceholderText="留空则无鉴权" />
-                    <Button Grid.Column="1" Content="随机生成" Command="{Binding GenerateTokenCommand}" />
+                    <TextBox Text="{Binding ServerToken}"
+                             PlaceholderText="{loc:Text LeaveBlankToDisableAuthentication}" />
+                    <Button Grid.Column="1" Content="{loc:Text GenerateRandomly}"
+                            Command="{Binding GenerateTokenCommand}" />
                   </Grid>
                 </controls:SettingRow>
               </controls:SettingsCard>
 
               <controls:SettingsCard Title="CORS" AnchorId="mcp_cors">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="启用 CORS" IsChecked="{Binding CorsEnabled}" />
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text EnableCORS}"
+                                IsChecked="{Binding CorsEnabled}" />
                   <TextBox Text="{Binding AllowedOriginsText}" AcceptsReturn="True" MinHeight="72"
-                           PlaceholderText="每行一个 allowed origin，例如 http://localhost:3000" />
+                           PlaceholderText="{loc:Text OneAllowedOriginPerLineEG}" />
                 </StackPanel>
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>
 
-          <!-- MCP permissions (same owner, separate tab) -->
           <DataTemplate DataType="settings:McpPermissionsSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:ServiceStatusCard Title="MCP 服务" AnchorId="permissions_matrix"
+              <controls:ServiceStatusCard Title="{loc:Text MCPService}" AnchorId="permissions_matrix"
                                           StatusText="{Binding Mcp.McpStatusText}">
                 <controls:ServiceStatusCard.Actions>
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="停止" Command="{Binding Mcp.StopMcpCommand}" />
-                    <Button Content="启动" Command="{Binding Mcp.StartMcpCommand}" Classes="Primary" />
+                    <Button Content="{loc:Text Stop}" Command="{Binding Mcp.StopMcpCommand}" />
+                    <Button Content="{loc:Text Start}" Command="{Binding Mcp.StartMcpCommand}" Classes="Primary" />
                   </StackPanel>
                 </controls:ServiceStatusCard.Actions>
                 <controls:ServiceStatusCard.Banner>
@@ -1160,9 +1200,10 @@
                       <TextBlock Text="{Binding Mcp.SaveAndRestartBannerText}" FontWeight="Bold"
                                  Foreground="{DynamicResource OnErrorContainerBrush}" />
                       <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="保存并重启服务" Command="{Binding Mcp.SaveAndRestartCommand}"
+                        <Button Content="{loc:Text SaveAndRestartService}"
+                                Command="{Binding Mcp.SaveAndRestartCommand}"
                                 Classes="Primary" />
-                        <Button Content="放弃更改" Command="{Binding Mcp.DiscardChangesCommand}"
+                        <Button Content="{loc:Text DiscardChanges}" Command="{Binding Mcp.DiscardChangesCommand}"
                                 IsVisible="{Binding Mcp.IsDirty}" />
                       </StackPanel>
                     </StackPanel>
@@ -1170,12 +1211,12 @@
                 </controls:ServiceStatusCard.Banner>
               </controls:ServiceStatusCard>
 
-              <controls:SettingsCard Title="资源访问权限" AnchorId="permissions_resource"
-                                     Hint="修改后对后续 MCP/CLI 调用生效；MCP 服务需重新加载。">
+              <controls:SettingsCard Title="{loc:Text ResourcePermissions}" AnchorId="permissions_resource"
+                                     Hint="{loc:Text ChangesApplyToFutureMCPCLICalls}">
                 <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                   <StackPanel MinWidth="544" Spacing="4">
                     <Grid ColumnDefinitions="160,64,64,64,64,64,64">
-                      <TextBlock Text="VFS 域" />
+                      <TextBlock Text="{loc:Text VFSDomain}" />
                       <TextBlock Grid.Column="1" Text="find" HorizontalAlignment="Center" />
                       <TextBlock Grid.Column="2" Text="fetch" HorizontalAlignment="Center" />
                       <TextBlock Grid.Column="3" Text="put" HorizontalAlignment="Center" />
@@ -1193,7 +1234,7 @@
                                             Padding="2,0" MinWidth="0" MinHeight="0" Width="20" Height="22"
                                             Background="Transparent" BorderThickness="0"
                                             Foreground="{DynamicResource OnSurfaceBrush}"
-                                            AutomationProperties.Name="展开 runs 子域权限">
+                                            AutomationProperties.Name="{loc:Text ExpandRunsSubdomainPermissions}">
                                 <Panel>
                                   <lucide:Lucide Icon="ChevronRight" Width="14" Height="14"
                                                  IsVisible="{Binding !IsExpanded}" />
@@ -1226,7 +1267,7 @@
                                                   IsChecked="{Binding Aggregate.Checked, Mode=OneWay}"
                                                   Command="{Binding Aggregate.ToggleCommand}"
                                                   HorizontalAlignment="Center"
-                                                  AutomationProperties.Name="runs 全部子域 send 权限" />
+                                                  AutomationProperties.Name="{loc:Text SendPermissionForAllRunsSubdomains}" />
                                   </Grid>
                                 </DataTemplate>
                               </ItemsControl.ItemTemplate>
@@ -1252,15 +1293,15 @@
                 </ScrollViewer>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="文库可见性" AnchorId="permissions_library"
-                                     Hint="仅影响本设备的 MCP/CLI；隐藏标签也会隐藏 BibLaTeX keyword。">
+              <controls:SettingsCard Title="{loc:Text LibraryVisibility}" AnchorId="permissions_library"
+                                     Hint="{loc:Text AppliesToMCPCLIOnThisDevice}">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="允许 Agent 访问标签"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text AllowAgentsToAccessTags}"
                                 IsChecked="{Binding Mcp.ExposeLibraryTags}" />
-                  <ToggleSwitch Classes="SettingsToggle" Content="允许 Agent 访问集合"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text AllowAgentsToAccessCollections}"
                                 IsChecked="{Binding Mcp.ExposeLibraryCollections}" />
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="刷新预览" Command="{Binding Mcp.RefreshLibraryPreviewCommand}" />
+                    <Button Content="{loc:Text RefreshPreview}" Command="{Binding Mcp.RefreshLibraryPreviewCommand}" />
                     <TextBlock Text="{Binding Mcp.LibraryPreviewHint}" Classes="SettingsStatus" TextWrapping="Wrap"
                                VerticalAlignment="Center" />
                   </StackPanel>
@@ -1271,22 +1312,22 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Metadata -->
           <DataTemplate DataType="settings:MetadataLookupSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="来源优先级" AnchorId="metadata_sources" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text SourcePriority}" AnchorId="metadata_sources"
+                                     Status="{Binding Status}">
                 <controls:SettingsCard.Actions>
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Command="{Binding RestoreDefaultsCommand}" ToolTip.Tip="恢复默认"
-                            AutomationProperties.Name="恢复默认">
+                    <Button Command="{Binding RestoreDefaultsCommand}" ToolTip.Tip="{loc:Text RestoreDefaults}"
+                            AutomationProperties.Name="{loc:Text RestoreDefaults}">
                       <lucide:Lucide Icon="RotateCcw" Width="16" Height="16" />
                     </Button>
-                    <Button Command="{Binding RefreshCommand}" ToolTip.Tip="刷新列表"
-                            AutomationProperties.Name="刷新列表">
+                    <Button Command="{Binding RefreshCommand}" ToolTip.Tip="{loc:Text RefreshList}"
+                            AutomationProperties.Name="{loc:Text RefreshList}">
                       <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                     </Button>
-                    <Button Tag="Metadata" Click="AddExtensionClicked" ToolTip.Tip="添加扩展"
-                            AutomationProperties.Name="添加扩展">
+                    <Button Tag="Metadata" Click="AddExtensionClicked" ToolTip.Tip="{loc:Text AddExtension}"
+                            AutomationProperties.Name="{loc:Text AddExtension}">
                       <lucide:Lucide Icon="Plus" Width="16" Height="16" />
                     </Button>
                   </StackPanel>
@@ -1303,20 +1344,23 @@
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
                           </StackPanel>
                           <Button Grid.Column="2" Command="{Binding MoveUpCommand}" IsEnabled="{Binding CanMoveUp}"
-                                  Padding="8,4" ToolTip.Tip="上移" AutomationProperties.Name="上移">
+                                  Padding="8,4" ToolTip.Tip="{loc:Text MoveUp}"
+                                  AutomationProperties.Name="{loc:Text MoveUp}">
                             <lucide:Lucide Icon="ChevronUp" Width="16" Height="16" />
                           </Button>
                           <Button Grid.Column="3" Command="{Binding MoveDownCommand}" IsEnabled="{Binding CanMoveDown}"
-                                  Padding="8,4" ToolTip.Tip="下移" AutomationProperties.Name="下移">
+                                  Padding="8,4" ToolTip.Tip="{loc:Text MoveDown}"
+                                  AutomationProperties.Name="{loc:Text MoveDown}">
                             <lucide:Lucide Icon="ChevronDown" Width="16" Height="16" />
                           </Button>
                           <Button Grid.Column="4" Tag="{Binding ExtensionId}" Click="ExtensionSourceClicked"
-                                  ToolTip.Tip="查看扩展源码" AutomationProperties.Name="扩展源码">
+                                  ToolTip.Tip="{loc:Text ViewExtensionSource}"
+                                  AutomationProperties.Name="{loc:Text ExtensionSource}">
                             <lucide:Lucide Icon="BookOpen" Width="16" Height="16" />
                           </Button>
                           <Button Grid.Column="5" Tag="{Binding ExtensionId}" Click="ConfigureExtensionClicked"
-                                  VerticalAlignment="Center" ToolTip.Tip="配置来源"
-                                  AutomationProperties.Name="配置来源">
+                                  VerticalAlignment="Center" ToolTip.Tip="{loc:Text ConfigureSource}"
+                                  AutomationProperties.Name="{loc:Text ConfigureSource}">
                             <lucide:Lucide Icon="Settings" Width="16" Height="16" />
                           </Button>
                         </Grid>
@@ -1328,18 +1372,18 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- CSL localization -->
           <DataTemplate DataType="settings:CslLocalizationSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="默认本地化" AnchorId="csl_localization"
-                                     Hint="控制术语与回退输出，不改变题录原始语言。">
+              <controls:SettingsCard Title="{loc:Text DefaultLocale}" AnchorId="csl_localization"
+                                     Hint="{loc:Text LanguageFallbackHint}">
                 <ComboBox x:Name="DefaultCslLocaleEditor" ItemsSource="{Binding DefaultLocaleOptions}"
                           DisplayMemberBinding="{Binding DisplayName}"
                           SelectedItem="{Binding SelectedDefaultLocale}" HorizontalAlignment="Stretch" />
               </controls:SettingsCard>
-              <controls:SettingsCard Title="语言映射" AnchorId="csl_mappings">
+              <controls:SettingsCard Title="{loc:Text LanguageMappings}" AnchorId="csl_mappings">
                 <controls:SettingsCard.Actions>
-                  <Button x:Name="AddMappingButton" Content="添加语言映射" Command="{Binding AddMappingCommand}"
+                  <Button x:Name="AddMappingButton" Content="{loc:Text AddLanguageMapping}"
+                          Command="{Binding AddMappingCommand}"
                           Padding="12,4" />
                 </controls:SettingsCard.Actions>
                 <ItemsControl ItemsSource="{Binding Rows}">
@@ -1357,7 +1401,8 @@
                                   DisplayMemberBinding="{Binding DisplayName}" SelectedItem="{Binding SelectedLocale}"
                                   MinWidth="120" HorizontalAlignment="Stretch" />
                         <Button x:Name="RemoveMappingButton" Grid.Column="3" Command="{Binding RemoveCommand}"
-                                Classes="Danger" Padding="8,4" ToolTip.Tip="删除" AutomationProperties.Name="删除">
+                                Classes="Danger" Padding="8,4" ToolTip.Tip="{loc:Text Delete}"
+                                AutomationProperties.Name="{loc:Text Delete}">
                           <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                         </Button>
                       </Grid>
@@ -1370,8 +1415,8 @@
 
           <DataTemplate DataType="csl:CslStyleManagerViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="样式列表" AnchorId="csl_installed"
-                                     Status="{Binding InstalledStyles.Count, StringFormat='已安装 \{0\}'}">
+              <controls:SettingsCard Title="{loc:Text Styles}" AnchorId="csl_installed"
+                                     Status="{Binding InstalledStyles.Count, StringFormat={loc:Text Installed}}">
                 <ItemsControl ItemsSource="{Binding InstalledStyles}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="csl:CslStyleViewModel">
@@ -1380,15 +1425,16 @@
                           <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                           <TextBlock Text="{Binding StyleId}" FontSize="11" TextWrapping="Wrap"
                                      Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                          <TextBlock Text="{Binding FormattedUpdated, StringFormat='更新时间：{0}'}" FontSize="11"
+                          <TextBlock Text="{Binding FormattedUpdated, StringFormat={loc:Text Updated}}" FontSize="11"
                                      Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                            <TextBlock Text="默认" IsVisible="{Binding IsDefault}" VerticalAlignment="Center"
+                            <TextBlock Text="{loc:Text Default}" IsVisible="{Binding IsDefault}"
+                                       VerticalAlignment="Center"
                                        Foreground="{DynamicResource PrimaryBrush}" Margin="0,0,8,0" />
-                            <Button Content="设为默认" Command="{Binding SetDefaultCommand}"
+                            <Button Content="{loc:Text SetAsDefault}" Command="{Binding SetDefaultCommand}"
                                     IsVisible="{Binding IsNotDefault}" Padding="10,4" />
                             <Button Command="{Binding RemoveCommand}" Classes="Danger" Padding="10,4"
-                                    ToolTip.Tip="移除" AutomationProperties.Name="移除">
+                                    ToolTip.Tip="{loc:Text Remove}" AutomationProperties.Name="{loc:Text Remove}">
                               <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                             </Button>
                           </StackPanel>
@@ -1406,26 +1452,27 @@
               <ContentControl.ContentTemplate>
                 <DataTemplate DataType="csl:CslStyleManagerViewModel">
                   <StackPanel Classes="SettingsContent">
-                    <controls:SettingsCard Title="样式目录" AnchorId="csl_online">
+                    <controls:SettingsCard Title="{loc:Text StyleDirectory}" AnchorId="csl_online">
                       <StackPanel Spacing="12">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                           <ComboBox x:Name="CslCatalogSourceEditor" ItemsSource="{Binding CatalogSources}"
                                     DisplayMemberBinding="{Binding DisplayName}"
                                     SelectedItem="{Binding SelectedCatalogSource}" HorizontalAlignment="Stretch"
                                     ToolTip.Tip="{Binding SelectedCatalogSource.Description}" />
-                          <Button Grid.Column="1" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新索引"
-                                  AutomationProperties.Name="刷新索引">
+                          <Button Grid.Column="1" Command="{Binding RefreshCommand}"
+                                  ToolTip.Tip="{loc:Text RefreshIndex}"
+                                  AutomationProperties.Name="{loc:Text RefreshIndex}">
                             <lucide:Lucide Icon="RefreshCw" Width="16" Height="16" />
                           </Button>
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                           <TextBox x:Name="CslCatalogSearchEditor" Text="{Binding SearchQuery}"
-                                   PlaceholderText="搜索在线样式，留空加载当前源">
+                                   PlaceholderText="{loc:Text OnlineStyleSearchPlaceholder}">
                             <TextBox.KeyBindings>
                               <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
                             </TextBox.KeyBindings>
                           </TextBox>
-                          <Button Grid.Column="1" Content="搜索" Command="{Binding SearchCommand}" />
+                          <Button Grid.Column="1" Content="{loc:Text Search}" Command="{Binding SearchCommand}" />
                         </Grid>
                       </StackPanel>
                     </controls:SettingsCard>
@@ -1439,9 +1486,10 @@
                                 <TextBlock Text="{Binding StyleId}" FontSize="11" TextWrapping="Wrap"
                                            Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                               </StackPanel>
-                              <Button Grid.Column="1" Content="安装" Command="{Binding InstallCommand}"
+                              <Button Grid.Column="1" Content="{loc:Text Install}" Command="{Binding InstallCommand}"
                                       IsVisible="{Binding IsNotInstalled}" VerticalAlignment="Center" Padding="10,4" />
-                              <TextBlock Grid.Column="1" Text="已安装" IsVisible="{Binding IsInstalled}"
+                              <TextBlock Grid.Column="1" Text="{loc:Text InstalledLabel}"
+                                         IsVisible="{Binding IsInstalled}"
                                          Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" />
                             </Grid>
                           </Border>
@@ -1454,19 +1502,18 @@
             </ContentControl>
           </DataTemplate>
 
-          <!-- CAYW -->
           <DataTemplate DataType="settings:CaywSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:ServiceStatusCard Title="服务状态" AnchorId="csl_cayw"
+              <controls:ServiceStatusCard Title="{loc:Text ServiceStatus}" AnchorId="csl_cayw"
                                           StatusText="{Binding ServiceStatusText}"
-                                          Endpoint="{Binding RunningEndpoint, StringFormat='端点：\{0\}'}">
+                                          Endpoint="{Binding RunningEndpoint, StringFormat={loc:Text Endpoint}}">
                 <controls:ServiceStatusCard.Actions>
-                  <Button Content="重启服务" Command="{Binding RestartServiceCommand}"
-                          ToolTip.Tip="按当前已保存的设置停止并重新启动兼容服务。" />
+                  <Button Content="{loc:Text RestartService}" Command="{Binding RestartServiceCommand}"
+                          ToolTip.Tip="{loc:Text RestartTheCompatibilityServiceWithSavedSettings}" />
                 </controls:ServiceStatusCard.Actions>
                 <controls:ServiceStatusCard.EndpointActions>
-                  <Button Content="复制" Command="{Binding CopyEndpointCommand}"
-                          ToolTip.Tip="复制端点到剪贴板" IsEnabled="{Binding ServiceRunning}" />
+                  <Button Content="{loc:Text Copy}" Command="{Binding CopyEndpointCommand}"
+                          ToolTip.Tip="{loc:Text CopyEndpointToClipboard}" IsEnabled="{Binding ServiceRunning}" />
                 </controls:ServiceStatusCard.EndpointActions>
                 <StackPanel Spacing="4">
                   <TextBlock Text="{Binding ServiceStatusDetail}" Classes="SettingsStatus" TextWrapping="Wrap" />
@@ -1474,23 +1521,24 @@
                 </StackPanel>
               </controls:ServiceStatusCard>
 
-              <controls:SettingsCard Title="兼容服务" AnchorId="cayw_service">
+              <controls:SettingsCard Title="{loc:Text CompatibilityService}" AnchorId="cayw_service">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="启用兼容服务"
-                                ToolTip.Tip="CAYW / TexPile 兼容服务仅监听本机 127.0.0.1。"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text EnableCompatibilityService}"
+                                ToolTip.Tip="{loc:Text TheCAYWTexPileServiceListensOnlyOn}"
                                 IsChecked="{Binding Enabled}" />
-                  <ToggleSwitch Classes="SettingsToggle" Content="接收 Zotero Connector 题录"
-                                ToolTip.Tip="浏览器 Zotero Connector 保存的题录写入当前选中的集合；仅题录，不含附件与快照。与上方服务共用端口。"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text AcceptZoteroConnectorItems}"
+                                ToolTip.Tip="{loc:Text SaveBrowserItemsToTheSelectedCollection}"
                                 IsChecked="{Binding ZoteroConnectorEnabled}" />
-                  <controls:SettingRow Label="端口" Hint="默认端口 23119 与 Zotero 共用；修改后请同步更新编辑器的连接地址。">
+                  <controls:SettingRow Label="{loc:Text Port}" Hint="{loc:Text ZoteroAlsoUsesPort23119ByDefault}">
                     <NumericUpDown Value="{Binding Port}" Minimum="1" Maximum="65535" Width="160"
                                    HorizontalAlignment="Left" />
                   </controls:SettingRow>
-                  <TextBlock Text="{Binding Endpoint, StringFormat='当前端点：{0}'}" Classes="SettingsStatus" />
+                  <TextBlock Text="{Binding Endpoint, StringFormat={loc:Text CurrentEndpoint}}"
+                             Classes="SettingsStatus" />
                 </StackPanel>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="兼容范围" AnchorId="cayw_scope"
+              <controls:SettingsCard Title="{loc:Text Compatibility}" AnchorId="cayw_scope"
                                      Hint="{Binding UnsupportedText}">
                 <TextBlock Text="CAYW · TexPile · JSON-RPC" Classes="SettingsStatus"
                            ToolTip.Tip="{Binding SupportedText}" />
@@ -1498,18 +1546,19 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Search rewrite -->
           <DataTemplate DataType="settings:SearchRewriteSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="重写开关" AnchorId="search_rewrite" Status="{Binding Status}">
-                <ToggleSwitch x:Name="SearchRewriteEnabledSwitch" Classes="SettingsToggle" Content="启用搜索重写"
+              <controls:SettingsCard Title="{loc:Text QueryRewriting}" AnchorId="search_rewrite"
+                                     Status="{Binding Status}">
+                <ToggleSwitch x:Name="SearchRewriteEnabledSwitch" Classes="SettingsToggle"
+                              Content="{loc:Text EnableSearchRewriting}"
                               IsChecked="{Binding SearchControls.QueryRewriteEnabled, Mode=TwoWay}"
                               IsEnabled="{Binding SearchControls.HasOpenRuntimeDatabase}" />
               </controls:SettingsCard>
-              <controls:SettingsCard Title="重写规则" AnchorId="search_rewrite_rules">
+              <controls:SettingsCard Title="{loc:Text RewriteRules}" AnchorId="search_rewrite_rules">
                 <controls:SettingsCard.Actions>
-                  <Button Command="{Binding AddRuleCommand}" ToolTip.Tip="添加规则"
-                          AutomationProperties.Name="添加规则">
+                  <Button Command="{Binding AddRuleCommand}" ToolTip.Tip="{loc:Text AddRule}"
+                          AutomationProperties.Name="{loc:Text AddRule}">
                     <lucide:Lucide Icon="Plus" Width="16" Height="16" />
                   </Button>
                 </controls:SettingsCard.Actions>
@@ -1519,23 +1568,24 @@
                       <Border Classes="CardTile" Margin="0,0,0,12">
                         <StackPanel Spacing="10">
                           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                            <ToggleSwitch IsChecked="{Binding Enabled}" ToolTip.Tip="启用规则"
-                                          AutomationProperties.Name="启用规则" />
+                            <ToggleSwitch IsChecked="{Binding Enabled}" ToolTip.Tip="{loc:Text EnableRule}"
+                                          AutomationProperties.Name="{loc:Text EnableRule}" />
                             <ComboBox Grid.Column="1" ItemsSource="{Binding RuleTypeOptions}"
                                       SelectedItem="{Binding SelectedRuleType}"
                                       DisplayMemberBinding="{Binding Label}"
                                       HorizontalAlignment="Left" MinWidth="220" MaxWidth="300" />
                             <Button x:Name="DeleteRewriteRuleButton" Grid.Column="2"
                                     Command="{Binding DeleteCommand}" Classes="Danger"
-                                    ToolTip.Tip="删除规则" AutomationProperties.Name="删除规则">
+                                    ToolTip.Tip="{loc:Text DeleteRule}"
+                                    AutomationProperties.Name="{loc:Text DeleteRule}">
                               <lucide:Lucide Icon="Trash2" Width="16" Height="16" />
                             </Button>
                           </Grid>
                           <WrapPanel>
                             <StackPanel Width="190" Spacing="4" Margin="0,0,12,8">
-                              <TextBlock Text="匹配 / OpenCC 配置" FontSize="12" />
+                              <TextBlock Text="{loc:Text MatchOpenCCConfiguration}" FontSize="12" />
                               <Grid>
-                                <TextBox Text="{Binding Pattern}" PlaceholderText="匹配内容"
+                                <TextBox Text="{Binding Pattern}" PlaceholderText="{loc:Text Match}"
                                          IsVisible="{Binding IsStandardRule}" />
                                 <ComboBox ItemsSource="{Binding OpenccOptions}" SelectedItem="{Binding Pattern}"
                                           IsVisible="{Binding IsOpenccRule}" HorizontalAlignment="Stretch" />
@@ -1543,21 +1593,21 @@
                             </StackPanel>
                             <StackPanel Width="190" Spacing="4" Margin="0,0,12,8"
                                         IsVisible="{Binding IsStandardRule}">
-                              <TextBlock Text="替换" FontSize="12" />
-                              <TextBox Text="{Binding Replacement}" PlaceholderText="替换或展开内容" />
+                              <TextBlock Text="{loc:Text Replace}" FontSize="12" />
+                              <TextBox Text="{Binding Replacement}" PlaceholderText="{loc:Text ReplacementOrExpansion}" />
                             </StackPanel>
                             <StackPanel Width="120" Spacing="4" Margin="0,0,12,8">
-                              <TextBlock Text="方向" FontSize="12" />
+                              <TextBlock Text="{loc:Text Direction}" FontSize="12" />
                               <ComboBox ItemsSource="{Binding DirectionOptions}"
                                         SelectedItem="{Binding SelectedDirection}"
                                         DisplayMemberBinding="{Binding Label}" HorizontalAlignment="Stretch" />
                             </StackPanel>
                             <StackPanel Width="100" Spacing="4" Margin="0,0,12,8">
-                              <TextBlock Text="优先级" FontSize="12" />
+                              <TextBlock Text="{loc:Text Priority}" FontSize="12" />
                               <NumericUpDown Value="{Binding Priority}" Minimum="-1000" Maximum="1000" />
                             </StackPanel>
                             <StackPanel Width="150" Spacing="4" Margin="0,0,0,8">
-                              <TextBlock Text="归属" FontSize="12" />
+                              <TextBlock Text="{loc:Text Scope}" FontSize="12" />
                               <ComboBox ItemsSource="{Binding ScopeOptions}" SelectedItem="{Binding SelectedScope}"
                                         DisplayMemberBinding="{Binding Label}" HorizontalAlignment="Stretch" />
                             </StackPanel>
@@ -1569,11 +1619,11 @@
                 </ItemsControl>
               </controls:SettingsCard>
 
-              <controls:SettingsCard Title="预览" AnchorId="search_rewrite_preview">
+              <controls:SettingsCard Title="{loc:Text Preview}" AnchorId="search_rewrite_preview">
                 <StackPanel Spacing="10">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox Text="{Binding PreviewQuery}" PlaceholderText="示例查询，例如 臺灣史" />
-                    <Button Grid.Column="1" Content="预览" Command="{Binding PreviewCommand}" />
+                    <TextBox Text="{Binding PreviewQuery}" PlaceholderText="{loc:Text SampleQueryEGTaiwanHistory}" />
+                    <Button Grid.Column="1" Content="{loc:Text Preview}" Command="{Binding PreviewCommand}" />
                   </Grid>
                   <TextBlock Text="{Binding PreviewSummary}" Classes="SettingsStatus" TextWrapping="Wrap" />
                   <ItemsControl ItemsSource="{Binding PreviewExpandedQueries}">
@@ -1596,24 +1646,24 @@
             </StackPanel>
           </DataTemplate>
 
-          <!-- Search page awareness -->
           <DataTemplate DataType="settings:SearchPageAwarenessSettingsViewModel">
             <StackPanel Classes="SettingsContent"
-                        AutomationProperties.Name="搜索框页面感知">
-              <controls:SettingsCard Title="默认搜索模式" AnchorId="search_awareness">
+                        AutomationProperties.Name="{loc:Text PageAwareSearch}">
+              <controls:SettingsCard Title="{loc:Text DefaultSearchMode}" AnchorId="search_awareness">
                 <StackPanel Spacing="12">
-                  <ToggleSwitch x:Name="SearchPageAwarenessSwitch" Classes="SettingsToggle" Content="页面感知"
+                  <ToggleSwitch x:Name="SearchPageAwarenessSwitch" Classes="SettingsToggle"
+                                Content="{loc:Text PageAwareness}"
                                 IsChecked="{Binding SearchControls.IsToolbarSearchPageAware, Mode=TwoWay}" />
                   <Grid ColumnDefinitions="180,*" ColumnSpacing="12">
-                    <TextBlock Text="标签页" FontWeight="SemiBold" />
-                    <TextBlock Grid.Column="1" Text="搜索范围" FontWeight="SemiBold" />
+                    <TextBlock Text="{loc:Text Tab}" FontWeight="SemiBold" />
+                    <TextBlock Grid.Column="1" Text="{loc:Text SearchScope}" FontWeight="SemiBold" />
                   </Grid>
                   <ItemsControl ItemsSource="{Binding Rows}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate DataType="settings:SearchPageModeRowViewModel">
                         <Grid ColumnDefinitions="180,*" ColumnSpacing="12" Margin="0,4">
                           <TextBlock Text="{Binding KindLabel}" FontSize="13" VerticalAlignment="Center"
-                                     ToolTip.Tip="{Binding DefaultModeLabel, StringFormat='默认 {0}'}" />
+                                     ToolTip.Tip="{Binding DefaultModeLabel, StringFormat={loc:Text DefaultFormat}}" />
                           <ComboBox Grid.Column="1" ItemsSource="{Binding ModeOptions}"
                                     SelectedItem="{Binding SelectedMode}" MinWidth="240"
                                     HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -1629,39 +1679,39 @@
                   </ItemsControl>
                 </StackPanel>
               </controls:SettingsCard>
-              <controls:SettingsCard Title="全文检索结果" AnchorId="search_awareness_results"
-                                     AutomationProperties.Name="全库全文检索">
-                <ToggleSwitch x:Name="ExpandFullTextSearchResultsSwitch" Classes="SettingsToggle" Content="默认展开命中结果"
+              <controls:SettingsCard Title="{loc:Text FullTextSearchResults}" AnchorId="search_awareness_results"
+                                     AutomationProperties.Name="{loc:Text LibraryWideFullTextSearch}">
+                <ToggleSwitch x:Name="ExpandFullTextSearchResultsSwitch" Classes="SettingsToggle"
+                              Content="{loc:Text ExpandMatchesByDefault}"
                               IsChecked="{Binding ExpandFullTextSearchResults, Mode=TwoWay}" />
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>
 
-          <!-- Search link parsing -->
           <DataTemplate DataType="settings:SearchLinkSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="搜索栏链接" AnchorId="search_links">
-                <ToggleSwitch Classes="SettingsToggle" Content="搜索栏解析文献虚拟链接"
+              <controls:SettingsCard Title="{loc:Text SearchBarLinks}" AnchorId="search_links">
+                <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text ResolveReferenceLinksInSearchBar}"
                               IsChecked="{Binding VirtualLinks.ParseLinksInSearchBar, Mode=TwoWay}"
-                              ToolTip.Tip="在搜索栏输入 patchouli:// 链接时直接定位资源；关闭后按普通文本搜索。" />
+                              ToolTip.Tip="{loc:Text OpenPatchouliResourcesDirectlyFromTheSearch}" />
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>
 
-
-          <!-- Update -->
           <DataTemplate DataType="settings:UpdateSettingsViewModel">
             <StackPanel Classes="SettingsContent">
-              <controls:SettingsCard Title="自动检查更新" AnchorId="update_check" Status="{Binding Status}">
+              <controls:SettingsCard Title="{loc:Text AutomaticUpdates}" AnchorId="update_check"
+                                     Status="{Binding Status}">
                 <StackPanel Spacing="10">
-                  <ToggleSwitch Classes="SettingsToggle" Content="启动后自动检查更新"
-                                ToolTip.Tip="每天最多检查一次。"
+                  <ToggleSwitch Classes="SettingsToggle" Content="{loc:Text CheckForUpdatesAtStartup}"
+                                ToolTip.Tip="{loc:Text CheckAtMostOnceADay}"
                                 IsChecked="{Binding AutoCheckEnabled}" />
                   <TextBlock Text="{Binding LastCheckText}" Classes="SettingsStatus" />
                 </StackPanel>
               </controls:SettingsCard>
-              <controls:SettingsCard Title="手动检查" AnchorId="update_manual">
-                <Button Content="检查更新" Command="{Binding CheckForUpdatesCommand}" HorizontalAlignment="Left" />
+              <controls:SettingsCard Title="{loc:Text CheckManually}" AnchorId="update_manual">
+                <Button Content="{loc:Text CheckForUpdates}" Command="{Binding CheckForUpdatesCommand}"
+                        HorizontalAlignment="Left" />
               </controls:SettingsCard>
             </StackPanel>
           </DataTemplate>

@@ -7,7 +7,6 @@ using Patchouli.UseCases.Citations;
 
 namespace Patchouli.UI.ViewModels.Citations;
 
-/// <summary>One search result row in the citation picker.</summary>
 public sealed partial class CitationPickerResultViewModel : ViewModelBase
 {
     public CitationPickerResultViewModel(CitationPickerItem row, ICommand addCommand)
@@ -52,7 +51,6 @@ public sealed partial class CitationPickerResultViewModel : ViewModelBase
     [ObservableProperty] public partial bool IsPicked { get; set; }
 }
 
-/// <summary>One picked entry with its editable CAYW modifiers.</summary>
 public sealed partial class CitationPickerEntryViewModel : ViewModelBase
 {
     public CitationPickerEntryViewModel(
@@ -108,13 +106,6 @@ public sealed partial class CitationPickerEntryViewModel : ViewModelBase
     }
 }
 
-/// <summary>
-/// The CAYW citation picker (issue #14 §4/§8 in the plan): debounced library
-/// search with paging, multi-pick with reorder, and per-entry locator / label /
-/// prefix / suffix / suppress-author editing. Closing the window without
-/// confirming is a cancellation, which the CAYW handler turns into an empty
-/// (successful) response.
-/// </summary>
 public sealed partial class CitationPickerViewModel : ViewModelBase
 {
     private int _searchGeneration;
@@ -159,7 +150,6 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
     public ICommand CancelCommand { get; }
 
-    /// <summary>Set by the window (DialogCloseBinding) to close with a result.</summary>
     public Action<CitationPickBridgeResult>? RequestClose { get; set; }
 
     [ObservableProperty] public partial string SearchText { get; set; } = "";
@@ -172,20 +162,19 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
     public bool HasPicked => Picked.Count > 0;
 
-    public string PickedSummary => Picked.Count == 0 ? "尚未选择条目" : $"已选 {Picked.Count} 条";
+    public string PickedSummary =>
+        Picked.Count == 0 ? UiText.Get("NoItemsSelected") : UiText.Format("Selected", Picked.Count);
 
     partial void OnSearchTextChanged(string value)
     {
         ScheduleSearch();
     }
 
-    /// <summary>Loads the initial (most recent) result page.</summary>
     public Task InitializeAsync()
     {
         return RunSearchAsync(true);
     }
 
-    /// <summary>Runs a search immediately, bypassing the debounce (tests).</summary>
     public Task SearchNowAsync()
     {
         _searchCancellation?.Cancel();
@@ -212,7 +201,6 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
-            // Superseded by a newer keystroke.
         }
     }
 
@@ -240,7 +228,7 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
             if (found.IsFailure)
             {
-                StatusText = $"搜索失败：{found.ErrorMessage}";
+                StatusText = UiText.Format("SearchFailed", found.ErrorMessage);
                 HasMore = false;
                 return;
             }
@@ -264,12 +252,13 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
             if (Results.Count == 0)
             {
-                StatusText = text.Length == 0 ? "书库中没有可引用的条目。" : $"没有找到与「{text}」匹配的条目。";
+                StatusText = text.Length == 0
+                    ? UiText.Get("NoItemsAvailableToCite")
+                    : UiText.Format("NoItemsMatch", text);
             }
         }
         catch (OperationCanceledException)
         {
-            // Window closing or a newer search superseded this one.
         }
         finally
         {
@@ -283,7 +272,6 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
     private async Task LoadMoreAsync()
     {
-        // The interaction is a bounded search window, never OFFSET paging.
         _searchLimit = Math.Min(_searchLimit + PageSize, CitationLimits.MaxPickerResults);
 
         await RunSearchAsync(false);
@@ -298,16 +286,13 @@ public sealed partial class CitationPickerViewModel : ViewModelBase
 
         if (Picked.Any(entry => entry.ItemId == result.ItemId))
         {
-            StatusText = "该条目已在引用列表中。";
+            StatusText = UiText.Get("ItemAlreadyInCitationList");
             return;
         }
 
         if (Picked.Count >= CitationLimits.MaxPickEntries)
         {
-            // Refuse here, at the add path: picking past the service's pick
-            // cap would only surface as a whole-pick rejection at confirm
-            // time (ValidatePickAsync), after the user built the list.
-            StatusText = $"一次引用最多可选择 {CitationLimits.MaxPickEntries} 条，请先移除部分条目。";
+            StatusText = UiText.Format("SelectUpToItemsPerCitationRemove", CitationLimits.MaxPickEntries);
             return;
         }
 

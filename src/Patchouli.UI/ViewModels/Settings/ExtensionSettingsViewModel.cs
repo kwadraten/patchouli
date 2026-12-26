@@ -18,7 +18,6 @@ using Patchouli.Llm;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>Configuration and source are independent drafts; saving never executes a translation.</summary>
 public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -83,7 +82,6 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
     public bool CanEditSource => CanEdit && !IsSourceReadOnly;
 
-    // CollectionChanged explicitly invalidates this projection.
     [ExcludeFromDerivedGeneration]
     public bool RequiresSdk => Diagnostics.Any(item => item.Code is "EXT0033" or "EXT0034" or "EXT0035" or "EXT0037");
 
@@ -94,7 +92,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     public bool IsStableTraditionalTranslation => SelectedExtension?.Id is "translation.google-free" or
         "translation.deepl-free" or "translation.microsoft-free" or "translation.tencent-free";
 
-    public string EditorTitle => (SelectedExtension?.Name ?? "扩展") + "配置";
+    public string EditorTitle => (SelectedExtension?.Name ?? UiText.Get("ExtensionsLabel")) + UiText.Get("Configure");
     public AsyncCommand CheckAndSaveSourceCommand { get; }
     public AsyncCommand RefreshCommand { get; }
     public AsyncCommand SaveConfigurationCommand { get; }
@@ -113,7 +111,6 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     public override bool IsDirty => false;
     public override bool CanSave => false;
 
-    /// <summary>When set, the configuration dialog expands its FSX source pane on open.</summary>
     public bool OpenWithSourceExpanded { get; set; }
 
     public async Task OpenAsync(string id, bool openSource = false)
@@ -136,7 +133,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         {
             if (sourceMutation && IsSourceReadOnly)
             {
-                LastError = "内置扩展源码为只读，请从扩展列表添加独立的自定义扩展。";
+                LastError = UiText.Get("BuiltInSourceIsReadOnlyAdd");
                 Status = LastError;
                 return;
             }
@@ -151,7 +148,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         {
             if (_source is null || Draft().Fingerprint != _source.Fingerprint)
             {
-                LastError = "源码还有未保存的修改，请先点击“检查并保存”，或放弃本次修改。";
+                LastError = UiText.Get("SelectCheckAndSaveOrDiscardPending");
                 Status = LastError;
                 return;
             }
@@ -178,7 +175,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         {
             UnexpectedExceptions.Sink.Report(exception, "extension-editor", nameof(ExtensionSettingsViewModel));
             LastError = exception.Message;
-            Status = "操作失败：" + exception.Message;
+            Status = UiText.Get("OperationFailedPrefix") + exception.Message;
             return false;
         }
         finally
@@ -252,7 +249,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         _loadCancellation?.Dispose();
         _loadCancellation = new CancellationTokenSource();
         IsEditorLoading = true;
-        Status = "正在读取所选扩展描述…";
+        Status = UiText.Get("ReadingSelectedExtensionSchema");
 
         IExtensionManager? manager = _manager;
         ExtensionSettingsAccess? access = _access;
@@ -262,17 +259,11 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         _selectionLoadTask.Observe(nameof(ExtensionSettingsViewModel), "load-extension");
     }
 
-    /// <summary>
-    /// Lists display descriptors only: active generations from <see cref="IExtensionManager.List"/>,
-    /// working and bundled package metadata — never a check, activation or run. Check, activate,
-    /// test and save stay on their explicit commands through the real catalog path; listed items are
-    /// not validated runtime descriptors.
-    /// </summary>
     public override async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         long loadGeneration = Interlocked.Increment(ref _loadGeneration);
         IsEditorLoading = true;
-        Status = "正在读取扩展描述…";
+        Status = UiText.Get("ReadingExtensionSchema");
         try
         {
             _loadCancellation?.Cancel();
@@ -325,8 +316,6 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                     discovered.Add(CreateListItem(working, working.Fingerprint, false));
                 }
 
-                // Bundled packages that were never activated are still listed so their configuration and
-                // source can be inspected and repaired (a failed activation persists the editable source).
                 foreach (ExtensionPackageSnapshot bundled in catalog.BundledPackageSnapshots)
                 {
                     if (listed.Contains(bundled.Id) || discovered.Any(item => item.Id == bundled.Id))
@@ -358,7 +347,8 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 SelectedExtension = Extensions.FirstOrDefault(item => item.Id == selected) ??
                                     (selected is null
                                         ? Extensions.FirstOrDefault()
-                                        : new ExtensionListItem(selected, selected + "（不可用）", "", null, false));
+                                        : new ExtensionListItem(selected,
+                                            selected + UiText.Get("UnavailablePlaceholder"), "", null, false));
             }
             finally
             {
@@ -377,7 +367,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 UnexpectedExceptions.Sink.Report(exception, "extension-description",
                     nameof(ExtensionSettingsViewModel));
                 LastError = exception.Message;
-                Status = "配置描述读取失败；仍可查看源码并显式检查。";
+                Status = UiText.Get("FailedToReadSchemaYouCanStill");
                 ValidationState = SettingsValidationState.Unknown;
             }
         }
@@ -411,7 +401,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return access.Catalog;
         }
 
-        throw new InvalidOperationException("请重新加载扩展设置。");
+        throw new InvalidOperationException(UiText.Get("ReloadExtensionSettings"));
     }
 
     private async Task LoadSelectedAsync(ExtensionListItem? item, long version,
@@ -423,7 +413,6 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Selection changes and dialog close cancel stale description reads.
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -432,7 +421,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 UnexpectedExceptions.Sink.Report(exception, "extension-description",
                     nameof(ExtensionSettingsViewModel));
                 LastError = exception.Message;
-                Status = "配置描述读取失败；仍可查看源码并显式检查。";
+                Status = UiText.Get("FailedToReadSchemaYouCanStill");
             }
         }
         finally
@@ -465,7 +454,6 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                     cancellationToken);
                 ExtensionConfigurationDescription described =
                     await access.Catalog.GetConfigurationDescriptionAsync(item.Id, cancellationToken);
-                // Resolve declared path defaults without touching the network or overriding custom paths.
                 IReadOnlyDictionary<string, string> values = described.HasTrustedSchema && described.Fields.Count > 0
                     ? access.Files.ResolveDefaults(item.Id, described.Fields, configured).Values
                     : configured.Values;
@@ -497,10 +485,10 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             : "runtime";
         SchemaSourceText = description.HasTrustedSchema
             ? $"{description.Source} · API {description.SchemaHostApi ?? "unknown"} · toolchain {toolchainId} · schema {description.SchemaFingerprint} · source {description.SourceFingerprint}" +
-              (description.SchemaMatchesSource ? "" : " · 与当前工作源码不同")
-            : "未检查 / schema 不可用";
+              (description.SchemaMatchesSource ? "" : UiText.Get("DiffersFromWorkingSource"))
+            : UiText.Get("UncheckedSchemaUnavailable");
         ActiveFingerprintText = manager.List().FirstOrDefault(info => info.Id == item.Id && info.IsActive)?.Fingerprint
-                                ?? "无 Active generation";
+                                ?? UiText.Get("NoActiveGeneration");
         ConfigurationRevisionText = config.Revision.ToString(CultureInfo.InvariantCulture);
 
         ApplyFields(descriptors, fieldValues);
@@ -518,10 +506,10 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                     ? SettingsValidationState.Valid
                     : SettingsValidationState.Unknown;
         Status = !description.HasTrustedSchema
-            ? "配置描述尚未检查；源码可查看。点击“检查”以生成可信配置表单。"
+            ? UiText.Get("SchemaUncheckedViewTheSourceOrSelect")
             : description.SchemaMatchesSource
-                ? "已读取同指纹配置描述；未执行检查或启动扩展。"
-                : "表单属于 Active generation；工作源码 fingerprint 不同，请先检查源码以更新表单。";
+                ? UiText.Get("LoadedMatchingSchemaWithoutCheckingOrStarting")
+                : UiText.Get("ActiveGenerationHint");
         CopyId = item.Id + ".custom";
     }
 
@@ -531,14 +519,15 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         {
             ExtensionEntryMetadata metadata = ExtensionEntryMetadata.Parse(package);
             string suffix = active
-                ? package.Fingerprint == fingerprint ? "" : "（工作源码不同）"
-                : "（未激活）";
+                ? package.Fingerprint == fingerprint ? "" : UiText.Get("WorkingSourceDiffers")
+                : UiText.Get("InactivePlaceholder");
             return new ExtensionListItem(metadata.Id, metadata.Name + suffix, fingerprint,
                 metadata.Kind, active, metadata.Summary);
         }
         catch (ExtensionMetadataException error)
         {
-            return new ExtensionListItem(package.Id, package.Id + "（元数据无效" + (active ? "）" : " / 未激活）"),
+            return new ExtensionListItem(package.Id,
+                package.Id + (active ? UiText.Get("InvalidMetadata") : UiText.Get("InactiveInvalidMetadata")),
                 fingerprint, null, active, error.Message);
         }
     }
@@ -554,11 +543,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         catch (Exception exception) when (exception is DirectoryNotFoundException or FileNotFoundException)
         {
             return bundled.FirstOrDefault(package => package.Id == id)
-                   ?? throw new DirectoryNotFoundException($"找不到扩展源码：{id}", exception);
+                   ?? throw new DirectoryNotFoundException(UiText.Format("ExtensionSourceMissing", id), exception);
         }
 
-        // A new package (or one with only saved config) has no working source yet.
-        // Non-empty broken drafts must remain visible instead of being replaced by bundled code.
         return source.Sources.Count == 0 && source.BinaryFiles.Count == 0
             ? bundled.FirstOrDefault(package => package.Id == id) ?? source
             : source;
@@ -613,7 +600,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
     {
         if (_manager is null || _source is null || _access is null)
         {
-            LastError = "扩展尚未加载。";
+            LastError = UiText.Get("ExtensionNotLoadedYet");
             return;
         }
 
@@ -629,7 +616,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         if (Draft().Fingerprint != draft.Fingerprint)
         {
-            LastError = "检查期间源码已修改，请重新检查并保存。";
+            LastError = UiText.Get("SourceChangedDuringValidationCheckAndSave");
             Status = LastError;
             return;
         }
@@ -637,7 +624,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         ShowDiagnostics(check);
         if (!check.Succeeded)
         {
-            LastError = "检查未通过，已通过的配置表单和运行版本均已保留。";
+            LastError = UiText.Get("CheckFailedPreviousValidatedFormAndRunning");
             Status = LastError;
             return;
         }
@@ -651,16 +638,16 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         _source = draft;
         _pendingSources.Remove(draft.Id);
         IsConfigurationSchemaAvailable = true;
-        SchemaSourceText = $"已检查工作副本 · schema {draft.Fingerprint} · source {draft.Fingerprint}";
+        SchemaSourceText = UiText.Format("WorkingCopyCheckedSchemaSource", draft.Fingerprint, draft.Fingerprint);
         ApplyFields(check.ConfigFields, Fields.ToDictionary(field => field.Descriptor.Key, field => field.Value), true);
-        Status = "检查通过，源码草稿已保存，表单已更新。点击“应用源码”后对后续任务生效。";
+        Status = UiText.Get("CheckPassedDraftSavedAndFormUpdated");
     }
 
     private ExtensionPackageSnapshot Draft()
     {
         if (_source is null)
         {
-            throw new InvalidOperationException("请先选择扩展。");
+            throw new InvalidOperationException(UiText.Get("SelectAnExtensionFirst"));
         }
 
         return new ExtensionPackageSnapshot(_source.Id, _draftSources, _source.BinaryFiles);
@@ -684,7 +671,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             {
                 IsConfigurationSchemaAvailable = true;
                 string fingerprint = Draft().Fingerprint;
-                SchemaSourceText = $"已检查工作副本 · schema {fingerprint} · source {fingerprint}";
+                SchemaSourceText = UiText.Format("WorkingCopyCheckedSchemaSource", fingerprint, fingerprint);
                 ApplyFields(check.ConfigFields,
                     Fields.ToDictionary(field => field.Descriptor.Key, field => field.Value));
             }
@@ -709,7 +696,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         _source = draft;
         _pendingSources.Remove(draft.Id);
-        Status = "源码已保存；当前运行版本未切换。";
+        Status = UiText.Get("SourceSavedRunningVersionUnchanged");
     }
 
     private async Task ActivateAsync()
@@ -740,7 +727,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             _source = draft;
             _pendingSources.Remove(draft.Id);
             ApplyFields(result.ConfigFields, Fields.ToDictionary(field => field.Descriptor.Key, field => field.Value));
-            Status = "已激活；已开始的任务继续使用原版本，LKG 未提升。";
+            Status = UiText.Get("ActivatedExistingTasksKeepTheirOriginalVersion");
         }
     }
 
@@ -753,7 +740,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         if (!IsConfigurationSchemaAvailable)
         {
-            LastError = "没有与当前或 Active fingerprint 匹配的可信配置描述；请显式检查源码后再保存配置。";
+            LastError = UiText.Get("TrustedSchemaMismatch");
             Status = LastError;
             return;
         }
@@ -792,7 +779,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         _configRevision = revision;
         ConfigurationRevisionText = revision.ToString(CultureInfo.InvariantCulture);
         LastError = null;
-        Status = "配置已保存，对之后启动的任务生效。";
+        Status = UiText.Get("SettingsSavedForFutureTasks");
     }
 
     private async Task CopyAsync()
@@ -808,7 +795,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             _manager.List().Any(item => item.Id == id) ||
             Extensions.Any(item => item.Id == id))
         {
-            Status = "请填写未使用的扩展 ID（字母、数字、点、横线或下划线）。";
+            Status = UiText.Get("EnterAnUnusedExtensionIDWithLetters");
             return;
         }
 
@@ -826,7 +813,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
                                               or ExtensionMetadataException)
         {
-            LastError = "无法安全复制扩展入口元数据：" + exception.Message;
+            LastError = UiText.Get("CannotSafelyCopyExtensionEntryMetadata") + exception.Message;
             Status = LastError;
             return;
         }
@@ -880,7 +867,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         SampleResult = string.Join("\n", result.Outcomes.Select(item =>
             item.GetTranslatedText() ?? item.ErrorMessage ?? item.Kind.ToString()));
-        Status = "样例请求已完成；未写入书库。";
+        Status = UiText.Get("SampleRequestCompleteLibraryUnchanged");
     }
 
     private async Task ClearCacheAsync()
@@ -898,7 +885,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             return;
         }
 
-        Status = cleared ? "派生缓存已清空；已提交译文保留。" : "此扩展没有可清理的派生缓存。";
+        Status = cleared
+            ? UiText.Get("DerivedCacheClearedCommittedTranslationsRetained")
+            : UiText.Get("NoDerivedCacheToClearForThis");
     }
 
     private async Task TestDraftAsync()
@@ -923,7 +912,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
 
         SampleResult = string.Join("\n",
             result.Outcomes.Select(item => item.GetTranslatedText() ?? item.ErrorMessage ?? item.Kind.ToString()));
-        Status = "草稿样例契约测试完成；当前 Active、LKG 和书库内容均未变更。";
+        Status = UiText.Get("DraftSampleContractTestCompleteActiveVersion");
     }
 
     private async Task PromoteAsync()
@@ -932,7 +921,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         {
             IExtensionManager manager = LoadedCatalog().Manager;
             await Task.Run(() => manager.PromoteLastKnownGoodAsync(selected.Id));
-            Status = "已将当前运行版本确认为可用恢复版本。";
+            Status = UiText.Get("CurrentRunningVersionMarkedAsARecovery");
         }
     }
 
@@ -948,7 +937,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
                 return;
             }
 
-            Status = restored ? "运行版本已回滚；工作源码与书库内容保留。" : "没有兼容的可用恢复版本。";
+            Status = restored
+                ? UiText.Get("RunningVersionRolledBack")
+                : UiText.Get("NoCompatibleRecoveryVersionAvailable");
         }
     }
 
@@ -959,7 +950,7 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             field.Value = field.Descriptor.DefaultValue ?? "";
         }
 
-        Status = "已填入默认值，保存配置后生效。";
+        Status = UiText.Get("DefaultsFilledSaveToApply");
     }
 
     private void ApplyStableTranslationParameters()
@@ -976,13 +967,13 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
             Fields.FirstOrDefault(field => field.Descriptor.Key == "request-interval");
         if (concurrency is null || interval is null)
         {
-            Status = "当前可信配置描述未包含并发/间隔字段；请显式检查源码后再应用稳定参数。";
+            Status = UiText.Get("SchemaHasNoConcurrencyOrIntervalFields");
             return;
         }
 
         concurrency.Value = "1";
         interval.Value = "1";
-        Status = "已将并发设为 1、请求间隔设为 1 秒；点击保存后对后续任务生效。";
+        Status = UiText.Get("ConservativeSettingsApplied");
     }
 
     protected override void Dispose(bool disposing)
@@ -1028,7 +1019,9 @@ public sealed partial class ExtensionSettingsViewModel : SettingsSectionViewMode
         }
 
         ValidationState = result.Succeeded ? SettingsValidationState.Valid : SettingsValidationState.Invalid;
-        Status = result.Succeeded ? "静态检查通过，未执行翻译。" : "检查未通过，当前运行版本保留。";
+        Status = result.Succeeded
+            ? UiText.Get("StaticCheckPassedTranslationSkipped")
+            : UiText.Get("CheckFailedRunningVersionRetained");
     }
 
     public override Task SaveAsync()
@@ -1052,13 +1045,15 @@ public sealed record ExtensionListItem(
 {
     public string Summary => Id switch
     {
-        "translation.llm" => "使用已配置的大语言模型翻译文献，支持上下文与术语配置。",
-        "translation.google-free" => "使用 Google 翻译免费接口，无需 API 密钥。",
-        "translation.deepl-free" => "使用 DeepL 网页翻译免费接口，无需 API 密钥。",
-        "translation.microsoft-free" => "使用 Microsoft Edge 网页翻译接口；非官方接口，服务可用性未保证。",
-        "translation.tencent-free" => "使用腾讯翻译君网页接口；非官方接口，服务可用性未保证。",
-        "translation.deeplx" => "连接自定义 DeepLX 翻译服务，可配置服务地址与凭据。",
-        _ => string.IsNullOrWhiteSpace(Description) ? "自定义扩展，可配置参数并编辑源码。" : Description
+        "translation.llm" => UiText.Get("LlmDocumentTranslationHint"),
+        "translation.google-free" => UiText.Get("UseGoogleTranslateSFreeInterfaceWithout"),
+        "translation.deepl-free" => UiText.Get("UseDeepLSFreeWebInterfaceWithout"),
+        "translation.microsoft-free" => UiText.Get("UseTheUnofficialMicrosoftEdgeWebTranslation"),
+        "translation.tencent-free" => UiText.Get("UseTheUnofficialTencentTranslateWebInterface"),
+        "translation.deeplx" => UiText.Get("DeepLXServiceHint"),
+        _ => string.IsNullOrWhiteSpace(Description)
+            ? UiText.Get("CustomExtensionWithEditableSettingsAndSource")
+            : Description
     };
 
     public override string ToString()
@@ -1165,7 +1160,7 @@ public sealed partial class ExtensionConfigFieldViewModel : ViewModelBase
     {
         if (Descriptor.Required && string.IsNullOrWhiteSpace(Value))
         {
-            return $"{Descriptor.Label}为必填项。";
+            return UiText.Format("IsRequired", Descriptor.Label);
         }
 
         if (Descriptor.Kind is ConfigValueKind.Integer or ConfigValueKind.Decimal)
@@ -1175,7 +1170,7 @@ public sealed partial class ExtensionConfigFieldViewModel : ViewModelBase
                 (Descriptor.Minimum is { } minimum && number < minimum) ||
                 (Descriptor.Maximum is { } maximum && number > maximum))
             {
-                return $"{Descriptor.Label}的数值或范围无效。";
+                return UiText.Format("InvalidNumberOrRangeFor", Descriptor.Label);
             }
         }
 
@@ -1186,7 +1181,7 @@ public sealed partial class ExtensionConfigFieldViewModel : ViewModelBase
         }
         catch (ArgumentException)
         {
-            return $"{Descriptor.Label}的配置值无效。";
+            return UiText.Format("InvalidConfigurationValueFor", Descriptor.Label);
         }
 
         return null;

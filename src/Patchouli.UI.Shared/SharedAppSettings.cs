@@ -36,8 +36,20 @@ public sealed record UiPreferences(
     bool ParseVirtualLinksInSearchBar = true,
     bool ExpandFullTextSearchResults = true,
     bool ActivateWindowOnProtocolOpen = true,
-    int PageTurnDebounceMs = UiPreferences.DefaultPageTurnDebounceMs)
+    int PageTurnDebounceMs = UiPreferences.DefaultPageTurnDebounceMs,
+    string Language = UiPreferences.Chinese)
 {
+    public const string Chinese = "zh-CN";
+    public const string English = "en";
+
+    public static string NormalizeLanguage(string? language)
+    {
+        return string.Equals(language, English, StringComparison.OrdinalIgnoreCase)
+               || language?.StartsWith("en-", StringComparison.OrdinalIgnoreCase) == true
+            ? English
+            : Chinese;
+    }
+
     public const double DefaultReadingFontSize = 14;
     public const int DefaultPageTurnDebounceMs = 80;
     public const int MinPageTurnDebounceMs = 0;
@@ -47,8 +59,6 @@ public sealed record UiPreferences(
     public const string ThemeModeLight = "light";
     public const string ThemeModeDark = "dark";
 
-    // Persisted ids for the whole-book reading compare layout; anything unrecognized reads back
-    // as side-by-side so old or hand-edited settings files never break the reading surface.
     public const string ReadingCompareModeSideBySide = "side_by_side";
     public const string ReadingCompareModeStacked = "stacked";
 
@@ -151,13 +161,6 @@ public sealed record FileScanningAppSettings(IReadOnlyList<string> ExclusionPatt
     }
 }
 
-/// <summary>
-/// Device-local settings for the Better BibTeX CAYW / TexPile compatibility
-/// service (issue #14), persisted in the JSON "CitationInterop" section. The
-/// service is off by default; the port is user-configurable because 23119 is
-/// also Zotero's port, and a bind conflict must surface instead of silently
-/// moving to another port.
-/// </summary>
 public sealed record CitationInteropAppSettings(bool Enabled, int Port)
 {
     public const int DefaultPort = 23119;
@@ -174,14 +177,8 @@ public sealed record CitationInteropAppSettings(bool Enabled, int Port)
 
     public string Endpoint => $"http://127.0.0.1:{NormalizePort(Port)}";
 
-    /// <summary>
-    /// Device-local switch for the Zotero Connector receiver (issue #59), off by default. It
-    /// shares this section's port and loopback listener with CAYW/TexPile; <see cref="Enabled"/>
-    /// keeps meaning the CAYW surface.
-    /// </summary>
     public bool ZoteroConnectorEnabled { get; init; }
 
-    /// <summary>The shared listener binds only while at least one interop surface is enabled.</summary>
     public bool ListenerRequired => Enabled || ZoteroConnectorEnabled;
 }
 

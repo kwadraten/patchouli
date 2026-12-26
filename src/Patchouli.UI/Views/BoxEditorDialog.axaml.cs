@@ -54,7 +54,7 @@ public sealed partial class BoxEditorDialog : Window
         Result<TableBoxPayload> baseline = TableContentAdapter.CreateHtml(html.Value);
         if (baseline.IsFailure || !TableContentAdapter.IsLosslessEditorRoundtrip(baseline.Value, editor.ToHtml()))
         {
-            TableEditorError.Text = "可视编辑器无法无损保留该表格结构或公式内容。为避免有损保存，已阻止编辑。";
+            TableEditorError.Text = UiText.Get("EditingBlockedBecauseTheVisualEditorCannot");
             TableEditorError.IsVisible = true;
             TableEditorView.IsEnabled = false;
             SaveButton.IsEnabled = false;
@@ -65,8 +65,6 @@ public sealed partial class BoxEditorDialog : Window
         _initialEditorHtml = editor.ToHtml();
         _tableEditorReady = true;
 
-        // Merge has no public editor API in AvaloniaRichEditor 1.3.0; the toolbar buttons bind to the
-        // same private members the context menu uses and stay disabled if that surface is unavailable.
         bool mergeSupported = RichEditorTableStructureCommands.IsSupported;
         MergeCellsButton.IsEnabled = mergeSupported;
         UnmergeCellsButton.IsEnabled = mergeSupported;
@@ -127,7 +125,7 @@ public sealed partial class BoxEditorDialog : Window
     {
         if (!RichEditorTableStructureCommands.MergeSelectedCells(TableEditorView.Editor))
         {
-            TableEditorError.Text = "请先在表格中拖动或按住 Shift+方向键选中多个相邻单元格，再执行合并。";
+            TableEditorError.Text = UiText.Get("TableCellSelectionHint");
             TableEditorError.IsVisible = true;
         }
         else
@@ -140,7 +138,7 @@ public sealed partial class BoxEditorDialog : Window
     {
         if (!RichEditorTableStructureCommands.UnmergeCaretCell(TableEditorView.Editor))
         {
-            TableEditorError.Text = "当前单元格没有合并，无法拆分。";
+            TableEditorError.Text = UiText.Get("SelectAMergedCellToSplit");
             TableEditorError.IsVisible = true;
         }
         else
@@ -161,7 +159,7 @@ public sealed partial class BoxEditorDialog : Window
         }
 
         viewModel.BoxType = openedType;
-        TableEditorError.Text = "此对话框不能在表格与其他边界框类型之间转换，以免丢失表格 HTML。请保持原类型后保存。";
+        TableEditorError.Text = UiText.Get("KeepTheOriginalTypeToPreserveTable");
         TableEditorError.IsVisible = true;
     }
 
@@ -180,7 +178,7 @@ public sealed partial class BoxEditorDialog : Window
         if ((_openedBoxType == DocumentBoxType.Table && !viewModel.IsTable) ||
             (_openedBoxType != DocumentBoxType.Table && viewModel.IsTable))
         {
-            TableEditorError.Text = "此对话框不能在表格与其他边界框类型之间转换，以免丢失表格 HTML。请保持原类型后保存。";
+            TableEditorError.Text = UiText.Get("KeepTheOriginalTypeToPreserveTable");
             TableEditorError.IsVisible = true;
             return;
         }
@@ -203,7 +201,8 @@ public sealed partial class BoxEditorDialog : Window
                 }
 
                 Result<string> normalized = _tableEditorBaseline is null
-                    ? Result<string>.Failure(AppErrorCodes.ValidationFailed, "表格编辑会话未就绪，未保存。")
+                    ? Result<string>.Failure(AppErrorCodes.ValidationFailed,
+                        UiText.Get("TableEditorNotReadyChangesUnsaved"))
                     : TableContentAdapter.TryCreateEditorSaveHtml(_tableEditorBaseline, editedHtml);
                 if (normalized.IsFailure)
                 {

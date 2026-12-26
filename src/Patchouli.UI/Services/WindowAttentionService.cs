@@ -5,9 +5,6 @@ using Avalonia.Threading;
 
 namespace Patchouli.UI.Services;
 
-/// <summary>Visible, non-activating feedback for background protocol activation. Windows flashes
-/// the taskbar button; other platforms flash the window title and the tray tooltip so a minimized
-/// or tray-resident window never silently absorbs an external link.</summary>
 internal static partial class WindowAttentionService
 {
     private static readonly TimeSpan FeedbackDuration = TimeSpan.FromSeconds(4);
@@ -28,13 +25,13 @@ internal static partial class WindowAttentionService
         }
 
         FlashTitle(window);
-        App.ShowTrayAttention("Patchouli：已打开文献虚拟链接");
+        App.ShowTrayAttention(UiText.Get("PatchouliReferenceLinkOpened"));
     }
 
     private static void FlashTitle(Window window)
     {
         string originalTitle = window.Title ?? "";
-        const string suffix = " • 已打开文献虚拟链接";
+        string suffix = UiText.Get("ReferenceLinkTitleSuffix");
         if (originalTitle.EndsWith(suffix, StringComparison.Ordinal))
         {
             return;
@@ -73,9 +70,9 @@ internal static partial class WindowAttentionService
             };
             _ = FlashWindowEx(ref info);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            // Attention feedback is best-effort and never blocks navigation.
+            UnexpectedExceptions.Sink.Report(exception, nameof(WindowAttentionService), nameof(FlashTaskbar));
         }
     }
 

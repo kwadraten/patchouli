@@ -90,7 +90,7 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
         string libraryXaml = File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views",
             "LibraryPage.axaml"));
 
-        libraryXaml.Should().Contain("DataGridTemplateColumn Header=\"OCR/索引状态\"");
+        libraryXaml.Should().Contain("DataGridTemplateColumn Header=\"{loc:Text OCRIndexStatus}\"");
         libraryXaml.Should().Contain("Text=\"{Binding OcrIndexStateLabel}\"");
         libraryXaml.Should().Contain("ToolTip.Tip=\"{Binding OcrIndexStateDetail}\"");
     }
@@ -103,7 +103,8 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
         string libraryXaml = File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views",
             "LibraryPage.axaml"));
 
-        mainWindowXaml.Should().Contain("Header=\"快速补全 OCR\" Command=\"{Binding Shell.QuickFillOcrCommand}\"");
+        mainWindowXaml.Should()
+            .Contain("Header=\"{loc:Text CompleteMissingOCR}\" Command=\"{Binding Shell.QuickFillOcrCommand}\"");
         libraryXaml.Should().NotContain("对所选题录运行 OCR");
         libraryXaml.Should().NotContain("对当前列表运行 OCR");
     }
@@ -280,10 +281,10 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
         string xaml = File.ReadAllText(TestPaths.FromRepositoryRoot(
             "src", "Patchouli.UI", "Views", "ConflictResolutionDialog.axaml"));
 
-        xaml.Should().Contain("Content=\"保留本地值\"");
-        xaml.Should().Contain("Content=\"采用导入值\"");
+        xaml.Should().Contain("Content=\"{loc:Text KeepLocalValue}\"");
+        xaml.Should().Contain("Content=\"{loc:Text UseImportedValue}\"");
         xaml.Should().Contain("<Grid Grid.Row=\"1\" ColumnDefinitions=\"*,*\"");
-        xaml.Should().Contain("<RadioButton Grid.Row=\"0\" Content=\"保留本地值\"");
+        xaml.Should().Contain("<RadioButton Grid.Row=\"0\" Content=\"{loc:Text KeepLocalValue}\"");
         xaml.Should().Contain("<TextBlock Grid.Row=\"1\" Text=\"{Binding LocalValue}\"");
         xaml.Should().NotContain("Background=\"{DynamicResource PrimaryContainerBrush}\"");
         xaml.Should().NotContain("Foreground=\"{DynamicResource OnPrimaryBrush}\"");
@@ -1177,13 +1178,14 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
 
         editorXaml.Should().Contain("editor:IdentifierItemViewModel").And.Contain("LookupCommand").And
             .Contain("IsBusy");
-        editorXaml.Should().Contain("RemoveCommand").And.Contain("Content=\"移除\"");
+        editorXaml.Should().Contain("RemoveCommand").And.Contain("Content=\"{loc:Text Remove}\"");
         libraryXaml.Should().Contain("SelectionMode=\"Extended\"").And.Contain("OnDataGridSelectionChanged");
         libraryXaml.Should().NotContain("<Button Content=\"获取所选元数据\"");
-        mainXaml.Should().Contain("获取所选题录元数据").And
+        mainXaml.Should().Contain("{loc:Text FetchMetadataForSelectedItems}").And
             .Contain("Command=\"{Binding LookupMetadataBatchCommand}\"").And
             .Contain("Command=\"{Binding CancelMetadataBatchCommand}\"");
-        libraryXaml.Should().Contain("获取所选题录元数据").And.Contain("LookupMetadataBatchCommand").And
+        libraryXaml.Should().Contain("{loc:Text FetchMetadataForSelectedItems}").And
+            .Contain("LookupMetadataBatchCommand").And
             .Contain("CancelMetadataBatchCommand");
         libraryCode.Should().Contain("grid.SelectedItems").And.Contain("SetSelectedItems").And
             .Contain("SyncSelectionFromViewModel");
@@ -1316,19 +1318,19 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
             File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "LibraryPage.axaml"));
         string settingsXaml =
             File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "SettingsPage.axaml"));
-        mainXaml.Should().Contain("Header=\"侧边栏\"");
-        mainXaml.Should().Contain("Header=\"左侧边栏\"");
-        mainXaml.Should().Contain("Header=\"右侧边栏\"");
+        mainXaml.Should().Contain("Header=\"{loc:Text Sidebars}\"");
+        mainXaml.Should().Contain("Header=\"{loc:Text LeftSidebar}\"");
+        mainXaml.Should().Contain("Header=\"{loc:Text RightSidebar}\"");
         mainXaml.Should().Contain("ShowLibraryLeftSidebarPreference");
         mainXaml.Should().Contain("ShowLibraryRightSidebarPreference");
         mainXaml.Should().NotContain("切换详情面板");
         mainXaml.Should().NotContain("显示左侧边栏");
-        libraryXaml.Split("请选择题录").Length.Should().Be(2);
+        libraryXaml.Split("{loc:Text SelectAnItem}").Length.Should().Be(2);
         libraryXaml.Should().NotContain("未选择题录");
         libraryXaml.Should().Contain("RescanFileSearchRootsCommand");
-        libraryXaml.Should().Contain("重新扫描");
+        libraryXaml.Should().Contain("{loc:Text Rescan}");
         libraryXaml.Should().NotContain("重新搜索");
-        settingsXaml.Should().Contain("重新扫描");
+        settingsXaml.Should().Contain("{loc:Text RescanNow}");
         settingsXaml.Should().Contain("DeleteCommand");
         settingsXaml.Should().Contain("settings:FileSearchRootSettingsRowViewModel");
         settingsXaml.Should().NotContain("重新搜索");
@@ -1467,9 +1469,9 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
         vm.MarkCompleted();
         await vm.ConfirmCommand.ExecuteAsync();
 
-        xaml.Should().Contain("Content=\"关闭\"");
+        xaml.Should().Contain("Content=\"{loc:Text Close}\"");
         xaml.Should().Contain("CancelCommand");
-        xaml.Should().Contain("Content=\"取消\"");
+        xaml.Should().Contain("Content=\"{loc:Text Cancel}\"");
         xaml.Should().Contain("IsVisible=\"{Binding CanCancel}\"");
         xaml.Should().Contain("ConfirmCommand");
         xaml.Should().Contain("ToggleDetailsCommand");
@@ -1808,16 +1810,16 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
         string settingsXaml =
             File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "Views", "SettingsPage.axaml"));
         shellXaml.Should().Contain("EditSelectedItemCommand");
-        shellXaml.Should().Contain("DataType=\"{x:Type local:ItemEditorViewModel}\"");
+        shellXaml.Should().Contain("DataType=\"{x:Type editor:ItemEditorViewModel}\"");
         shellXaml.Should().Contain("ItemEditorPage");
         editorXaml.Should().Contain("AddIdentifierCommand");
         editorXaml.Should().Contain("RegisterFileCommand");
         settingsXaml.Should().Contain("FileSearchRoot");
-        settingsXaml.Should().Contain("OCR 预设");
-        settingsXaml.Should().Contain("搜索框页面感知");
+        settingsXaml.Should().Contain("{loc:Text NewOCRPreset}");
+        settingsXaml.Should().Contain("{loc:Text PageAwareSearch}");
         settingsXaml.Should().Contain("MCP");
         settingsXaml.Should().Contain("Streamable HTTP");
-        settingsXaml.Should().Contain("命令行工具 (patchouli-cli)");
+        settingsXaml.Should().Contain("{loc:Text CommandLinePatchouliCli}");
         settingsXaml.Should().Contain("AddCliToPathCommand");
         settingsXaml.Should().Contain("RemoveCliFromPathCommand");
         settingsXaml.Should().NotContain("Shell 沙箱");
@@ -2466,10 +2468,10 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
     {
         string xaml = File.ReadAllText(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "MainWindow.axaml"));
 
-        xaml.Should().Contain("Header=\"启用查询重写\"");
+        xaml.Should().Contain("Header=\"{loc:Text EnableQueryRewriting}\"");
         xaml.Should().Contain("IsChecked=\"{Binding QueryRewriteEnabled, Mode=TwoWay}\"");
         xaml.Should().Contain("Command=\"{Binding OpenSearchRewriteSettingsCommand}\"");
-        xaml.Should().Contain("Header=\"重建 FTS 索引\"");
+        xaml.Should().Contain("Header=\"{loc:Text RebuildFullTextIndex}\"");
     }
 
     [Fact]
@@ -3849,16 +3851,14 @@ public sealed class UiViewModelTests(AvaloniaSharedSessionFixture headless) : ID
         xaml.Should().Contain("AllowedSyncText");
         xaml.Should().Contain("OwnerText");
         xaml.Should().Contain("SchemaText");
-        xaml.Should().Contain("MCP 配置");
-        xaml.Should().Contain("凭据");
-        xaml.Should().Contain("运行状态");
+        xaml.Should().Contain("{loc:Text MCPSettingsCredentialsAndRuntimeStateStay}");
         xaml.Should().Contain("Command=\"{Binding SaveAndRestartCommand}\"");
         xaml.Should().Contain("IsVisible=\"{Binding NeedsSaveAndRestart}\"");
         xaml.Should().NotContain("IsVisible=\"{Binding RequiresReload}\"");
         xaml.Should().Contain("Text=\"{Binding SaveAndRestartBannerText}\"");
         xaml.Should().Contain("Command=\"{Binding DiscardChangesCommand}\"");
-        xaml.Should().Contain("添加并扫描");
-        xaml.Should().Contain("立即重新扫描");
+        xaml.Should().Contain("{loc:Text AddAndScan}");
+        xaml.Should().Contain("{loc:Text RescanNow}");
 
         // MinerU credential management lives in the dedicated configuration dialog.
         string minerUDialog =

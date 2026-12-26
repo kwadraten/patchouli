@@ -25,17 +25,17 @@ public sealed partial class DownloadFileRowViewModel : ViewModelBase
     {
         StateText = file.State switch
         {
-            "queued" => "等待中",
-            "running" => "下载中",
-            "verifying" => "校验中",
-            "succeeded" => "已完成",
-            "cancelled" => "已取消",
-            "failed" => "失败",
+            "queued" => UiText.Get("WaitingLabel"),
+            "running" => UiText.Get("Downloading"),
+            "verifying" => UiText.Get("Verifying"),
+            "succeeded" => UiText.Get("Completed"),
+            "cancelled" => UiText.Get("Canceled"),
+            "failed" => UiText.Get("FailedLabel"),
             _ => file.State
         };
         BytesText = file.TotalBytes is { } total
             ? $"{FormatBytes(file.DownloadedBytes)} / {FormatBytes(total)}"
-            : $"{FormatBytes(file.DownloadedBytes)} / 未知大小";
+            : UiText.Format("UnknownSize", FormatBytes(file.DownloadedBytes));
         IsIndeterminate = file.State is "queued" or "running" or "verifying" &&
                           file.TotalBytes is not > 0;
         ProgressValue = file.TotalBytes is > 0
@@ -82,8 +82,8 @@ public sealed partial class DownloadOperationDialogViewModel : ViewModelBase
         });
     }
 
-    [ObservableProperty] public partial string Title { get; set; } = "下载";
-    [ObservableProperty] public partial string StatusMessage { get; set; } = "正在下载…";
+    [ObservableProperty] public partial string Title { get; set; } = UiText.Get("Download");
+    [ObservableProperty] public partial string StatusMessage { get; set; } = UiText.Get("DownloadInProgress");
     [ObservableProperty] public partial bool IsIndeterminate { get; set; }
     [ObservableProperty] public partial double ProgressValue { get; set; }
     [ObservableProperty] public partial bool IsRunning { get; private set; } = true;
@@ -91,7 +91,7 @@ public sealed partial class DownloadOperationDialogViewModel : ViewModelBase
     [ObservableProperty] public partial bool HasFiles { get; private set; }
     public ObservableCollection<DownloadFileRowViewModel> Files { get; } = new();
     public bool BackgroundRequested { get; private set; }
-    public string DetailsToggleText => IsDetailsVisible ? "隐藏文件详情" : "显示文件详情";
+    public string DetailsToggleText => IsDetailsVisible ? UiText.Get("HideFileDetails") : UiText.Get("ShowFileDetails");
     public AsyncCommand CancelCommand { get; }
     public AsyncCommand BackgroundCommand { get; }
     public AsyncCommand ToggleDetailsCommand { get; }
@@ -113,11 +113,13 @@ public sealed partial class DownloadOperationDialogViewModel : ViewModelBase
     {
         StatusMessage = status.State switch
         {
-            DownloadTaskService.QueuedState => "已加入队列…",
-            DownloadTaskService.RunningState => CancelRequested ? "正在取消…" : "正在下载…",
-            DownloadTaskService.SucceededState => "下载完成。",
-            DownloadTaskService.CancelledState => "下载已取消。",
-            _ => $"下载失败：{status.ErrorMessage}"
+            DownloadTaskService.QueuedState => UiText.Get("Queued"),
+            DownloadTaskService.RunningState => CancelRequested
+                ? UiText.Get("Canceling")
+                : UiText.Get("DownloadInProgress"),
+            DownloadTaskService.SucceededState => UiText.Get("DownloadComplete"),
+            DownloadTaskService.CancelledState => UiText.Get("DownloadCanceled"),
+            _ => UiText.Format("DownloadFailed", status.ErrorMessage)
         };
         IsIndeterminate = status.State == DownloadTaskService.RunningState && status.IsIndeterminate;
         ProgressValue = Math.Clamp(status.Progress, 0, 1) * 100;
@@ -178,7 +180,7 @@ public sealed partial class DownloadOperationDialogViewModel : ViewModelBase
 
         CancelRequested = true;
         CancelCommand.NotifyCanExecuteChanged();
-        StatusMessage = "正在取消…";
+        StatusMessage = UiText.Get("Canceling");
         Result ignored = _service.Cancel(_taskId);
         if (_requestCancel is not null)
         {

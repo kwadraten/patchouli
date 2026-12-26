@@ -115,7 +115,7 @@ public abstract class SettingsSectionViewModelBase : ViewModelBase, ISettingsSec
     {
         LastError = message;
         SaveState = SettingsSaveState.Failed;
-        Status = $"保存失败：{message}";
+        Status = UiText.Format("SaveFailed", message);
     }
 }
 

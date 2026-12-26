@@ -27,11 +27,6 @@ public sealed class LibrarySidebarSectionViewModel : ViewModelBase
     public LibrarySidebarScope Scope { get; }
 }
 
-/// <summary>
-/// Sidebar state for the library page: scope switcher and tag list. Tag mutations are
-/// delegated to the owning shell through the command callbacks supplied to each
-/// <see cref="TagListItemViewModel"/>.
-/// </summary>
 public sealed partial class LibrarySidebarViewModel : ViewModelBase
 {
     private LibrarySidebarSectionViewModel _selectedSection;
@@ -43,8 +38,8 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
     {
         Sections =
         [
-            new LibrarySidebarSectionViewModel("我的书库", "Database", LibrarySidebarScope.Active),
-            new LibrarySidebarSectionViewModel("回收站", "Trash2", LibrarySidebarScope.Trash)
+            new LibrarySidebarSectionViewModel(UiText.Get("MyLibrary"), "Database", LibrarySidebarScope.Active),
+            new LibrarySidebarSectionViewModel(UiText.Get("Trash"), "Trash2", LibrarySidebarScope.Trash)
         ];
         _selectedSection = Sections[0];
         RebuildNavigationItems();
@@ -70,7 +65,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
 
     public ObservableCollection<LibrarySidebarSectionViewModel> Sections { get; }
 
-    /// <summary>Built-in library rows and user collections in their single visual section.</summary>
     public ObservableCollection<object> NavigationItems { get; } = new();
 
     public LibrarySidebarSectionViewModel SelectedSection
@@ -118,9 +112,7 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
 
     public LibrarySidebarScope SelectedScope => SelectedSection.Scope;
 
-    /// <summary>The one selected row across built-in scopes and user collections.</summary>
-    [ObservableProperty]
-    public partial object? SelectedNavigationItem { get; set; }
+    [ObservableProperty] public partial object? SelectedNavigationItem { get; set; }
 
     partial void OnSelectedNavigationItemChanged(object? value)
     {
@@ -161,15 +153,9 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
 
     [ObservableProperty] public partial ObservableCollection<TagListItemViewModel> Tags { get; private set; } = new();
 
-    /// <summary>
-    /// The collection catalog, exposed as one stable instance so bindings survive a reload. A new
-    /// projection is applied by clearing and re-adding rather than replacing the collection.
-    /// </summary>
     public ObservableCollection<CollectionListItemViewModel> Collections { get; } = new();
 
-    /// <summary>The single selected collection filter, or null for no collection filter.</summary>
-    [ObservableProperty]
-    public partial CollectionListItemViewModel? SelectedCollection { get; set; }
+    [ObservableProperty] public partial CollectionListItemViewModel? SelectedCollection { get; set; }
 
     partial void OnSelectedCollectionChanging(CollectionListItemViewModel? value)
     {
@@ -208,13 +194,7 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
 
     public string SelectedCollectionName => SelectedCollection?.Name ?? string.Empty;
 
-    /// <summary>
-    /// The currently selected tag filters. AND semantics: an item must carry every selected tag,
-    /// or (when "无标签" is selected) carry no tags at all. "无标签" is mutually exclusive with
-    /// ordinary tag selection.
-    /// </summary>
-    [ExcludeFromDerivedGeneration]
-    public IReadOnlyList<TagListItemViewModel> SelectedTags => _selectedTags.ToArray();
+    [ExcludeFromDerivedGeneration] public IReadOnlyList<TagListItemViewModel> SelectedTags => _selectedTags.ToArray();
 
     public event EventHandler? ScopeChanged;
 
@@ -238,11 +218,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
 
     public event EventHandler<TagListItemViewModel>? MergeIntoRequested;
 
-    /// <summary>
-    /// Rebuilds the sidebar entries from the library item cache's tag-count snapshot, preserving
-    /// the current selection when the same tags are still present. The caller ensures the cache
-    /// is loaded via <see cref="LibraryItemCache.EnsureLoadedAsync"/> before reading.
-    /// </summary>
     public async Task LoadTagsAsync(
         LibraryItemCache cache,
         IReadOnlyList<string> pinnedTags,
@@ -275,7 +250,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
         TagListItemViewModel noTagItem = CreateNoTagItem(untaggedCount);
         noTagItem.IsSelected = noTagWasSelected;
 
-        // Preserve selected state on ordinary tags.
         foreach (TagListItemViewModel item in nextTags)
         {
             if (previouslySelected.Contains(item.Name))
@@ -284,9 +258,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
             }
         }
 
-        // The selection list must reference the new instances: the old ones are discarded with
-        // the previous Tags collection, and reference equality would otherwise make every
-        // subsequent toggle re-add instead of remove.
         _selectedTags.Clear();
         foreach (TagListItemViewModel item in nextTags)
         {
@@ -312,10 +283,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
         Raise(nameof(SelectedTags));
     }
 
-    /// <summary>
-    /// Rebuilds the sidebar collection list from a fresh catalog snapshot, preserving the
-    /// current selection when that collection still exists. Collections are ordered by name.
-    /// </summary>
     public void LoadCollections(IReadOnlyList<Collection> collections)
     {
         CollectionId? previousSelection = SelectedCollection?.CollectionId;
@@ -352,7 +319,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
         Raise(nameof(NoCollections));
     }
 
-    /// <summary>Selects one collection, or clears the filter when the same collection is clicked again.</summary>
     public void ToggleCollectionSelection(CollectionListItemViewModel item)
     {
         if (ReferenceEquals(SelectedCollection, item))
@@ -441,10 +407,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// Toggles selection of a tag entry and notifies the shell. Selecting "无标签" clears ordinary
-    /// tag selections; selecting an ordinary tag clears "无标签".
-    /// </summary>
     public void ToggleTagSelection(TagListItemViewModel item)
     {
         if (item.IsNoTagEntry)
@@ -488,10 +450,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
         TagSelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>
-    /// Updates the pinned state and order to match <paramref name="pinnedTags"/>, preserving
-    /// selection where possible.
-    /// </summary>
     public void ApplyPinnedOrder(IReadOnlyList<string> pinnedTags)
     {
         _pinnedTags = pinnedTags.ToArray();
@@ -585,11 +543,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
         };
     }
 
-    /// <summary>
-    /// Reapplies <see cref="SortTags"/> to the live list so toggling selection immediately moves
-    /// the activated tags to the top without losing their state; the "无标签" entry keeps its
-    /// fixed position at the tail.
-    /// </summary>
     private void ReorderTags()
     {
         if (Tags.Count == 0)
@@ -616,8 +569,6 @@ public sealed partial class LibrarySidebarViewModel : ViewModelBase
             .Select((name, index) => (name, index))
             .ToDictionary(pair => pair.name, pair => pair.index, StringComparer.Ordinal);
 
-        // Selected entries float to the top (ordered by name among themselves) so they stay one
-        // click away for deselection; everything below keeps the pinned-then-count ordering.
         return tags
             .Where(item => item.IsSelected)
             .OrderBy(item => item.Name, StringComparer.Ordinal)

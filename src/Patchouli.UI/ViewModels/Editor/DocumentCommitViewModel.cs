@@ -16,7 +16,7 @@ public sealed class DocumentCommitPageViewModel
         Func<DocumentCommitPageViewModel, Task> revert)
     {
         PageId = pageId;
-        PageLabel = string.IsNullOrWhiteSpace(pageLabel) ? $"第 {pageIndex + 1} 页" : pageLabel;
+        PageLabel = string.IsNullOrWhiteSpace(pageLabel) ? UiText.Format("PageFormat", pageIndex + 1) : pageLabel;
         TreeRevisionId = treeRevisionId;
         RevertCommand = new AsyncCommand(() => revert(this));
     }
@@ -29,8 +29,6 @@ public sealed class DocumentCommitPageViewModel
 
 public sealed partial class DocumentCommitViewModel : ViewModelBase
 {
-    // Height of a history-table row; the revert connector geometry assumes every row
-    // renders at exactly this height so the curve lands on the target row's node.
     private const double RowHeight = 30;
 
     public DocumentCommitViewModel(
@@ -68,16 +66,12 @@ public sealed partial class DocumentCommitViewModel : ViewModelBase
     public string? RevertedFromRevisionId { get; }
     public IReadOnlyList<DocumentCommitPageViewModel> Pages { get; }
 
-    /// <summary>True for the commit that represents the current document state (the newest).</summary>
     [ObservableProperty] private bool _isCurrent;
 
-    /// <summary>True for the topmost (newest) row; the graph draws no line segment above it.</summary>
     [ObservableProperty] private bool _isNewest;
 
-    /// <summary>True for the bottommost (oldest) row; the graph draws no line segment below it.</summary>
     [ObservableProperty] private bool _isOldest;
 
-    /// <summary>Number of rows between this revert row and the row it restored, if both are listed.</summary>
     [ObservableProperty] private int? _revertRowOffset;
 
     partial void OnRevertRowOffsetChanged(int? value)
@@ -91,7 +85,7 @@ public sealed partial class DocumentCommitViewModel : ViewModelBase
 
     [ExcludeFromDerivedGeneration]
     public string DescriptionText =>
-        !string.IsNullOrWhiteSpace(Message) ? Message : $"{PageCount} 页";
+        !string.IsNullOrWhiteSpace(Message) ? Message : UiText.Format("PagesFormat", PageCount);
 
     public bool HasRevertLink => RevertRowOffset > 0;
 
@@ -100,7 +94,6 @@ public sealed partial class DocumentCommitViewModel : ViewModelBase
 
     private static Geometry BuildRevertLink(int rowOffset)
     {
-        // Curve from this row's node (12, 15) down to the restored row's node, hugging the left edge.
         double endY = 15 + RowHeight * rowOffset;
         return StreamGeometry.Parse(FormattableString.Invariant($"M 12,15 C 2,15 2,{endY} 12,{endY}"));
     }

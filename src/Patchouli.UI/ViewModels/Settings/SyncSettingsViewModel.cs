@@ -49,7 +49,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         PublishSnapshotCommand = new AsyncCommand(PublishSnapshotAsync);
         CheckIncomingSnapshotCommand = new AsyncCommand(CheckIncomingSnapshotAsync);
         ExportSnapshotPackageCommand = new AsyncCommand(ExportSnapshotPackageAsync);
-        Status = "已保存";
+        Status = UiText.Get("Saved");
         SyncFromDraft(_draft);
         _isConstructing = false;
     }
@@ -103,11 +103,11 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
 
     [ExcludeFromDerivedGeneration]
     public string MetadataLookupScopeText =>
-        SyncMetadataLookup ? "随当前资料库的内容快照同步" : "仅此设备";
+        SyncMetadataLookup ? UiText.Get("SyncWithCurrentLibrarySnapshots") : UiText.Get("ThisDeviceOnly");
 
     [ExcludeFromDerivedGeneration]
     public string MetadataLookupEffectiveSourceText =>
-        SyncMetadataLookup ? "资料库 setting record" : "本机 JSON 设置";
+        SyncMetadataLookup ? UiText.Get("LibrarySettingsRecord") : UiText.Get("LocalJSONSettings");
 
     [ExcludeFromDerivedGeneration]
     public string MetadataLookupSchemaText
@@ -144,7 +144,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         string syncRoot = draft.Preferences.SyncRoot;
         string draftKey = DraftKey;
         int generation = _main.LibraryGeneration;
-        string? incompleteReason = string.IsNullOrWhiteSpace(syncRoot) ? "请补全本机同步目录。" : null;
+        string? incompleteReason = string.IsNullOrWhiteSpace(syncRoot) ? UiText.Get("EnterALocalSyncFolder") : null;
         if (incompleteReason is null)
         {
             try
@@ -154,7 +154,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             catch (Exception exception) when (exception is ArgumentException or NotSupportedException
                                                   or PathTooLongException)
             {
-                incompleteReason = $"请修正本机同步目录：{exception.Message}";
+                incompleteReason = UiText.Format("CorrectTheLocalSyncFolder", exception.Message);
             }
         }
 
@@ -170,28 +170,28 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             if (library.ErrorCode == AppErrorCodes.NotFound && generation == _main.LibraryGeneration)
             {
                 await SaveIncompleteDraftAsync(draft, draftKey, editRevision,
-                    "请打开或创建书库后完成同步配置。");
+                    UiText.Get("OpenOrCreateALibraryToFinish"));
                 return;
             }
 
             LastError = library.ErrorMessage;
             SaveState = SettingsSaveState.Failed;
-            Status = $"保存失败：{library.ErrorMessage}";
+            Status = UiText.Format("SaveFailed", library.ErrorMessage);
             RaiseState();
             return;
         }
 
         if (generation != _main.LibraryGeneration)
         {
-            LastError = "资料库已切换，请重新加载同步设置后再保存。";
+            LastError = UiText.Get("LibraryChangedReloadSyncSettingsBeforeSaving");
             SaveState = SettingsSaveState.Failed;
-            Status = $"保存失败：{LastError}";
+            Status = UiText.Format("SaveFailed", LastError);
             RaiseState();
             return;
         }
 
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
         (SettingsSaveResult result, IDeviceSyncDraft? savedDraft) = await _syncSettings.SaveAsync(library.Value,
             _persisted, draft, () => generation == _main.LibraryGeneration);
 
@@ -208,13 +208,13 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             LastError = null;
             ValidationState = SettingsValidationState.Valid;
             SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
-            Status = "已保存";
+            Status = UiText.Get("Saved");
         }
         else
         {
             LastError = result.ErrorMessage;
             SaveState = SettingsSaveState.Failed;
-            Status = $"保存失败：{result.ErrorMessage}";
+            Status = UiText.Format("SaveFailed", result.ErrorMessage);
         }
 
         RaiseState();
@@ -228,7 +228,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         LastError = reason;
         ValidationState = SettingsValidationState.Invalid;
         SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
-        Status = $"已保存草稿，{reason}";
+        Status = UiText.Format("DraftSaved", reason);
         RaiseState();
     }
 
@@ -239,7 +239,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         SyncFromDraft(_persisted);
         _isDirty = false;
         SaveState = SettingsSaveState.Clean;
-        Status = "已放弃更改";
+        Status = UiText.Get("ChangesDiscarded");
         RaiseState();
         return Task.CompletedTask;
     }
@@ -248,7 +248,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
     {
         if (IsDirty)
         {
-            Status = "同步设置有未保存的更改，已保留当前草稿。";
+            Status = UiText.Get("UnsavedSyncSettingsCurrentDraftRetained");
             return;
         }
 
@@ -264,10 +264,10 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             SyncFromDraft(savedForm);
             ValidationState = SettingsValidationState.Invalid;
             LastError = string.IsNullOrWhiteSpace(savedForm.Preferences.SyncRoot)
-                ? "请补全本机同步目录。"
-                : "请打开或创建书库后确认同步目录并完成配置。";
+                ? UiText.Get("EnterALocalSyncFolder")
+                : UiText.Get("OpenOrCreateALibraryThenConfirm");
             SaveState = SettingsSaveState.Saved;
-            Status = $"已恢复草稿，{LastError}";
+            Status = UiText.Format("DraftRestored", LastError);
             RaiseState();
             return;
         }
@@ -285,7 +285,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         {
             LastError = library.ErrorMessage;
             SaveState = SettingsSaveState.Failed;
-            Status = $"加载失败：{library.ErrorMessage}";
+            Status = UiText.Format("LoadFailed", library.ErrorMessage);
             RaiseState();
             return;
         }
@@ -295,7 +295,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         _isDirty = false;
         LastError = null;
         SaveState = SettingsSaveState.Clean;
-        Status = "已加载同步设置";
+        Status = UiText.Get("SyncSettingsLoaded");
         RaiseState();
     }
 
@@ -305,7 +305,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         _loadGeneration++;
         _isDirty = true;
         SaveState = SettingsSaveState.Dirty;
-        Status = "有未保存的更改";
+        Status = UiText.Get("UnsavedChanges");
         RaiseState();
     }
 
@@ -328,7 +328,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
         _persisted = _syncSettings.Read();
         SyncFromDraft(_persisted);
         SaveState = SettingsSaveState.Clean;
-        Status = "同步设置将在新资料库加载后刷新";
+        Status = UiText.Get("SyncSettingsWillRefreshWhenTheNew");
         RaiseState();
     }
 
@@ -432,7 +432,7 @@ public sealed partial class SyncSettingsViewModel : SettingsSectionViewModelBase
             return true;
         }
 
-        LastError = "请先保存或放弃同步设置，再执行同步操作。";
+        LastError = UiText.Get("SaveOrDiscardSyncSettingsBeforeSyncing");
         Status = LastError;
         RaiseState();
         return false;
@@ -445,8 +445,10 @@ public sealed class SyncSettingScopeRowViewModel
     {
         SettingKey = entry.SettingKey;
         DisplayName = DisplayNameFor(entry.SettingKey);
-        AllowedSyncText = entry.IsSnapshotEligible ? "允许随库同步" : "不允许同步";
-        EnabledText = entry.IsSnapshotEligible ? enabled ? "已启用" : "未启用" : "排除";
+        AllowedSyncText = entry.IsSnapshotEligible ? UiText.Get("AllowLibrarySync") : UiText.Get("SyncUnavailable");
+        EnabledText = entry.IsSnapshotEligible
+            ? enabled ? UiText.Get("Enabled") : UiText.Get("NotEnabled")
+            : UiText.Get("Exclude");
         OwnerText = OwnerTextFor(entry);
         SourceText = SourceTextFor(entry, enabled);
         SchemaText = $"schema {entry.SchemaVersion} · {entry.MergePolicy}";
@@ -464,16 +466,16 @@ public sealed class SyncSettingScopeRowViewModel
     {
         return settingKey switch
         {
-            LibrarySettingKeys.MetadataLookup => "元数据来源优先级",
-            "runtime" => "运行路径与启动选项",
-            "mineru" => "MinerU 提供商配置",
-            "ui" => "界面偏好",
-            "file_scanning" => "文件扫描排除规则",
-            "sync_binding" => "同步根绑定",
-            "mcp" => "MCP 服务配置",
-            "credentials" => "提供商凭据",
-            "device_bindings" => "设备 root binding",
-            "snapshot_runtime_state" => "快照运行状态",
+            LibrarySettingKeys.MetadataLookup => UiText.Get("MetadataSourcePriority"),
+            "runtime" => UiText.Get("RuntimePathsAndStartupOptions"),
+            "mineru" => UiText.Get("MinerUProviderSettings"),
+            "ui" => UiText.Get("InterfacePreferences"),
+            "file_scanning" => UiText.Get("FileScanExclusions"),
+            "sync_binding" => UiText.Get("SyncRootBinding"),
+            "mcp" => UiText.Get("MCPServiceSettings"),
+            "credentials" => UiText.Get("ProviderCredentials"),
+            "device_bindings" => UiText.Get("DeviceRootBinding"),
+            "snapshot_runtime_state" => UiText.Get("SnapshotRuntimeStatus"),
             _ => settingKey
         };
     }
@@ -482,24 +484,26 @@ public sealed class SyncSettingScopeRowViewModel
     {
         if (entry.Scope == SettingStorageScope.RuntimeOnly)
         {
-            return "运行时";
+            return UiText.Get("Runtime");
         }
 
-        return entry.IsSnapshotEligible ? "资料库 setting record" : "本机设备设置";
+        return entry.IsSnapshotEligible ? UiText.Get("LibrarySettingsRecord") : UiText.Get("LocalDeviceSettings");
     }
 
     private static string SourceTextFor(SettingCatalogEntry entry, bool enabled)
     {
         if (entry.IsSecret)
         {
-            return "本机加密/脱敏边界";
+            return UiText.Get("LocalEncryptionAndRedaction");
         }
 
         if (entry.Scope == SettingStorageScope.RuntimeOnly)
         {
-            return "运行状态，不持久进快照";
+            return UiText.Get("RuntimeStateExcludedFromSnapshots");
         }
 
-        return entry.IsSnapshotEligible && enabled ? "随内容快照发布/接收" : "本机 JSON 或设备 binding";
+        return entry.IsSnapshotEligible && enabled
+            ? UiText.Get("PublishAndReceiveWithContentSnapshots")
+            : UiText.Get("LocalJSONOrDeviceBinding");
     }
 }

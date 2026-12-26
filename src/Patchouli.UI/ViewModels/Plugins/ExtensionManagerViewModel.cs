@@ -13,14 +13,12 @@ using Patchouli.UI.Views;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>The category a card on the 插件与扩展管理 page belongs to.</summary>
 public enum ExtensionManagerRowCategory
 {
     Plugin,
     Extension
 }
 
-/// <summary>The 全部 / 已安装 / 未安装 install-state filter.</summary>
 public enum ExtensionManagerInstallFilter
 {
     All,
@@ -28,7 +26,6 @@ public enum ExtensionManagerInstallFilter
     NotInstalled
 }
 
-/// <summary>The 全部 / 插件 / 扩展 category filter.</summary>
 public enum ExtensionManagerCategoryFilter
 {
     All,
@@ -36,11 +33,6 @@ public enum ExtensionManagerCategoryFilter
     Extension
 }
 
-/// <summary>
-/// The standalone 插件与扩展管理 page: community plugins from the signed store index and the FSX
-/// extension packages shown as one searchable card list (Zed extensions-tab style), filterable by
-/// install state (全部 / 已安装 / 未安装) and category (插件 / 扩展).
-/// </summary>
 public sealed partial class ExtensionManagerViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _main;
@@ -58,15 +50,15 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
         PluginStore.Extensions.CollectionChanged += (_, _) => RebuildVisibleRows();
         InstallFilters =
         [
-            Option("全部", () => SelectInstallFilter(ExtensionManagerInstallFilter.All), true),
-            Option("已安装", () => SelectInstallFilter(ExtensionManagerInstallFilter.Installed)),
-            Option("未安装", () => SelectInstallFilter(ExtensionManagerInstallFilter.NotInstalled))
+            Option(UiText.Get("All"), () => SelectInstallFilter(ExtensionManagerInstallFilter.All), true),
+            Option(UiText.Get("InstalledLabel"), () => SelectInstallFilter(ExtensionManagerInstallFilter.Installed)),
+            Option(UiText.Get("NotInstalled"), () => SelectInstallFilter(ExtensionManagerInstallFilter.NotInstalled))
         ];
         CategoryFilters =
         [
-            Option("全部", () => SelectCategoryFilter(ExtensionManagerCategoryFilter.All), true),
-            Option("插件", () => SelectCategoryFilter(ExtensionManagerCategoryFilter.Plugin)),
-            Option("扩展", () => SelectCategoryFilter(ExtensionManagerCategoryFilter.Extension))
+            Option(UiText.Get("All"), () => SelectCategoryFilter(ExtensionManagerCategoryFilter.All), true),
+            Option(UiText.Get("Plugins"), () => SelectCategoryFilter(ExtensionManagerCategoryFilter.Plugin)),
+            Option(UiText.Get("ExtensionsLabel"), () => SelectCategoryFilter(ExtensionManagerCategoryFilter.Extension))
         ];
     }
 
@@ -76,15 +68,11 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
         return new ExtensionFilterOptionViewModel(label, select) { IsSelected = selected };
     }
 
-    /// <summary>The community-plugin store inventory and its install / enable / uninstall operations.</summary>
     public PluginStoreViewModel PluginStore { get; }
 
-    /// <summary>The FSX extension packages discovered from generations, working sources and bundles.</summary>
     public ObservableCollection<ExtensionRowViewModel> Extensions { get; } = [];
 
-    /// <summary>The filtered, sorted union of plugin and extension cards the page renders.</summary>
-    [ExcludeFromDerivedGeneration]
-    public ObservableCollection<ExtensionManagerRowViewModel> VisibleRows { get; } = [];
+    [ExcludeFromDerivedGeneration] public ObservableCollection<ExtensionManagerRowViewModel> VisibleRows { get; } = [];
 
     public IReadOnlyList<ExtensionFilterOptionViewModel> InstallFilters { get; }
     public IReadOnlyList<ExtensionFilterOptionViewModel> CategoryFilters { get; }
@@ -93,16 +81,12 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
     [ObservableProperty] public partial string SearchText { get; set; } = "";
     [ObservableProperty] public partial bool ExtensionsBusy { get; private set; }
 
-    /// <summary>Load-side status for the extension inventory, combined with the store status.</summary>
-    [ObservableProperty]
-    public partial string ExtensionStatus { get; private set; } = "";
+    [ObservableProperty] public partial string ExtensionStatus { get; private set; } = "";
 
-    /// <summary>The active 全部 / 已安装 / 未安装 filter, mirrored by <see cref="InstallFilters"/>.</summary>
     [ObservableProperty]
     public partial ExtensionManagerInstallFilter InstallFilter { get; private set; } =
         ExtensionManagerInstallFilter.All;
 
-    /// <summary>The active 全部 / 插件 / 扩展 filter, mirrored by <see cref="CategoryFilters"/>.</summary>
     [ObservableProperty]
     public partial ExtensionManagerCategoryFilter CategoryFilter { get; private set; } =
         ExtensionManagerCategoryFilter.All;
@@ -117,10 +101,8 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
     [ExcludeFromDerivedGeneration] public string CatalogStatus => PluginStore.CatalogStatus;
     [ExcludeFromDerivedGeneration] public bool HasNoRows => VisibleRows.Count == 0;
 
-    /// <summary>Test seam: replaces the modal <see cref="ExtensionConfigurationDialog"/> host.</summary>
     internal Func<ExtensionSettingsViewModel, Task>? ExtensionEditorShower { get; set; }
 
-    /// <summary>Test seam: supplies the dialog owner when no real window exists.</summary>
     internal Func<Window?>? OwnerWindowResolver { get; set; }
 
     partial void OnSearchTextChanged(string value)
@@ -264,12 +246,11 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
                 Extensions.Add(row);
             }
 
-            ExtensionStatus = $"已加载 {Extensions.Count} 个扩展。";
+            ExtensionStatus = UiText.Format("ExtensionsLoaded", Extensions.Count);
             RebuildVisibleRows();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // A newer load or the page refresh superseded this one.
         }
         catch (Exception exception)
         {
@@ -277,7 +258,7 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
             {
                 UnexpectedExceptions.Sink.Report(exception, "extension-manager",
                     nameof(LoadExtensionsAsync));
-                ExtensionStatus = $"扩展加载失败：{exception.Message}";
+                ExtensionStatus = UiText.Format("ExtensionLoadFailed", exception.Message);
             }
         }
         finally
@@ -289,11 +270,6 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// Enumerates every FSX package worth showing — active generations first, then unactivated
-    /// working sources, then bundled packages never activated — with display metadata read from
-    /// the same working-source projection the extension editor uses (never a check or a run).
-    /// </summary>
     private async Task<List<ExtensionRowViewModel>> BuildExtensionRowsAsync(HostServices services,
         CancellationToken cancellationToken)
     {
@@ -307,7 +283,7 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
                 cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             rows.Add(source is null
-                ? ExtensionRowViewModel.Unavailable(this, generation.Id, "已激活")
+                ? ExtensionRowViewModel.Unavailable(this, generation.Id, UiText.Get("Activated"))
                 : CreateExtensionRow(services, source, generation.Fingerprint, true));
             listed.Add(generation.Id);
         }
@@ -344,7 +320,6 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
         }
         catch (Exception exception) when (exception is DirectoryNotFoundException or FileNotFoundException)
         {
-            // A package directory deleted mid-enumeration still deserves a visible, configurable row.
             return null;
         }
     }
@@ -357,15 +332,15 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
         {
             ExtensionEntryMetadata metadata = ExtensionEntryMetadata.Parse(package);
             string status = active
-                ? package.Fingerprint == fingerprint ? "已激活" : "已激活 · 工作源码不同"
-                : "未激活";
+                ? package.Fingerprint == fingerprint ? UiText.Get("Activated") : UiText.Get("ActiveSourceDiffers")
+                : UiText.Get("Inactive");
             return new ExtensionRowViewModel(this, metadata.Id, metadata.Name,
-                $"版本 {metadata.Version}", metadata.Kind, metadata.Summary, status, builtIn);
+                UiText.Format("VersionFormat", metadata.Version), metadata.Kind, metadata.Summary, status, builtIn);
         }
         catch (ExtensionMetadataException error)
         {
             return ExtensionRowViewModel.Invalid(this, package.Id, error.Message,
-                active ? "已激活" : "未激活", builtIn);
+                active ? UiText.Get("Activated") : UiText.Get("Inactive"), builtIn);
         }
     }
 
@@ -383,7 +358,7 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
         Window? owner = OwnerWindowResolver?.Invoke() ?? ResolveOwnerWindow();
         if (owner is null)
         {
-            ExtensionStatus = "找不到可用的窗口来打开扩展配置。";
+            ExtensionStatus = UiText.Get("NoWindowAvailableForExtensionSettings");
             return;
         }
 
@@ -402,22 +377,17 @@ public sealed partial class ExtensionManagerViewModel : ViewModelBase
     {
         return kind switch
         {
-            ExtensionKind.Translation => "翻译",
-            ExtensionKind.Metadata => "元数据",
+            ExtensionKind.Translation => UiText.Get("Translation"),
+            ExtensionKind.Metadata => UiText.Get("Metadata"),
             ExtensionKind.Ocr => "OCR",
-            ExtensionKind.Retrieval => "检索",
-            ExtensionKind.PdfTextLayer => "文本层",
-            ExtensionKind.LayoutRecognition => "版面识别",
-            _ => "扩展"
+            ExtensionKind.Retrieval => UiText.Get("Lookup"),
+            ExtensionKind.PdfTextLayer => UiText.Get("TextLayer"),
+            ExtensionKind.LayoutRecognition => UiText.Get("LayoutRecognition"),
+            _ => UiText.Get("ExtensionsLabel")
         };
     }
 }
 
-/// <summary>
-/// Base type for one card on the 插件与扩展管理 page. Concrete rows are
-/// <see cref="PluginStoreRowViewModel"/> (community plugins) and <see cref="ExtensionRowViewModel"/>
-/// (FSX packages); a single data template on this type renders both.
-/// </summary>
 public abstract class ExtensionManagerRowViewModel : ViewModelBase
 {
     public abstract ExtensionManagerRowCategory Category { get; }
@@ -432,7 +402,7 @@ public abstract class ExtensionManagerRowViewModel : ViewModelBase
     public virtual bool IsBusy => false;
     public virtual bool ShowInstall => false;
     public virtual string InstallText => "";
-    public virtual string InstallIcon => InstallText == "更新" ? "RefreshCw" : "Download";
+    public virtual string InstallIcon => InstallText == UiText.Get("Update") ? "RefreshCw" : "Download";
     public virtual AsyncCommand? InstallCommand => null;
     public virtual bool ShowToggle => false;
     public virtual string ToggleText => "";
@@ -451,7 +421,6 @@ public abstract class ExtensionManagerRowViewModel : ViewModelBase
     }
 }
 
-/// <summary>One FSX extension package card on the 插件与扩展管理 page.</summary>
 public sealed class ExtensionRowViewModel : ExtensionManagerRowViewModel
 {
     internal ExtensionRowViewModel(ExtensionManagerViewModel owner, string id, string name,
@@ -463,21 +432,19 @@ public sealed class ExtensionRowViewModel : ExtensionManagerRowViewModel
         Kind = kind;
         Description = summary;
         StatusText = statusText;
-        List<string> tags = ["扩展"];
+        List<string> tags = [UiText.Get("ExtensionsLabel")];
         if (kind is { } kindValue)
         {
             tags.Add(ExtensionManagerViewModel.KindLabel(kindValue));
         }
 
-        tags.Add(builtIn ? "内置" : "自定义");
+        tags.Add(builtIn ? UiText.Get("BuiltIn") : UiText.Get("Custom"));
         Tags = tags;
         ConfigureCommand = new AsyncCommand(() => owner.ConfigureExtensionAsync(this));
     }
 
-    /// <summary>The package id the configuration editor opens.</summary>
     public string ExtensionId { get; }
 
-    /// <summary>The declared package kind; null when the metadata block failed to parse.</summary>
     public ExtensionKind? Kind { get; }
 
     public override ExtensionManagerRowCategory Category => ExtensionManagerRowCategory.Extension;
@@ -491,24 +458,21 @@ public sealed class ExtensionRowViewModel : ExtensionManagerRowViewModel
     public override bool ShowConfigure => true;
     public override AsyncCommand ConfigureCommand { get; }
 
-    /// <summary>A package whose source could not be read still shows so it can be repaired.</summary>
     internal static ExtensionRowViewModel Unavailable(ExtensionManagerViewModel owner, string id,
         string statusText)
     {
-        return new ExtensionRowViewModel(owner, id, id + "（源码不可读）", "", null, "", statusText,
+        return new ExtensionRowViewModel(owner, id, id + UiText.Get("UnreadableSource"), "", null, "", statusText,
             false);
     }
 
-    /// <summary>A package whose /// metadata block failed to parse shows the parse error.</summary>
     internal static ExtensionRowViewModel Invalid(ExtensionManagerViewModel owner, string id,
         string message, string statusText, bool builtIn)
     {
-        return new ExtensionRowViewModel(owner, id, id + "（元数据无效）", "", null, message,
+        return new ExtensionRowViewModel(owner, id, id + UiText.Get("InvalidMetadata"), "", null, message,
             statusText, builtIn);
     }
 }
 
-/// <summary>One toggle chip in the 已安装/未安装/全部 or 插件/扩展 filter rows.</summary>
 public sealed partial class ExtensionFilterOptionViewModel : ViewModelBase
 {
     internal ExtensionFilterOptionViewModel(string label, Action select)

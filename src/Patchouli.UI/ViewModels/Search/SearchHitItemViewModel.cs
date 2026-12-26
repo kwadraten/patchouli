@@ -2,8 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>A matched snippet shown in the expandable full-width details section of a hit row.
-/// The display text is a three-part inline (prefix | bold hit | suffix) centered on the hit.</summary>
 public sealed class SearchHitSnippetViewModel : ViewModelBase
 {
     public SearchHitSnippetViewModel(SearchMatchedUnitViewModel unit, string query,
@@ -14,7 +12,7 @@ public sealed class SearchHitSnippetViewModel : ViewModelBase
         Prefix = parts.Prefix;
         Hit = parts.Hit;
         Suffix = parts.Suffix;
-        PageLabel = $"第 {unit.PageIndex + 1} 页";
+        PageLabel = UiText.Format("PageFormat", unit.PageIndex + 1);
         JumpCommand = new AsyncCommand(() => jumpAsync(unit));
     }
 
@@ -25,13 +23,11 @@ public sealed class SearchHitSnippetViewModel : ViewModelBase
     public string PageLabel { get; }
     public AsyncCommand JumpCommand { get; }
 
-    public string NodeTypeLabel => string.IsNullOrWhiteSpace(Unit.NodeType) ? "文本" : Unit.NodeType;
+    public string NodeTypeLabel => string.IsNullOrWhiteSpace(Unit.NodeType) ? UiText.Get("Text") : Unit.NodeType;
 
     public string BadgeText => $"{NodeTypeLabel} · {PageLabel}";
 }
 
-/// <summary>A full-text hit row: the bibliographic item rendered in the grid columns, plus the
-/// matched snippets rendered in the row's full-width details section when expanded.</summary>
 public sealed partial class SearchHitItemViewModel : ViewModelBase
 {
     private SearchHitItemViewModel(LibraryItemViewModel item, IReadOnlyList<SearchHitSnippetViewModel> snippets,

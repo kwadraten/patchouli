@@ -119,11 +119,10 @@ public sealed partial class CreatorItemViewModel : ViewModelBase
         OnPropertyChanged(nameof(SelectedRole));
     }
 
-    /// <summary>ComboBox selection wrapper around the English <see cref="Role" /> key.</summary>
     public CreatorRoleOption SelectedRole
     {
         get => AvailableRoles.FirstOrDefault(option => option.Key == Role)
-               ?? new CreatorRoleOption(Role, ItemCreatorRoles.DisplayLabelFor(Role));
+               ?? new CreatorRoleOption(Role, BibliographyText.CreatorRole(Role));
         set
         {
             if (value is not null)
@@ -136,7 +135,7 @@ public sealed partial class CreatorItemViewModel : ViewModelBase
     public static IReadOnlyList<CreatorRoleOption> DefaultRoleOptions()
     {
         return ItemCreatorRoles.DisplayLabels
-            .Select(pair => new CreatorRoleOption(pair.Key, pair.Value))
+            .Select(pair => new CreatorRoleOption(pair.Key, BibliographyText.CreatorRole(pair.Key)))
             .ToArray();
     }
 
@@ -207,24 +206,22 @@ public sealed class LinkedDocumentInstanceItemViewModel : ViewModelBase
         DisplayName = displayName;
         InstanceType = document.InstanceType;
         IsPrimaryStaged = isPrimaryStaged;
-        Status = isPrimaryStaged ? "将设为主要文件（保存题录后生效）" : document.Status;
+        Status = isPrimaryStaged ? UiText.Get("WillBecomePrimaryWhenSaved") : document.Status;
         IsPrimary = document.IsPrimary;
         SetPrimaryCommand = new AsyncCommand(() => setPrimary(DocumentInstanceId));
         RemoveCommand = new AsyncCommand(() => remove(DocumentInstanceId));
-        // The button deletes the document instance payload on save, not just the link.
-        RemoveLabel = "删除文档";
+        RemoveLabel = UiText.Get("DeleteDocument");
     }
 
-    /// <summary>A staged file registration shown in the linked-files card until the item is saved.</summary>
     private LinkedDocumentInstanceItemViewModel(string pendingPath, Func<string, Task> cancelPending)
     {
         DisplayName = Path.GetFileName(pendingPath);
         InstanceType = "";
-        Status = "保存题录时注册";
+        Status = UiText.Get("RegisterOnSave");
         IsPendingRegistration = true;
         SetPrimaryCommand = new AsyncCommand(() => Task.CompletedTask);
         RemoveCommand = new AsyncCommand(() => cancelPending(pendingPath));
-        RemoveLabel = "取消";
+        RemoveLabel = UiText.Get("Cancel");
     }
 
     public static LinkedDocumentInstanceItemViewModel PendingRegistration(string path, Func<string, Task> cancelPending)
@@ -269,7 +266,7 @@ public sealed partial class IdentifierItemViewModel : ViewModelBase
     public IdentifierItemViewModel(ItemIdentifierInput identifier)
     {
         _pendingScheme = identifier.Scheme;
-        DisplayText = $"{Format(identifier.Scheme, identifier.Value, identifier.Note)}（保存题录时写入）";
+        DisplayText = UiText.Format("WrittenOnSave", Format(identifier.Scheme, identifier.Value, identifier.Note));
         CanLookup = false;
         LookupCommand = new AsyncCommand(() => Task.CompletedTask);
         RemoveCommand = new AsyncCommand(() => Task.CompletedTask);
@@ -337,38 +334,36 @@ public enum ItemEditorSection
     BibliographyAndNotes
 }
 
-/// <summary>Low-frequency standard CSL variables offered by the structured extra-CSL editor. All values
-/// are plain text; variables with dedicated storage (URL, call-number, DOI/ISBN/ISSN, title, …) are excluded.</summary>
 public static class ExtraCslVariableCatalog
 {
     public static readonly IReadOnlyList<ExtraCslVariableOption> Options =
     [
-        new("archive", "档案馆", false),
-        new("archive_location", "档案位置", false),
-        new("archive-place", "档案地点", false),
-        new("archive_collection", "档案集合", false),
-        new("authority", "发布机构", false),
-        new("jurisdiction", "司法辖区", false),
-        new("division", "部门/分部", false),
-        new("event-title", "会议名称", false),
-        new("event-place", "会议地点", false),
-        new("medium", "介质", false),
-        new("dimensions", "尺寸", false),
-        new("scale", "比例尺", false),
-        new("license", "许可", false),
-        new("section", "章节", false),
-        new("number-of-volumes", "卷数", false),
-        new("references", "参考文献", true),
-        new("reviewed-title", "被评作品标题", false),
-        new("reviewed-genre", "被评作品体裁", false),
-        new("number-of-pages", "总页数", false),
-        new("original-title", "原题名", false),
-        new("original-publisher", "原出版社", false),
-        new("original-publisher-place", "原出版地", false),
-        new("howpublished", "出版方式", false),
-        new("eprint", "预印本编号", false),
-        new("eprinttype", "预印本平台", false),
-        new("eprintclass", "预印本分类", false)
+        new("archive", UiText.Get("Archive"), false),
+        new("archive_location", UiText.Get("ArchiveLocation"), false),
+        new("archive-place", UiText.Get("ArchivePlace"), false),
+        new("archive_collection", UiText.Get("ArchiveCollection"), false),
+        new("authority", UiText.Get("IssuingAuthority"), false),
+        new("jurisdiction", UiText.Get("Jurisdiction"), false),
+        new("division", UiText.Get("DepartmentDivision"), false),
+        new("event-title", UiText.Get("ConferenceName"), false),
+        new("event-place", UiText.Get("ConferenceLocation"), false),
+        new("medium", UiText.Get("Medium"), false),
+        new("dimensions", UiText.Get("Dimensions"), false),
+        new("scale", UiText.Get("Scale"), false),
+        new("license", UiText.Get("LicenseLabel"), false),
+        new("section", UiText.Get("Chapters"), false),
+        new("number-of-volumes", UiText.Get("NumberOfVolumes"), false),
+        new("references", UiText.Get("References"), true),
+        new("reviewed-title", UiText.Get("ReviewedTitle"), false),
+        new("reviewed-genre", UiText.Get("ReviewedGenre"), false),
+        new("number-of-pages", UiText.Get("TotalPages"), false),
+        new("original-title", UiText.Get("OriginalTitle"), false),
+        new("original-publisher", UiText.Get("OriginalPublisher"), false),
+        new("original-publisher-place", UiText.Get("OriginalPublicationPlace"), false),
+        new("howpublished", UiText.Get("PublicationMethod"), false),
+        new("eprint", UiText.Get("PreprintNumber"), false),
+        new("eprinttype", UiText.Get("PreprintPlatform"), false),
+        new("eprintclass", UiText.Get("PreprintCategory"), false)
     ];
 
     public static ExtraCslVariableOption? Find(string key)
@@ -395,14 +390,12 @@ public sealed partial class ExtraCslRowViewModel : ViewModelBase
         });
     }
 
-    /// <summary>The raw CSL variable name; unknown keys loaded from existing data keep their raw name as label.</summary>
     public string Key { get; }
 
     public string Label { get; }
     public bool IsMultiline { get; }
     public bool CanRemove => !IsProjection;
 
-    /// <summary>Invoked after <see cref="Value" /> changes; syncs extra-CSL-backed form fields.</summary>
     public Action<ExtraCslRowViewModel>? ValueChanged { get; set; }
 
     partial void OnValueChanged(string value)
@@ -456,7 +449,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     private int _buildFieldsGeneration;
 
-    /// <summary>Test seam over <see cref="MetadataLookupUiBridge" />; production code never overrides it.</summary>
     internal Func<HostServices, ItemId, ItemIdentifier, CancellationToken, Task<MetadataLookupOutcome>> LookupRunner =
         MetadataLookupUiBridge.LookupAsync;
 
@@ -557,14 +549,13 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         _isConstructing = false;
     }
 
-    /// <summary>Left-navigation sections; the page keeps a single view model so saving stays atomic.</summary>
     public ObservableCollection<NavCategoryViewModel> NavSections { get; } =
     [
-        new("基本信息", "Pencil", ItemEditorSection.BasicInformation),
-        new("扩展信息", "List", ItemEditorSection.ExtendedInformation),
-        new("题录与笔记", "BookOpen", ItemEditorSection.BibliographyAndNotes),
-        new("标签、集合与标识符", "Database", ItemEditorSection.Identifiers),
-        new("文件关联", "FolderOpen", ItemEditorSection.Files)
+        new(UiText.Get("BasicInformation"), "Pencil", ItemEditorSection.BasicInformation),
+        new(UiText.Get("AdditionalInformation"), "List", ItemEditorSection.ExtendedInformation),
+        new(UiText.Get("ItemsAndNotes"), "BookOpen", ItemEditorSection.BibliographyAndNotes),
+        new(UiText.Get("TagsCollectionsAndIdentifiers"), "Database", ItemEditorSection.Identifiers),
+        new(UiText.Get("FileLinks"), "FolderOpen", ItemEditorSection.Files)
     ];
 
     [ObservableProperty] public partial NavCategoryViewModel ActiveNavSection { get; set; } = null!;
@@ -577,7 +568,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     [ObservableProperty] public partial string ItemIdText { get; private set; } = "";
 
-    public string Header => HasItem ? "编辑题录" : "新建题录";
+    public string Header => HasItem ? UiText.Get("EditItem") : UiText.Get("NewItem");
     public bool HasItem => ItemIdText.Length > 0;
 
     [ObservableProperty] public partial bool IsSaving { get; private set; }
@@ -589,18 +580,8 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         LoadedRevision = revision;
     }
 
-    /// <summary>
-    /// Indicates whether the editor has unsaved changes. Used by the merge service guard to refuse
-    /// merging items that are currently being edited.
-    /// </summary>
-    [ExcludeFromDerivedGeneration]
-    public bool HasUnsavedChanges => _hasUnsavedChanges || HasPendingOperations();
+    [ExcludeFromDerivedGeneration] public bool HasUnsavedChanges => _hasUnsavedChanges || HasPendingOperations();
 
-    /// <summary>
-    /// True when the loaded item has been merged into another item. In this state editing is disabled
-    /// and a banner points to the target item. The three merged-state properties are hand-written
-    /// mutable state notified through <see cref="RaiseAll"/> on every load/new path.
-    /// </summary>
     public bool IsMergedSource { get; private set; }
 
     public string MergedIntoItemIdText { get; private set; } = "";
@@ -621,18 +602,13 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     public bool IsGeneralTypeWarningVisible => ItemType == "general";
 
-    /// <summary>The structured extra-CSL editor is only offered for concrete (non-general) types.</summary>
     public bool IsExtraCslCardVisible => ItemType != "general";
 
-    /// <summary>The 扩展信息 section has no content for the general type.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool IsExtendedSectionEmpty => !HasMoreFields && !IsExtraCslCardVisible;
+    [ExcludeFromDerivedGeneration] public bool IsExtendedSectionEmpty => !HasMoreFields && !IsExtraCslCardVisible;
 
     public ObservableCollection<ItemTypeOption> AvailableItemTypes { get; } = new();
 
-    /// <summary>ComboBox selection wrapper; <see cref="ItemType" /> stays the English CSL key everywhere else.</summary>
-    [ObservableProperty]
-    public partial ItemTypeOption? SelectedItemTypeOption { get; set; }
+    [ObservableProperty] public partial ItemTypeOption? SelectedItemTypeOption { get; set; }
 
     partial void OnSelectedItemTypeOptionChanged(ItemTypeOption? value)
     {
@@ -644,7 +620,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     public ObservableCollection<ItemFieldDescriptor> Fields { get; } = new();
 
-    /// <summary>Additional fields shared by the extended-information and notes sections.</summary>
     public ObservableCollection<ItemFieldDescriptor> MoreFields { get; } = new();
 
     [ExcludeFromDerivedGeneration]
@@ -691,7 +666,8 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     [ExcludeFromDerivedGeneration]
     public ObservableCollection<CreatorItemViewModel> Creators => GetCreatorField()?.Creators ?? _emptyCreators;
 
-    [ObservableProperty] public partial string CslPreviewText { get; private set; } = "保存题录后可使用默认 CSL 样式预览。";
+    [ObservableProperty]
+    public partial string CslPreviewText { get; private set; } = UiText.Get("SaveForCslPreviewHint");
 
     [ObservableProperty] public partial bool HasCslPreviewWarning { get; private set; }
 
@@ -731,8 +707,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         ItemFieldDescriptor field = new(def.Key, def.Label, def.Type, def.IdentifierScheme, def.ExtraCslVariable);
         if (field.IsIdentifierBacked)
         {
-            // The value of an identifier-backed projection field lives in the Identifiers
-            // collection, not in the field-value cache; SyncProjectionFields populates it.
             field.ValueChanged = OnProjectionFieldValueChanged;
             field.LookupFromUrlCommand = new AsyncCommand(FetchMetadataFromUrlAsync);
             return field;
@@ -740,8 +714,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (field.IsExtraCslBacked)
         {
-            // The value of an extra-CSL-backed projection field lives in the ExtraCslRows
-            // collection, not in the field-value cache; SyncProjectionFields populates it.
             field.ValueChanged = OnExtraCslFieldValueChanged;
             return field;
         }
@@ -904,7 +876,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         Raise(nameof(HasUnsavedChanges));
     }
 
-    [ObservableProperty] public partial string Status { get; private set; } = "就绪";
+    [ObservableProperty] public partial string Status { get; private set; } = UiText.Get("Ready");
 
     partial void OnStatusChanged(string value)
     {
@@ -915,8 +887,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (!string.IsNullOrWhiteSpace(value))
         {
-            if (value.Contains("失败", StringComparison.Ordinal) || value.Contains("不能", StringComparison.Ordinal) ||
-                value.Contains("无法", StringComparison.Ordinal))
+            if (value.Contains(UiText.Get("FailedLabel"), StringComparison.OrdinalIgnoreCase) ||
+                value.Contains(UiText.Get("Cannot"), StringComparison.OrdinalIgnoreCase) ||
+                value.Contains(UiText.Get("UnableTo"), StringComparison.OrdinalIgnoreCase))
             {
                 _main.ReportError(value);
             }
@@ -989,7 +962,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     [ObservableProperty] public partial string FilePath { get; set; } = "";
 
-    // Identifier specific bindings
     [ObservableProperty] public partial string IdentifierScheme { get; set; } = BuiltInIdentifierSchemes.DOI;
 
     partial void OnIdentifierSchemeChanged(string value)
@@ -1016,7 +988,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (_main.IsRemoteSession)
         {
-            Status = "远程书库不能新建题录。";
+            Status = UiText.Get("CannotCreateItemsInARemoteLibrary");
             return;
         }
 
@@ -1063,7 +1035,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 }
             }
 
-            Status = "就绪";
+            Status = UiText.Get("Ready");
             Identifiers.Clear();
             _pendingIdentifiers.Clear();
             _pendingIdentifierRemovals.Clear();
@@ -1097,7 +1069,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             await LoadAsync(_itemId.Value.ToString());
         }
 
-        Status = "已放弃未保存的更改";
+        Status = UiText.Get("UnsavedChangesDiscarded");
     }
 
     public async Task LoadAsync(string itemId)
@@ -1108,8 +1080,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        // 串行化重入：库修订事件（线程池线程）与用户显式加载可能并发触发 LoadAsync，
-        // 并发执行会在 ExtraCslRows 的 Clear 与枚举之间产生竞态。
         await _loadGate.WaitAsync();
         _isLoading = true;
         long identifierRevision = _identifierInputRevision;
@@ -1151,14 +1121,14 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                     _loadedItem = null;
                     IsMergedSource = true;
                     MergedIntoItemIdText = mergedInto;
-                    MergedBannerText = $"该题录已合并到 {mergedInto}。";
+                    MergedBannerText = UiText.Format("ThisItemWasMergedInto", mergedInto);
                     Status = MergedBannerText;
                     RaiseAll();
                     return;
                 }
 
                 LoadedRevision = 0;
-                Status = item.ErrorMessage ?? "无法加载题录。";
+                Status = item.ErrorMessage ?? UiText.Get("CannotLoadItem");
                 _main.Report(Status);
                 return;
             }
@@ -1178,7 +1148,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             BuildFields(profileResult.IsSuccess ? profileResult.Value : null,
                 identifierRevision != _identifierInputRevision);
 
-            Status = $"正在编辑：{item.Value.Title}";
+            Status = UiText.Format("Editing", item.Value.Title);
             _pendingIdentifiers.Clear();
             _pendingIdentifierRemovals.Clear();
             _pendingFileRegistrations.Clear();
@@ -1192,8 +1162,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             await RefreshCslPreviewAsync();
             await RefreshCollectionsAsync(services);
             ResetUnsavedState();
-            // Publish the watermark only after every field and related collection reflects it.
-            // A concurrent revision refresh must not skip an editor that is still loading.
             LoadedRevision = currentRevision.IsSuccess ? currentRevision.Value : 0;
             RaiseAll();
         }
@@ -1265,9 +1233,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (_main.IsRemoteSession)
         {
-            foreach ((string key, string name) in CslItemTypeDisplayNames.Names)
+            foreach (string key in CslItemTypeDisplayNames.Names.Keys)
             {
-                AvailableItemTypes.Add(new ItemTypeOption(key, name));
+                AvailableItemTypes.Add(new ItemTypeOption(key, BibliographyText.ItemType(key)));
             }
 
             _availableItemTypesLoaded = true;
@@ -1279,16 +1247,16 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             await Task.Run(() => services.ItemTypeProfiles.ListProfilesAsync());
         if (profiles.IsFailure)
         {
-            Status = profiles.ErrorMessage ?? "无法加载文献类型。";
+            Status = profiles.ErrorMessage ?? UiText.Get("CannotLoadItemTypes");
             return;
         }
 
         AvailableItemTypes.Clear();
         foreach (CslItemTypeProfile profile in profiles.Value
                      .OrderBy(profile => profile.ItemType == "general" ? 0 : 1)
-                     .ThenBy(profile => profile.DisplayName, StringComparer.Ordinal))
+                     .ThenBy(profile => BibliographyText.ItemType(profile.ItemType), StringComparer.Ordinal))
         {
-            AvailableItemTypes.Add(new ItemTypeOption(profile.ItemType, profile.DisplayName));
+            AvailableItemTypes.Add(new ItemTypeOption(profile.ItemType, BibliographyText.ItemType(profile.ItemType)));
         }
 
         _availableItemTypesLoaded = true;
@@ -1309,7 +1277,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         if (read.IsFailure || read.Value.State != LibraryItemReadState.Active ||
             read.Value.Metadata is not { } metadata)
         {
-            Status = read.ErrorMessage ?? "无法加载远程题录。";
+            Status = read.ErrorMessage ?? UiText.Get("CannotLoadRemoteItem");
             return;
         }
 
@@ -1331,8 +1299,8 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         DocumentCommits.Clear();
         BuildFields(RemoteItemTypeProfile(item.ItemType), identifierRevision != _identifierInputRevision);
         RefreshIdentifierRows(item.Identifiers, null);
-        CslPreviewText = "远程题录无法在此编辑器中预览 CSL 引用。";
-        Status = $"正在编辑：{item.Title}";
+        CslPreviewText = UiText.Get("CSLPreviewIsUnavailableForRemoteItems");
+        Status = UiText.Format("Editing", item.Title);
         ResetUnsavedState();
         LoadedRevision = read.Value.Watermark.LibraryRevision;
         RaiseAll();
@@ -1340,7 +1308,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     private static CslItemTypeProfile RemoteItemTypeProfile(string itemType)
     {
-        return new CslItemTypeProfile(itemType, CslItemTypeDisplayNames.Names.GetValueOrDefault(itemType, itemType), "",
+        return new CslItemTypeProfile(itemType, BibliographyText.ItemType(itemType), "",
             ["container-title", "publisher", "publisher-place", "volume", "issue", "pages", "language"],
             [], [], ItemCreatorRoles.Supported.ToArray(), [], [BuiltInIdentifierSchemes.URL],
             new Dictionary<string, string>(), [], itemType != "general");
@@ -1404,19 +1372,19 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (!IsBoundLibraryCurrent)
         {
-            Status = "此编辑器所属的书库已关闭，请在当前书库中重新打开题录。";
+            Status = UiText.Get("ThisEditorSLibraryIsClosedReopen");
             return;
         }
 
         if (IsMergedSource)
         {
-            Status = "已合并的题录无法保存。";
+            Status = UiText.Get("CannotSaveAMergedItem");
             return;
         }
 
         if (_requiresReloadAfterSave)
         {
-            Status = "无法确认已保存题录的版本，请重新加载后再保存。";
+            Status = UiText.Get("CannotVerifyTheSavedItemVersionReload");
             return;
         }
 
@@ -1424,7 +1392,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         string title = GetSavedFieldValue("Title");
         if (string.IsNullOrWhiteSpace(title))
         {
-            Status = "标题不能为空。";
+            Status = UiText.Get("TitleIsRequired");
             return;
         }
 
@@ -1434,7 +1402,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         if (remote && (savingItemId is null || _pendingFileRegistrations.Count > 0 ||
                        _pendingDocumentRemovals.Count > 0 || _pendingPrimaryDocumentId is not null))
         {
-            Status = "远程书库不能新建题录或更改关联文件。";
+            Status = UiText.Get("CannotCreateItemsOrChangeLinkedFiles");
             return;
         }
 
@@ -1469,15 +1437,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         List<string> stagedOperationFailures = [];
         if (_pendingDocumentRemovals.Count > 0)
         {
-            // The marks may have been staged long before this save, so re-confirm immediately
-            // before any write: cancelling must not produce a single write, while keeping the
-            // documents unstages only the removal marks and saves the rest.
             ConfirmDialogResult? removalChoice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
                 new ConfirmDialogViewModel(
-                    "确认删除文档",
-                    $"保存题录将永久删除 {_pendingDocumentRemovals.Count} 个已标记移除的文档及其全部页面、OCR 文本、译文、修订与提交历史和检索数据，无法撤销。\n\n原始文件不会被删除。若想把文件转移给其他题录请改用题录合并；若想保留这些文档请选择“保留文档”。",
-                    "永久删除",
-                    "保留文档",
+                    UiText.Get("ConfirmDocumentDeletion"),
+                    UiText.Format("ConfirmPermanentDocumentRemoval", _pendingDocumentRemovals.Count),
+                    UiText.Get("DeletePermanently"),
+                    UiText.Get("KeepDocuments"),
                     true,
                     false));
             switch (removalChoice)
@@ -1488,7 +1453,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                     _pendingDocumentRemovals.Clear();
                     break;
                 default:
-                    Status = "已取消保存，文档删除未执行。";
+                    Status = UiText.Get("SaveCanceledDocumentsRetained");
                     return;
             }
         }
@@ -1540,7 +1505,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
             if (created.IsFailure)
             {
-                Status = created.ErrorMessage ?? "题录创建失败。";
+                Status = created.ErrorMessage ?? UiText.Get("ItemCreationFailed");
                 return;
             }
 
@@ -1553,7 +1518,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         {
             if (_loadedItem is not { } loadedItem)
             {
-                Status = "无法确认待保存题录的版本，请重新加载题录。";
+                Status = UiText.Get("CannotVerifyItemVersionReloadTheItem");
                 return;
             }
 
@@ -1615,10 +1580,10 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             if (updated.IsFailure || updated.Value is not { Committed: true })
             {
                 Status = updated.ErrorCode == AppErrorCodes.Conflict
-                    ? $"题录保存失败，题录已被其他操作修改，请重新加载后再保存。 {updated.ErrorMessage}"
+                    ? UiText.Format("SaveFailedBecauseTheItemChangedReload", updated.ErrorMessage)
                     : updated.ErrorMessage is { } error
-                        ? $"题录保存失败：{error}"
-                        : "题录保存失败。";
+                        ? UiText.Format("FailedToSaveItem", error)
+                        : UiText.Get("FailedToSaveItemMessage");
                 return;
             }
 
@@ -1643,7 +1608,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
             if (services is not null && tagsChanged)
             {
-                // The YAML write only accepts existing tag names. The editor can also create tags.
                 Result savedTags = await Task.Run(() => services.Tags.SetTagsAsync([updateItemId], tags));
                 if (!IsCurrentLibrary() || _itemId != savingItemId)
                 {
@@ -1652,7 +1616,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
                 if (savedTags.IsFailure)
                 {
-                    stagedOperationFailures.Add($"保存标签：{savedTags.ErrorMessage}");
+                    stagedOperationFailures.Add(UiText.Format("SaveTags", savedTags.ErrorMessage));
                     MarkUnsaved();
                 }
             }
@@ -1675,16 +1639,17 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         Status = ItemType == "general"
-            ? $"题录已保存：{title.Trim()}。当前为通用文献，生成 CSL 前请先指定具体类型。"
-            : $"题录已保存：{title.Trim()}";
+            ? UiText.Format("ItemSavedSelectASpecificTypeBefore", title.Trim())
+            : UiText.Format("ItemSaved", title.Trim());
         if (stagedOperationFailures.Count > 0)
         {
-            Status += $"。部分暂存操作失败：{string.Join("；", stagedOperationFailures)}";
+            Status += UiText.Format("SomePendingActionsFailed",
+                string.Join(UiText.Get("ClauseSeparator"), stagedOperationFailures));
         }
 
         if (_requiresReloadAfterSave)
         {
-            Status += "。无法确认保存后的题录版本，请重新加载后再编辑。";
+            Status += UiText.Get("CannotVerifyTheSavedVersionReloadBefore");
         }
 
         if (_editGeneration == editGeneration)
@@ -1748,7 +1713,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             string scheme = BuiltInIdentifierSchemes.Normalize(addition.Scheme);
             if (identifiers.Any(identifier => identifier.Scheme == scheme && identifier.Value == addition.Value))
             {
-                failures.Add($"添加标识符 {scheme}：题录已存在此标识符。");
+                failures.Add(UiText.Format("DuplicateItemIdentifier", scheme));
                 continue;
             }
 
@@ -1832,7 +1797,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 .ToArray());
         }
 
-        // The item profile accepts JSON flow syntax as YAML 1.2.
         return new JsonObject
         {
             ["profile"] = "patchouli-item-1",
@@ -1873,7 +1837,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (string.IsNullOrWhiteSpace(IdentifierScheme) || string.IsNullOrWhiteSpace(IdentifierValue))
         {
-            Status = "标识符类型和值不能为空。";
+            Status = UiText.Get("IdentifierTypeAndValueAreRequired");
             Raise(nameof(Status));
             _main.Report(Status);
             return Task.CompletedTask;
@@ -1881,10 +1845,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         ItemIdentifierInput input = new(IdentifierScheme.Trim().ToLowerInvariant(), IdentifierValue.Trim(),
             NullIfWhiteSpace(IdentifierNote));
-        // Staged for new and loaded items alike; written to the database on save.
         _pendingIdentifiers.Add(input);
         Identifiers.Add(new IdentifierItemViewModel(input));
-        Status = "标识符已暂存，保存题录时会一并写入。";
+        Status = UiText.Get("IdentifierStagedSaveTheItemToWrite");
         IdentifierValue = "";
         IdentifierNote = "";
         SyncProjectionFields();
@@ -1898,7 +1861,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         string? text = await _main.Clipboard.GetTextAsync();
         if (string.IsNullOrWhiteSpace(text))
         {
-            Status = "剪贴板没有可导入的 BibLaTeX 文本。";
+            Status = UiText.Get("NoImportableBibLaTeXTextOnTheClipboard");
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -1913,7 +1876,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task ImportBiblatexFromFileAsync()
     {
-        string? path = await _main.FilePicker.OpenFileAsync("导入 BibLaTeX", "BibLaTeX", ["*.bib"]);
+        string? path = await _main.FilePicker.OpenFileAsync(UiText.Get("ImportBibLaTeX"), "BibLaTeX", ["*.bib"]);
         if (string.IsNullOrWhiteSpace(path))
         {
             return;
@@ -1928,7 +1891,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         Result<string> utf8 = HostServices.DecodeDeviceBiblatexText(bytes);
         if (utf8.IsFailure)
         {
-            Status = utf8.ErrorMessage ?? "编码错误";
+            Status = utf8.ErrorMessage ?? UiText.Get("EncodingError");
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -1946,26 +1909,25 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (_main.IsRemoteSession)
         {
-            Status = "远程书库不能注册本机文件。";
+            Status = UiText.Get("CannotRegisterLocalFilesInARemote");
             return Task.CompletedTask;
         }
 
         if (string.IsNullOrWhiteSpace(FilePath))
         {
-            Status = "请填写关联文件路径。";
+            Status = UiText.Get("EnterAPathForTheLinkedFile");
             Raise(nameof(Status));
             _main.Report(Status);
             return Task.CompletedTask;
         }
 
-        // Staged until save: the file is registered and attached when the item itself is saved.
         _pendingFileRegistrations.Add(FilePath.Trim());
         LinkedFiles.Add(LinkedDocumentInstanceItemViewModel.PendingRegistration(
             FilePath.Trim(),
             CancelPendingFileRegistrationAsync));
         FilePath = "";
         Raise(nameof(FilePath));
-        Status = "关联文件已暂存，保存题录时会一并注册。";
+        Status = UiText.Get("FileStagedSaveTheItemToRegister");
         Raise(nameof(Status));
         _main.Report(Status);
         return Task.CompletedTask;
@@ -2024,12 +1986,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             .ToArray();
     }
 
-    /// <summary>
-    /// Reloads the collection catalog after a committed Collection change while preserving this
-    /// editor's staged checkbox state. Unlike <see cref="RefreshCollectionsAsync"/> it never resets
-    /// selection to persisted membership, so an open editor with unsaved collection edits keeps
-    /// them; dissolved collections are dropped and newly created ones start unchecked.
-    /// </summary>
     public async Task RefreshCollectionCatalogAsync()
     {
         using IDisposable? operation = _operations.TryEnter();
@@ -2091,7 +2047,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         Identifiers.Clear();
         foreach (ItemIdentifier identifier in identifiers)
         {
-            // A staged projection replaces the visible row, and a staged removal hides it.
             if (_projectionStaged.ContainsKey(identifier.Scheme) || _pendingIdentifierRemovals.Any(removal =>
                     removal.Scheme == identifier.Scheme && removal.Value == identifier.Value))
             {
@@ -2134,7 +2089,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         ItemId targetItemId = _itemId.Value;
         row.IsBusy = true;
-        row.Status = "正在获取元数据...";
+        row.Status = UiText.Get("FetchingMetadata");
         try
         {
             MetadataLookupOutcome outcome = await LookupRunner(
@@ -2145,7 +2100,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             if (!outcome.IsSuccess)
             {
                 row.Status = outcome.Message;
-                Status = $"元数据获取失败：{outcome.Message}";
+                Status = UiText.Format("MetadataLookupFailed", outcome.Message);
                 return;
             }
 
@@ -2154,17 +2109,17 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 await LoadAsync(targetItemId.ToString());
             }
 
-            Status = "元数据已获取并应用。";
+            Status = UiText.Get("MetadataFetchedAndApplied");
         }
         catch (OperationCanceledException)
         {
-            row.Status = "已取消。";
-            Status = "元数据获取已取消。";
+            row.Status = UiText.Get("CanceledMessage");
+            Status = UiText.Get("MetadataLookupCanceled");
         }
         catch (Exception exception)
         {
             row.Status = exception.Message;
-            Status = $"元数据获取失败：{exception.Message}";
+            Status = UiText.Format("MetadataLookupFailed", exception.Message);
         }
         finally
         {
@@ -2172,21 +2127,18 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>URL field "获取元数据": extracts a DOI/arXiv/PMID/ISBN from the URL projection value,
-    /// upserts it as an identifier row, then runs the regular identifier metadata lookup. This is an
-    /// explicit fetch action, so on a loaded item the identifier is persisted immediately.</summary>
     private async Task FetchMetadataFromUrlAsync()
     {
         if (_main.IsRemoteSession)
         {
-            Status = "远程题录不能在此编辑器中从 URL 获取元数据。";
+            Status = UiText.Get("CannotFetchURLMetadataForRemoteItems");
             return;
         }
 
         string url = CurrentProjectionValue(BuiltInIdentifierSchemes.URL).Trim();
         if (url.Length == 0)
         {
-            Status = "请先填写链接 URL。";
+            Status = UiText.Get("EnterAURLFirst");
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -2195,7 +2147,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         NormalizedIdentifier? extracted = UrlIdentifierExtractor.Extract(url);
         if (extracted is null)
         {
-            Status = "未能从该 URL 识别出 DOI/arXiv 等标识符，请手动在「唯一标识符」中添加。";
+            Status = UiText.Get("NoDOIArXivIDOrOtherIdentifier");
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -2203,7 +2155,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (_itemId is null)
         {
-            // No persisted item yet: stage the identifier; lookup becomes available after saving.
             _pendingIdentifiers.RemoveAll(input =>
                 string.Equals(input.Scheme, extracted.Scheme, StringComparison.OrdinalIgnoreCase));
             for (int i = Identifiers.Count - 1; i >= 0; i--)
@@ -2220,7 +2171,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             Identifiers.Add(new IdentifierItemViewModel(input));
             SyncProjectionFields();
             RaiseAll();
-            Status = $"已从 URL 识别 {extracted.Scheme} 标识符并暂存，保存题录后可获取元数据。";
+            Status = UiText.Format("IdentifierStagedFromUrl", extracted.Scheme);
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -2233,7 +2184,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             new ItemIdentifierInput(extracted.Scheme, extracted.Value, null));
         if (applied.IsFailure)
         {
-            Status = $"标识符写入失败：{applied.ErrorMessage}";
+            Status = UiText.Format("FailedToWriteIdentifier", applied.ErrorMessage);
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -2246,7 +2197,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             string.Equals(candidate.Scheme, extracted.Scheme, StringComparison.OrdinalIgnoreCase));
         if (row is null)
         {
-            Status = $"已添加 {extracted.Scheme} 标识符：{extracted.Value}";
+            Status = UiText.Format("AddedIdentifier", extracted.Scheme, extracted.Value);
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -2254,7 +2205,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (!MetadataLookupUiBridge.CanLookup(services, extracted.Scheme))
         {
-            Status = $"已添加 {extracted.Scheme} 标识符：{extracted.Value}（当前无可用元数据来源）。";
+            Status = UiText.Format("AddedIdentifierNoMetadataSourceAvailable", extracted.Scheme, extracted.Value);
             Raise(nameof(Status));
             _main.Report(Status);
             return;
@@ -2270,12 +2221,10 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             return Task.CompletedTask;
         }
 
-        // Staged until save: the row disappears immediately and the deletion is applied on save;
-        // 放弃更改 reloads and restores it.
         _pendingIdentifierRemovals.Add(row.ItemIdentifier);
         Identifiers.Remove(row);
         SyncProjectionFields();
-        Status = "标识符已标记移除，保存题录时生效；放弃更改可恢复。";
+        Status = UiText.Get("IdentifierMarkedForRemovalOnSaveDiscard");
         Raise(nameof(Status));
         _main.Report(Status);
         return Task.CompletedTask;
@@ -2327,7 +2276,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
             if (documents.IsFailure)
             {
-                Status = documents.ErrorMessage ?? "无法加载关联文件。";
+                Status = documents.ErrorMessage ?? UiText.Get("CannotLoadLinkedFiles");
                 return;
             }
 
@@ -2372,9 +2321,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         string displayName = linked?.DisplayName ?? documentInstanceId.ToString();
         ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "标记移除文档",
-                $"确定要标记移除“{displayName}”吗？\n\n保存题录时，该文档的全部页面、OCR 文本、译文、修订与提交历史以及检索数据将被永久删除，无法撤销。原始文件不会被删除，可以再次关联（将生成新的文档实例）并重新识别。\n\n如果只想把文件转移给另一个题录，请取消后使用题录合并。",
-                "标记移除",
+                UiText.Get("MarkDocumentForRemoval"),
+                UiText.Format("ConfirmMarkDocumentForRemoval", displayName),
+                UiText.Get("MarkForRemoval"),
                 confirmDanger: true));
         if (choice != ConfirmDialogResult.Confirm)
         {
@@ -2388,7 +2337,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             _pendingPrimaryDocumentId = null;
         }
 
-        Status = "文档已标记移除，保存题录时永久删除其全部内容；放弃更改可恢复。";
+        Status = UiText.Get("DocumentMarkedForPermanentDeletionOnSave");
         Raise(nameof(Status));
         _main.Report(Status);
         await RefreshLinkedFilesAsync();
@@ -2445,7 +2394,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (commits.IsFailure)
         {
-            Status = $"无法加载文档版本历史：{commits.ErrorMessage}";
+            Status = UiText.Format("CannotLoadDocumentHistory", commits.ErrorMessage);
             return;
         }
 
@@ -2456,8 +2405,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             .Select(detail => new DocumentCommitViewModel(detail, pageList, RevertCommitPageAsync))
             .ToList();
 
-        // Map every contained page revision to its commit row so revert commits can link
-        // back to the row that holds the revision they restored.
         Dictionary<string, int> commitIndexByRevision = new();
         for (int i = 0; i < details.Count; i++)
         {
@@ -2472,7 +2419,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             rows[i].IsNewest = i == 0;
             rows[i].IsOldest = i == rows.Count - 1;
             rows[i].IsCurrent = i == 0;
-            // The list is newest-first, so a revert target (an older commit) sits further down.
             if (rows[i].RevertedFromRevisionId is { } target
                 && commitIndexByRevision.TryGetValue(target, out int targetIndex)
                 && targetIndex > i)
@@ -2502,9 +2448,9 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         ConfirmDialogResult? choice = await _main.Dialogs.ShowDialogAsync<ConfirmDialogResult>(
             new ConfirmDialogViewModel(
-                "恢复页面版本",
-                $"确定要将“{page.PageLabel}”恢复到版本 {page.TreeRevisionId} 吗？这将创建一个新的提交。",
-                "恢复",
+                UiText.Get("RestorePageVersion"),
+                UiText.Format("RestoreToVersionThisCreatesANew", page.PageLabel, page.TreeRevisionId),
+                UiText.Get("Resume"),
                 confirmDanger: true));
         if (choice != ConfirmDialogResult.Confirm)
         {
@@ -2526,14 +2472,14 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
         if (result.IsFailure)
         {
-            Status = $"恢复页面版本失败：{result.ErrorMessage}";
+            Status = UiText.Format("FailedToRestorePageVersion", result.ErrorMessage);
             Raise(nameof(Status));
             _main.Report(Status);
             return;
         }
 
         await LoadDocumentCommitsAsync();
-        Status = $"已恢复“{page.PageLabel}”到版本 {result.Value.TreeRevisionId}。";
+        Status = UiText.Format("RestoredToVersion", page.PageLabel, result.Value.TreeRevisionId);
         Raise(nameof(Status));
         _main.Report(Status);
     }
@@ -2541,7 +2487,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     private async Task CancelPendingFileRegistrationAsync(string path)
     {
         _pendingFileRegistrations.Remove(path);
-        Status = "已取消关联文件注册。";
+        Status = UiText.Get("LinkedFileRegistrationCanceled");
         Raise(nameof(Status));
         _main.Report(Status);
         await RefreshLinkedFilesAsync();
@@ -2551,13 +2497,12 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (_itemId is null)
         {
-            Status = "请先保存题录，再设置主要文件。";
+            Status = UiText.Get("SaveTheItemBeforeSettingAPrimary");
             return;
         }
 
-        // Staged until save; the linked-files card marks the row right away.
         _pendingPrimaryDocumentId = documentInstanceId;
-        Status = "主要文件已暂存，保存题录时生效。";
+        Status = UiText.Get("PrimaryFileStaged");
         Raise(nameof(Status));
         _main.Report(Status);
         await RefreshLinkedFilesAsync();
@@ -2584,8 +2529,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             .ToList() ?? [];
         foreach ((string fieldKey, string role) in DateFieldRoles)
         {
-            // Every date role with a UI field is replaced from the form; roles without one
-            // are preserved from the loaded item.
             if (role == ItemDateRoles.Issued || Fields.Concat(MoreFields).Any(field => field.Key == fieldKey))
             {
                 ItemDate? original = _loadedItem?.Dates.FirstOrDefault(date => date.Role == role);
@@ -2647,7 +2590,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
             if (!fields.TryAdd(row.Key, value))
             {
-                Status = $"更多 CSL 字段存在重复的字段名：{row.Key}。";
+                Status = UiText.Format("DuplicateFieldInAdditionalCSLFields", row.Key);
                 customFieldsJson = "{}";
                 return false;
             }
@@ -2709,7 +2652,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
         catch (JsonException)
         {
-            // Unparseable legacy JSON simply yields no rows; nothing is overwritten until save.
         }
 
         RefreshExtraCslVariableChoices();
@@ -2753,8 +2695,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         SyncExtraCslFieldValues(row.Key, "");
     }
 
-    /// <summary>Form field → extra-CSL row: writes into the shared <see cref="ExtraCslRows" />
-    /// collection and keeps projected rows as the single editor for their CSL variable.</summary>
     private void OnExtraCslFieldValueChanged(ItemFieldDescriptor field, string value)
     {
         if (_suppressProjectionSync || field.ExtraCslVariableKey is null)
@@ -2795,8 +2735,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>Extra-CSL row → form field: row edits, additions and removals are mirrored
-    /// onto any extra-CSL-backed projection field for the same variable.</summary>
     private void OnExtraCslRowValueChanged(ExtraCslRowViewModel row)
     {
         if (_suppressProjectionSync)
@@ -2920,8 +2858,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
     private void SetProjectionValueForLoadedItem(string scheme, string value)
     {
-        // For an already-saved item the change is staged and applied to the database on save;
-        // the identifiers card reflects the staged value immediately.
         _projectionStaged[scheme] = NullIfWhiteSpace(value) is { } trimmed
             ? new ItemIdentifierInput(scheme, trimmed, null)
             : null;
@@ -2947,8 +2883,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    /// <summary>Upserts one scheme's projection: removes persisted rows that differ from the
-    /// staged value and adds the staged value when missing.</summary>
     private async Task<Result> ApplyProjectionIdentifierAsync(HostServices services, string scheme,
         ItemIdentifierInput? staged)
     {
@@ -2966,7 +2900,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             {
                 return Result.Failure(
                     identifiers.ErrorCode ?? AppErrorCodes.DatabaseError,
-                    identifiers.ErrorMessage ?? "无法读取现有标识符。");
+                    identifiers.ErrorMessage ?? UiText.Get("CannotReadExistingIdentifiers"));
             }
 
             List<ItemIdentifier> persisted = identifiers.Value
@@ -2997,7 +2931,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 {
                     return Result.Failure(
                         added.ErrorCode ?? AppErrorCodes.DatabaseError,
-                        added.ErrorMessage ?? "无法写入标识符。");
+                        added.ErrorMessage ?? UiText.Get("CannotWriteIdentifiers"));
                 }
             }
 
@@ -3019,11 +2953,10 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         if (removals.Length > 0)
         {
             DocumentRemovalBatch removed = await _main.ModalOperations.RunAsync(
-                new ModalOperationOptions("删除文档", "正在永久删除文档页面树及其全部历史...", true),
+                new ModalOperationOptions(UiText.Get("DeleteDocument"),
+                    UiText.Get("DeletingDocumentAndHistory"), true),
                 async context =>
                 {
-                    // Translation runs are volatile host state: one still running would keep
-                    // writing page_translations for a document that is about to disappear.
                     HashSet<DocumentInstanceId> translationBusy = [];
                     Result<IReadOnlyList<TranslationRunStatus>> translationRuns =
                         await services.TranslationRuns.ListAsync(context.CancellationToken);
@@ -3048,11 +2981,11 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                         {
                             Result<DocumentInstanceRemoval> result = translationBusy.Contains(documentId)
                                 ? Result<DocumentInstanceRemoval>.Failure(AppErrorCodes.InvalidState,
-                                    "该文档存在正在运行的翻译任务，请先取消或等待其完成。")
+                                    UiText.Get("CancelTheActiveTranslationTaskOrWait"))
                                 : await services.Documents.RemoveDocumentInstanceAsync(itemId, documentId,
                                     context.CancellationToken);
                             outcomes.Add((documentId, result));
-                            await context.ReportAsync(outcomes.Count, removals.Length, "正在删除文档...");
+                            await context.ReportAsync(outcomes.Count, removals.Length, UiText.Get("DeletingDocument"));
                         }
                         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
                         {
@@ -3075,8 +3008,6 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 .ToArray();
             if (removedFileAssetIds.Length > 0)
             {
-                // Removal keeps the original FileAsset records; schedule them as GC candidates
-                // exactly like permanent item purge does.
                 LibraryShellViewModel.ScheduleFileAssetGc(services, removedFileAssetIds);
             }
 
@@ -3088,13 +3019,13 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
                 }
                 else
                 {
-                    failures.Add($"删除文档：{result.ErrorMessage}");
+                    failures.Add(UiText.Format("DeleteDocumentFormat", result.ErrorMessage));
                 }
             }
 
             if (removed.IsCancelled)
             {
-                failures.Add("删除文档已取消，未完成的移除仍保留为待保存更改。");
+                failures.Add(UiText.Get("DeletionCanceledRemainingRemovalsAreStillPending"));
             }
         }
 
@@ -3108,7 +3039,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
             if (asset.IsFailure)
             {
-                failures.Add($"注册关联文件 {Path.GetFileName(path)}：{asset.ErrorMessage ?? path}");
+                failures.Add(UiText.Format("RegisterLinkedFile", Path.GetFileName(path), asset.ErrorMessage ?? path));
                 continue;
             }
 
@@ -3126,7 +3057,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
 
             if (document.IsFailure)
             {
-                failures.Add($"关联文件 {Path.GetFileName(path)}：{document.ErrorMessage ?? path}");
+                failures.Add(UiText.Format("LinkFile", Path.GetFileName(path), document.ErrorMessage ?? path));
                 continue;
             }
 
@@ -3148,7 +3079,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
             }
             else
             {
-                failures.Add($"设置主要文件：{result.ErrorMessage}");
+                failures.Add(UiText.Format("SetPrimaryFile", result.ErrorMessage));
             }
         }
 
@@ -3230,7 +3161,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         _creatorRoleOptions = profile is null
             ? CreatorItemViewModel.DefaultRoleOptions()
             : profile.CreatorRoles
-                .Select(role => new CreatorRoleOption(role, ItemCreatorRoles.DisplayLabelFor(role)))
+                .Select(role => new CreatorRoleOption(role, BibliographyText.CreatorRole(role)))
                 .ToArray();
         foreach (CreatorItemViewModel creator in _creatorCache)
         {
@@ -3243,9 +3174,8 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         IReadOnlyList<CreatorRoleOption> options = _creatorRoleOptions;
         if (options.All(option => option.Key != creator.Role))
         {
-            // Keep the loaded role selectable even when the current profile does not list it.
             options = options
-                .Append(new CreatorRoleOption(creator.Role, ItemCreatorRoles.DisplayLabelFor(creator.Role)))
+                .Append(new CreatorRoleOption(creator.Role, BibliographyText.CreatorRole(creator.Role)))
                 .ToArray();
         }
 
@@ -3288,14 +3218,14 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         if (ItemType == "general")
         {
             HasCslPreviewWarning = true;
-            CslPreviewText = "当前为通用文献，无法直接生成 CSL 引用。请先指定具体类型。";
+            CslPreviewText = UiText.Get("SelectASpecificItemTypeBeforeGenerating");
             return;
         }
 
         if (_itemId is null)
         {
             HasCslPreviewWarning = false;
-            CslPreviewText = "保存题录后可使用默认 CSL 样式预览。";
+            CslPreviewText = UiText.Get("SaveForCslPreviewHint");
         }
     }
 
@@ -3329,7 +3259,7 @@ public sealed partial class ItemEditorViewModel : ViewModelBase, IAsyncDisposabl
         if (rendered.IsFailure)
         {
             HasCslPreviewWarning = true;
-            CslPreviewText = rendered.ErrorMessage ?? "无法生成 CSL 预览。";
+            CslPreviewText = rendered.ErrorMessage ?? UiText.Get("CannotGenerateCSLPreview");
             return;
         }
 

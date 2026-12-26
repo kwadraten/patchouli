@@ -72,10 +72,8 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
     public DocumentBoxId? NextSiblingBoxId { get; }
     public DocumentBoxId? ContinuesFromBoxId { get; }
 
-    /// <summary>接续兼容状态；非空仅见于迁移标记的旧版未恢复接续（<c>legacy_unrecovered</c>）。</summary>
     public string? ContinuationState { get; }
 
-    /// <summary>本框是否为旧版推断产生、文字尚未恢复分配的接续框。</summary>
     public bool IsLegacyContinuation => ContinuationState == DocumentContinuationState.LegacyUnrecovered;
 
     public bool IsContinuation => ContinuesFromBoxId is not null;
@@ -87,7 +85,6 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
         Raise(nameof(HasContinuationHint));
     }
 
-    /// <summary>接续关系提示是否可见（<see cref="ContinuationSourceLabel" /> 非空）。</summary>
     [ExcludeFromDerivedGeneration]
     public bool HasContinuationHint => !string.IsNullOrWhiteSpace(ContinuationSourceLabel);
 
@@ -137,15 +134,13 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
     public int Depth { get; }
     public Thickness TreeMargin => new(Depth * 20, 0, 0, 4);
 
-    // 摘要永远显示本框自己的文字：接续是独立关系（见 ContinuationSourceLabel 的
-    // 关系提示），不借源框文字冒充本框内容；本框无文字时如实显示为空。
     [ExcludeFromDerivedGeneration]
     public string Summary => IsContinuation
         ? "↳ " + (string.IsNullOrWhiteSpace(Text)
-            ? "（无文本内容）"
+            ? UiText.Get("NoText")
             : Text.ReplaceLineEndings(" ").Trim())
         : string.IsNullOrWhiteSpace(Text)
-            ? "（无文本内容）"
+            ? UiText.Get("NoText")
             : Text.ReplaceLineEndings(" ").Trim();
 
     public bool IsLogicalPage => BoxType == DocumentBoxType.LogicalPage;
@@ -162,7 +157,6 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
         Raise(nameof(HandleOwner));
     }
 
-    // Selection must not obscure a later-numbered overlapping box's hit target.
     public int ZIndex => ReadingOrder;
 
     [ExcludeFromDerivedGeneration] public bool ShowHandles => IsSelected && Workspace.IsEditMode;
@@ -189,10 +183,8 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
     public AsyncCommand SaveBBoxCommand { get; }
     public AsyncCommand JumpToContinuationSourceCommand { get; }
 
-    /// <summary>进入接续源框挑选（建立新接续或纠正现有接续的目标）。</summary>
     public AsyncCommand BeginSetContinuationCommand { get; }
 
-    /// <summary>解除本框的接续关系；不改动任何框的文字。</summary>
     public AsyncCommand ClearContinuationCommand { get; }
 
     [ObservableProperty] public partial double NormalizedX { get; set; }
@@ -231,11 +223,11 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Workspace.Status = $"更新文本失败: {result.ErrorMessage}";
+            Workspace.Status = UiText.Format("FailedToUpdateText", result.ErrorMessage);
         }
         else
         {
-            Workspace.Status = "文本已写入页面草稿。";
+            Workspace.Status = UiText.Get("TextSavedToPageDraft");
             await Workspace.RefreshPreviewAsync();
         }
     }
@@ -262,7 +254,7 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
     {
         if (Payload is not TableBoxPayload table)
         {
-            return Result<string>.Failure(AppErrorCodes.ValidationFailed, "选中的边界框没有表格内容。");
+            return Result<string>.Failure(AppErrorCodes.ValidationFailed, UiText.Get("SelectedBoxContainsNoTable"));
         }
 
         if (TableContentAdapter.TryGetHtml(table, out string storedHtml))
@@ -273,13 +265,13 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
         if (TableContentAdapter.IsHtml(table))
         {
             return Result<string>.Failure(AppErrorCodes.ValidationFailed,
-                "表格包含当前可视编辑器不支持的 HTML 结构。为避免丢失内容，已阻止编辑和保存。");
+                UiText.Get("UnsupportedHTMLStructureEditingAndSavingBlocked"));
         }
 
         if (string.Equals(table.Markdown.Trim(), "[Table]", StringComparison.Ordinal))
         {
             return Result<string>.Failure(AppErrorCodes.ValidationFailed,
-                "旧表格没有可恢复的 HTML 内容，无法安全打开可视编辑器。");
+                UiText.Get("NoRecoverableHTMLInLegacyTableCannot"));
         }
 
         string converted = Markdown.ToHtml(table.Markdown,
@@ -295,19 +287,19 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
         using IDisposable? operation = Workspace.EnterOperation();
         if (operation is null)
         {
-            return Result.Failure(AppErrorCodes.InvalidState, "工作区已关闭。");
+            return Result.Failure(AppErrorCodes.InvalidState, UiText.Get("WorkspaceClosed"));
         }
 
         PageEditSessionId? sessionId = Workspace.EditSessionId;
         if (sessionId is null || !Workspace.IsEditMode)
         {
-            return Result.Failure(AppErrorCodes.InvalidState, "请先在 PDF 工作台中打开页面编辑会话。");
+            return Result.Failure(AppErrorCodes.InvalidState, UiText.Get("PageEditingSessionRequired"));
         }
 
         Result<TableBoxPayload> payload = TableContentAdapter.CreateHtml(html);
         if (payload.IsFailure)
         {
-            Workspace.Status = $"表格包含不受支持的结构，未保存：{payload.ErrorMessage}";
+            Workspace.Status = UiText.Format("UnsupportedTableStructureSaveBlocked", payload.ErrorMessage);
             return Result.Failure(payload.ErrorCode!, payload.ErrorMessage!);
         }
 
@@ -322,11 +314,11 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Workspace.Status = $"表格未写入页面草稿：{result.ErrorMessage}";
+            Workspace.Status = UiText.Format("FailedToWriteTableToPageDraft", result.ErrorMessage);
             return result;
         }
 
-        Workspace.Status = "表格已写入页面草稿；提交前不会影响当前版本。";
+        Workspace.Status = UiText.Get("TableSavedInDraft");
         await Workspace.RefreshBoxesAsync();
         await Workspace.RefreshPreviewAsync();
         return Result.Success();
@@ -357,12 +349,12 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Workspace.Status = $"删除边界框失败: {result.ErrorMessage}";
+            Workspace.Status = UiText.Format("FailedToDeleteBox", result.ErrorMessage);
             return;
         }
 
         await Workspace.RefreshBoxesAsync();
-        Workspace.Status = "边界框已从页面草稿删除；提交后才会生成新版本。";
+        Workspace.Status = UiText.Get("BoxDeletedFromDraft");
     }
 
     internal async Task ToggleSuppressedAsync()
@@ -392,12 +384,14 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Workspace.Status = $"切换文档流状态失败: {result.ErrorMessage}";
+            Workspace.Status = UiText.Format("FailedToChangeDocumentFlow", result.ErrorMessage);
             return;
         }
 
         await Workspace.RefreshBoxesAsync();
-        Workspace.Status = IsSuppressed ? "边界框已重新纳入文档流。" : "边界框已从文档流排除。";
+        Workspace.Status = IsSuppressed
+            ? UiText.Get("BoxIncludedInDocumentFlow")
+            : UiText.Get("BoxExcludedFromDocumentFlow");
     }
 
     internal async Task SaveBBoxAsync()
@@ -418,7 +412,7 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
         Result valid = bbox.Validate();
         if (valid.IsFailure)
         {
-            Workspace.Status = $"区域无效: {valid.ErrorMessage}";
+            Workspace.Status = UiText.Format("InvalidRegion", valid.ErrorMessage);
             return;
         }
 
@@ -434,12 +428,12 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Workspace.Status = $"更新区域失败: {result.ErrorMessage}";
+            Workspace.Status = UiText.Format("FailedToUpdateRegion", result.ErrorMessage);
             return;
         }
 
         await Workspace.RefreshBoxesAsync();
-        Workspace.Status = "区域已写入页面草稿。";
+        Workspace.Status = UiText.Get("RegionSavedToPageDraft");
     }
 
     private async Task JumpToContinuationSourceAsync()
@@ -475,7 +469,6 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
         NormalizedWidth = Math.Clamp(width / ImageWidth, 0.0001, 1 - NormalizedX);
         NormalizedHeight = Math.Clamp(height / ImageHeight, 0.0001, 1 - NormalizedY);
     }
-
 
     internal static string? PayloadText(DocumentBoxPayload? payload)
     {

@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        xmlns:loc="using:Patchouli.UI.Localization"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -32,7 +33,7 @@
                    Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap" />
       </StackPanel>
 
-      <TextBlock Grid.Row="1" Text="更新说明" FontSize="13" FontWeight="Medium"
+      <TextBlock Grid.Row="1" Text="{loc:Text ReleaseNotes}" FontSize="13" FontWeight="Medium"
                  Foreground="{DynamicResource OnSurfaceBrush}" />
 
       <Border Grid.Row="2" BorderBrush="{DynamicResource OutlineVariantBrush}" BorderThickness="1"
@@ -44,10 +45,10 @@
       </Border>
 
       <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Content="暂不更新" Command="{Binding PostponeCommand}" />
-        <Button Content="下载更新" Command="{Binding DownloadCommand}" Classes="Primary"
+        <Button Content="{loc:Text SkipForNow}" Command="{Binding PostponeCommand}" />
+        <Button Content="{loc:Text DownloadUpdate}" Command="{Binding DownloadCommand}" Classes="Primary"
                 IsVisible="{Binding CanDownload}" />
-        <Button Content="前往 GitHub Release 页面" Command="{Binding OpenReleasePageCommand}"
+        <Button Content="{loc:Text OpenGitHubReleases}" Command="{Binding OpenReleasePageCommand}"
                 IsVisible="{Binding RequiresManualDownload}" />
       </StackPanel>
     </Grid>

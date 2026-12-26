@@ -11,7 +11,6 @@ using Patchouli.UseCases.Catalog;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>Remote Library connection controls and catalog state.</summary>
 public sealed partial class RemoteLibraryViewModel : ViewModelBase
 {
     private readonly Func<RemoteLibraryConnectionProfile, Task> _connect;
@@ -156,7 +155,7 @@ public sealed partial class RemoteLibraryViewModel : ViewModelBase
 
         _pageSearch = SearchText;
         IsBusy = true;
-        Status = "正在连接 SSH…";
+        Status = UiText.Get("ConnectingViaSSH");
         RemoteSshTunnelSession? tunnel = null;
         try
         {
@@ -175,7 +174,6 @@ public sealed partial class RemoteLibraryViewModel : ViewModelBase
                 }
             }
 
-            // Switching the Library calls Detach, which owns the previous tunnel.
             await _connect(new RemoteLibraryConnectionProfile(tunnel.Endpoint, tunnel.Token));
             if (_disposed)
             {

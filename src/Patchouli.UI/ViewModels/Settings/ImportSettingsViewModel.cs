@@ -9,7 +9,6 @@ using Patchouli.UI.Diagnostics;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>Issue #11 file handling behavior option for the settings UI.</summary>
 public sealed class FileHandlingBehaviorOption
 {
     public FileHandlingBehaviorOption(FileHandlingBehavior value, string displayName)
@@ -24,8 +23,8 @@ public sealed class FileHandlingBehaviorOption
 
     public static IReadOnlyList<FileHandlingBehaviorOption> All { get; } =
     [
-        new(FileHandlingBehavior.KeepInPlace, "保留在原位置（默认）"),
-        new(FileHandlingBehavior.MoveToFirstSearchRoot, "移动到第一个文件搜索根")
+        new(FileHandlingBehavior.KeepInPlace, UiText.Get("KeepInOriginalLocationDefault")),
+        new(FileHandlingBehavior.MoveToFirstSearchRoot, UiText.Get("MoveToFirstFileSearchRoot"))
     ];
 
     public static FileHandlingBehaviorOption FromValue(FileHandlingBehavior value)
@@ -34,10 +33,6 @@ public sealed class FileHandlingBehaviorOption
     }
 }
 
-/// <summary>「导入」section: configures the failed-page ratio threshold for whole-book imports.
-/// The UI presents the ratio as a percent in [0, 90]; persistence stores the 0–0.9 double.
-/// Once the settings page is open, edits persist automatically through the debounced
-/// auto-save pipeline, like the other editable sections.</summary>
 public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBase
 {
     private const double MinRatioPercent = 0;
@@ -58,11 +53,7 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
         _isConstructing = false;
     }
 
-    /// <summary>The failed-page ratio threshold in percent, clamped to [0, 90]. When the share of
-    /// failed pages strictly exceeds the threshold the whole book import fails and rolls back; at
-    /// or below it failed pages are imported as placeholder pages.</summary>
-    [ObservableProperty]
-    public partial double MaxFailedPageRatioPercent { get; set; }
+    [ObservableProperty] public partial double MaxFailedPageRatioPercent { get; set; }
 
     partial void OnMaxFailedPageRatioPercentChanged(double value)
     {
@@ -79,7 +70,7 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
         }
 
         UpdateDirtyState();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
     public override bool SupportsEditing => true;
@@ -90,7 +81,6 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
 
     public override Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        // Unsaved drafts stay in memory when switching sections; only clean sections re-sync.
         if (!IsDirty)
         {
             SyncFromPersisted();
@@ -103,15 +93,15 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
     public override async Task SaveAsync()
     {
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
 
         double percent = MaxFailedPageRatioPercent;
         bool saved = await _main.SaveImportSettingsAsync(percent / 100.0);
         if (!saved)
         {
-            LastError = "无法保存导入设置。";
+            LastError = UiText.Get("CannotSaveImportSettings");
             SaveState = SettingsSaveState.Failed;
-            Status = "保存失败";
+            Status = UiText.Get("SaveFailedLabel");
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             return;
@@ -122,7 +112,7 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
         LastError = null;
         SaveState = IsDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
         ValidationState = SettingsValidationState.Valid;
-        Status = "已保存";
+        Status = UiText.Get("Saved");
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
     }
@@ -166,9 +156,6 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
         Status = message;
     }
 
-    // --- Issue #11 file handling behavior settings ("trigger action → behavior") ---
-
-    /// <summary>The available behavior options shown in the UI.</summary>
     public IReadOnlyList<FileHandlingBehaviorOption> BehaviorOptions => FileHandlingBehaviorOption.All;
 
     [ObservableProperty] public partial FileHandlingBehaviorOption? McpAddBehaviorOption { get; set; }
@@ -194,7 +181,6 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
             return;
         }
 
-        // Behavior settings save immediately (device-local system settings).
         SaveBehaviorSettingsAsync().Observe("settings", "save-file-handling-behavior");
     }
 
@@ -219,7 +205,6 @@ public sealed partial class ImportSettingsViewModel : SettingsSectionViewModelBa
             McpAddBehaviorOption?.Value ?? FileHandlingBehavior.KeepInPlace,
             PdfDragDropBehaviorOption?.Value ?? FileHandlingBehavior.KeepInPlace);
         await _main.SaveFileHandlingBehaviorAsync(settings);
-        // Re-sync the UI from what was actually persisted.
         await LoadBehaviorSettingsAsync();
     }
 }

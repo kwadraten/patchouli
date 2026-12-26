@@ -27,11 +27,11 @@ public sealed class TaskQueueIssue50UiTests
         XDocument document = XDocument.Load(TestPaths.FromRepositoryRoot("src", "Patchouli.UI", "MainWindow.axaml"));
         XNamespace ui = "https://github.com/avaloniaui";
         XElement queue = document.Descendants(ui + "MenuItem")
-            .Should().ContainSingle(item => (string?)item.Attribute("Header") == "任务队列").Subject;
+            .Should().ContainSingle(item => (string?)item.Attribute("Header") == "{loc:Text TaskQueue}").Subject;
         queue.Attribute("Command")!.Value.Should().Be("{Binding OpenOcrQueueCommand}");
-        queue.Parent!.Attribute("Header")!.Value.Should().Be("书库");
+        queue.Parent!.Attribute("Header")!.Value.Should().Be("{loc:Text Library}");
         document.Descendants(ui + "MenuItem")
-            .Single(item => (string?)item.Attribute("Header") == "文献加工")
+            .Single(item => (string?)item.Attribute("Header") == "{loc:Text DocumentProcessing}")
             .Descendants(ui + "MenuItem").Should()
             .NotContain(item => (string?)item.Attribute("Command") == "{Binding OpenOcrQueueCommand}");
     }
@@ -63,12 +63,13 @@ public sealed class TaskQueueIssue50UiTests
         XElement errors = document.Descendants(ui + "Button")
             .Single(button => (string?)button.Attribute("Content") == "{Binding ErrorCountText}");
         errors.Attribute("IsVisible")!.Value.Should().Be("{Binding HasError}");
-        errors.Attribute("AutomationProperties.Name")!.Value.Should().Be("查看任务错误");
+        errors.Attribute("AutomationProperties.Name")!.Value.Should().Be("{loc:Text ViewTaskError}");
         errors.Attribute("ToolTip.Tip").Should().BeNull();
         foreach ((string command, string label) in new[]
                  {
-                     ("StartCommand", "启动加工任务"), ("StopCommand", "停止加工任务"),
-                     ("PauseGlobalCommand", "暂停加工任务"), ("ResumeGlobalCommand", "恢复加工任务")
+                     ("StartCommand", "{loc:Text StartProcessing}"), ("StopCommand", "{loc:Text StopProcessing}"),
+                     ("PauseGlobalCommand", "{loc:Text PauseProcessing}"),
+                     ("ResumeGlobalCommand", "{loc:Text ResumeProcessing}")
                  })
         {
             document.Descendants(ui + "Button")

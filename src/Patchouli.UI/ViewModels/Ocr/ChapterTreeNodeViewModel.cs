@@ -7,11 +7,6 @@ using Patchouli.UI.ViewModels.Core;
 
 namespace Patchouli.UI.ViewModels;
 
-/// <summary>
-/// One flattened row of the chapter navigation tree. Children follow their parent with an
-/// increased <see cref="Depth"/>; collapsing a parent hides its descendants (v1 uses a flat
-/// list with depth indentation, which keeps page-level selection matching simple).
-/// </summary>
 public sealed partial class ChapterTreeNodeViewModel : ViewModelBase
 {
     private readonly Func<ChapterTreeNodeViewModel, Task> _navigate;
@@ -48,8 +43,6 @@ public sealed partial class ChapterTreeNodeViewModel : ViewModelBase
         MoveDownCommand = new AsyncCommand(() => editor?.MoveAsync(ChapterId, 1) ?? Task.CompletedTask);
         IndentCommand = new AsyncCommand(() => editor?.IndentAsync(ChapterId) ?? Task.CompletedTask);
         OutdentCommand = new AsyncCommand(() => editor?.OutdentAsync(ChapterId) ?? Task.CompletedTask);
-        // Assign via the property so the expander icon stays consistent; the expansion callback
-        // fires but the parent re-applies visibility once after the full list is built.
         IsExpanded = isExpanded;
     }
 
@@ -59,7 +52,6 @@ public sealed partial class ChapterTreeNodeViewModel : ViewModelBase
 
     public string Title { get; }
 
-    /// <summary>1-based physical PDF page of the chapter target.</summary>
     public int PdfPage { get; }
 
     public DocumentBoxId? LogicalBoxId { get; }
@@ -87,20 +79,18 @@ public sealed partial class ChapterTreeNodeViewModel : ViewModelBase
     public AsyncCommand IndentCommand { get; }
     public AsyncCommand OutdentCommand { get; }
 
-    /// <summary>Left indentation for the tree depth.</summary>
     public Thickness Indent => new(Depth * 16, 0, 0, 0);
 
-    /// <summary>Title, resolved printed number, and physical position on one line.</summary>
     [ExcludeFromDerivedGeneration]
     public string PositionText
     {
         get
         {
-            string printed = PrintedNumber.HasValue ? $"印刷页 {PrintedNumber.Value} · " : string.Empty;
+            string printed = PrintedNumber.HasValue ? UiText.Format("PrintedPage", PrintedNumber.Value) : string.Empty;
             string label = !string.IsNullOrWhiteSpace(DisplayLabel) && DisplayLabel != PrintedNumber?.ToString()
-                ? $"「{DisplayLabel}」"
+                ? UiText.Format("QuotedLabel", DisplayLabel)
                 : string.Empty;
-            return $"{printed}PDF 第 {PdfPage} 页{label}";
+            return UiText.Format("PDFPageFormat", printed, PdfPage, label);
         }
     }
 

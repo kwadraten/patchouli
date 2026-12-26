@@ -17,13 +17,6 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-/// 「模型与翻译」section. The catalog supplies available provider types; the form displays providers with
-/// stored credentials and the provider currently being added. API keys never enter
-/// the settings file: each provider key is written through the existing
-/// <see cref="ICredentialStore"/> (D2); saved API keys are loaded into masked inputs and tracked separately from edits.
-/// Edits stay in memory until the debounced auto-save pipeline (or the unified save command) commits them.
-/// </summary>
 public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel? _main;
@@ -34,7 +27,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     private Func<Task<ICredentialStore>> _credentialStoreFactory;
 
-    // The caller disposes the transport when the operation finishes. Injected services are caller-owned.
     private Func<Task<(IDeviceLlmSubscription Service, IDisposable? Owner)>> _subscriptionServiceFactory;
 
     private Action<Uri> _openSubscriptionBrowser = uri =>
@@ -92,9 +84,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         _isConstructing = false;
     }
 
-    /// <summary>Backing drafts in catalog order; only VisibleProviders are rendered by the view.</summary>
-    [ExcludeFromDerivedGeneration]
-    public ObservableCollection<LlmProviderSettingsRowViewModel> Providers { get; } = [];
+    [ExcludeFromDerivedGeneration] public ObservableCollection<LlmProviderSettingsRowViewModel> Providers { get; } = [];
 
     [ExcludeFromDerivedGeneration]
     public ObservableCollection<LlmProviderSettingsRowViewModel> VisibleProviders { get; } = [];
@@ -124,10 +114,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     [ExcludeFromDerivedGeneration] public ObservableCollection<string> OcrModelOptions { get; } = [];
 
-    /// <summary>
-    /// Translation provider choices: the blank entry follows the default model and every other entry is a
-    /// configured provider. The translation model picker is only enabled for an explicit provider.
-    /// </summary>
     [ExcludeFromDerivedGeneration]
     public ObservableCollection<LlmSelectionOption> TranslationProviderOptions { get; } = [];
 
@@ -167,12 +153,12 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     {
         if (string.IsNullOrWhiteSpace(providerId))
         {
-            return "未选择 Provider";
+            return UiText.Get("NoProviderSelected");
         }
 
         string name = Providers.FirstOrDefault(row => row.ProviderId == providerId)?.DisplayName ??
                       _catalog.Find(providerId)?.DisplayName ?? providerId;
-        return $"{name}（未就绪）";
+        return UiText.Format("NotReady", name);
     }
 
     public ObservableCollection<TranslationLanguageOption> TranslationLanguageOptions { get; } =
@@ -194,11 +180,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             }
         }
     }
-
-    // ---- Direct translation (issue #20, settings subsection of 「模型与翻译」) ----
-    // Numeric inputs are kept as text so an out-of-range or non-numeric draft can show a field-level
-    // error next to the input instead of being silently clamped. Only a valid draft reaches _current,
-    // and SaveAsync refuses to persist while an error is present.
 
     [ObservableProperty]
     public partial string TranslationTargetLanguage { get; set; } = TranslationSettings.DefaultTargetLanguage;
@@ -261,11 +242,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     [ObservableProperty] public partial string? TranslationWindowRadiusError { get; private set; }
 
-    /// <summary>Aggregate of the translation field errors, shown at the bottom of the translation card.</summary>
-    [ObservableProperty]
-    public partial string? TranslationErrorMessage { get; private set; }
+    [ObservableProperty] public partial string? TranslationErrorMessage { get; private set; }
 
-    /// <summary>Provider picker selection; the blank option explicitly means "follow the default model".</summary>
     [ExcludeFromDerivedGeneration]
     public LlmSelectionOption? SelectedTranslationProvider
     {
@@ -296,7 +274,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         Raise(nameof(SelectedChatProvider));
         if (!IsWaitingForDraftSync())
         {
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
     }
 
@@ -332,7 +310,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         Raise(nameof(SelectedOcrProvider));
         if (!IsWaitingForDraftSync())
         {
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
     }
 
@@ -361,15 +339,16 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             {
                 OcrConcurrency = Math.Clamp(value, 1, LegacyOcrSettings.Defaults.MaxConcurrency)
             };
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
     }
 
     [ExcludeFromDerivedGeneration]
     public IReadOnlyList<OcrLayoutModelOption> OcrReasoningOptions { get; } =
     [
-        new("default", "跟随服务商"), new("none", "关闭（默认）"), new("low", "低"),
-        new("medium", "中"), new("high", "高"), new("max", "最大")
+        new("default", UiText.Get("ProviderDefault")), new("none", UiText.Get("OffDefault")),
+        new("low", UiText.Get("Low")),
+        new("medium", UiText.Get("MediumSize")), new("high", UiText.Get("High")), new("max", UiText.Get("Maximum"))
     ];
 
     [ExcludeFromDerivedGeneration]
@@ -385,7 +364,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             _current = _current with { OcrReasoningEffort = value.ModelId };
             Raise(nameof(SelectedOcrReasoning));
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
     }
 
@@ -394,7 +373,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         if (!IsWaitingForDraftSync())
         {
             _current = _current with { OcrUseLocalLayout = value };
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
 
         Raise(nameof(OcrLayoutStatus));
@@ -414,14 +393,14 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             _current = _current with { OcrLayoutModel = value.ModelId };
             Raise(nameof(SelectedOcrLayoutModel));
             Raise(nameof(OcrLayoutStatus));
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
     }
 
     [ExcludeFromDerivedGeneration]
     public string OcrLayoutStatus => !OcrUseLocalLayout
-        ? "直接识别：由多模态 LLM 输出边界框和文本，无需本地版面权重。"
-        : "请在「本地文件」页管理版面模型。阅读顺序由多模态 LLM 决定，文字按检测区域分块识别；手动画框的区域直接识别。";
+        ? UiText.Get("DirectRecognitionHint")
+        : UiText.Get("LayoutModelStorageHint");
 
     public override bool SupportsEditing => true;
 
@@ -447,7 +426,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         LastError = problem;
         if (problem is not null)
         {
-            Status = $"已保存，仍需补全：{problem}";
+            Status = UiText.Format("SavedStillRequired", problem);
         }
     }
 
@@ -465,14 +444,14 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             LastError = translationProblem;
             ValidationState = SettingsValidationState.Invalid;
             SaveState = SettingsSaveState.Failed;
-            Status = "翻译设置校验失败，修改未保存";
+            Status = UiText.Get("TranslationSettingsInvalidChangesUnsaved");
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             return;
         }
 
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
 
         foreach (LlmProviderSettingsRowViewModel row in Providers)
         {
@@ -488,9 +467,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             : await _owner.SaveLlmAsync(draft);
         if (!saved.IsSuccess)
         {
-            LastError = saved.ErrorMessage ?? "无法保存模型与翻译设置。";
+            LastError = saved.ErrorMessage ?? UiText.Get("CannotSaveModelAndTranslationSettings");
             SaveState = SettingsSaveState.Failed;
-            Status = "保存失败";
+            Status = UiText.Get("SaveFailedLabel");
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             return;
@@ -504,7 +483,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         string? validationError = DescribeDraftProblem();
         ValidationState = validationError is null ? SettingsValidationState.Valid : SettingsValidationState.Invalid;
         LastError = validationError;
-        Status = validationError is null ? "已保存" : $"已保存，仍需补全：{validationError}";
+        Status = validationError is null ? UiText.Get("Saved") : UiText.Format("SavedStillRequired", validationError);
     }
 
     public override Task DiscardAsync()
@@ -514,7 +493,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         LastError = null;
         SaveState = SettingsSaveState.Clean;
         ValidationState = SettingsValidationState.Unknown;
-        Status = "已放弃更改";
+        Status = UiText.Get("ChangesDiscarded");
         return Task.CompletedTask;
     }
 
@@ -524,7 +503,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         return services.Credentials;
     }
 
-    /// <summary>Redirects credential reads/writes at a supplied store (test seam).</summary>
     internal void UseCredentialStore(ICredentialStore credentialStore)
     {
         ArgumentNullException.ThrowIfNull(credentialStore);
@@ -642,7 +620,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
         Providers.Remove(row);
         RefreshProviderLists();
-        MarkDirty("已移除连接，等待自动保存");
+        MarkDirty(UiText.Get("ConnectionRemovedAutosavePending"));
     }
 
     private void AddProvider()
@@ -658,7 +636,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         _current = _owner.WithLlmProvider(_current, settings);
         GetOrCreateRow(settings);
         RefreshProviderLists();
-        MarkDirty("已添加连接，等待自动保存");
+        MarkDirty(UiText.Get("ConnectionAddedAutosavePending"));
     }
 
     private void CancelAddProvider()
@@ -734,7 +712,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
     }
 
-    /// <summary>Merges one row draft into the pending settings and marks the section dirty.</summary>
     private void OnProviderRowChanged(LlmProviderSettingsRowViewModel row)
     {
         if (IsWaitingForDraftSync())
@@ -754,7 +731,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             : _owner.WithLlmProvider(_current, draft);
         row.ApplyReadiness(EvaluateProvider(row.Entry, row.ToSettings(), row.HasCredential));
         BuildSelectionOptions();
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
 
     private async Task OnSubscriptionActionAsync(LlmProviderSettingsRowViewModel row, string action,
@@ -772,7 +749,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         try
         {
             (IDeviceLlmSubscription service, serviceOwner) = await _subscriptionServiceFactory();
-            row.SubscriptionStatusText = action == "login" ? "请在浏览器中完成订阅登录…" : "正在读取订阅状态…";
+            row.SubscriptionStatusText = action == "login"
+                ? UiText.Get("CompleteSubscriptionSignInInYourBrowser")
+                : UiText.Get("ReadingSubscriptionStatus");
             if (action == "login")
             {
                 await Task.Run(() => service.LoginAsync(providerId, openBrowser, cancellationToken), cancellationToken);
@@ -793,7 +772,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
                 _owner.NotifyLlmCredentialsChanged();
                 row.SubscriptionModels.Clear();
-                row.SubscriptionStatusText = "已退出订阅登录";
+                row.SubscriptionStatusText = UiText.Get("SignedOutOfSubscription");
                 row.MarkCredentialRemoved();
                 OnProviderRowChanged(row);
                 _addingProviderId = row.ProviderId;
@@ -810,7 +789,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             if (account is null)
             {
-                row.SubscriptionStatusText = "尚未登录订阅";
+                row.SubscriptionStatusText = UiText.Get("SignedOut");
                 return;
             }
 
@@ -827,7 +806,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
                 row.Model = models.FirstOrDefault(model => model.IsDefault)?.Id ?? models.FirstOrDefault()?.Id ?? "";
             }
 
-            row.SubscriptionStatusText = $"{account.Email} · {account.Plan} · {models.Count} 个可用模型";
+            row.SubscriptionStatusText = UiText.Format("AvailableModels", account.Email, account.Plan, models.Count);
             if (ChatProviderId == row.ProviderId && !models.Any(model => model.Id == ChatModel))
             {
                 ChatModel = row.Model;
@@ -840,11 +819,11 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
         catch (OperationCanceledException)
         {
-            row.SubscriptionStatusText = "已取消订阅操作";
+            row.SubscriptionStatusText = UiText.Get("SubscriptionActionCanceled");
         }
         catch (Exception)
         {
-            row.SubscriptionStatusText = "订阅操作失败，请检查网络、重新登录或刷新模型。";
+            row.SubscriptionStatusText = UiText.Get("SubscriptionActionFailedCheckYourNetworkSign");
         }
         finally
         {
@@ -867,16 +846,16 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             if (removed.IsFailure)
             {
-                LastError = removed.ErrorMessage ?? $"无法移除 {row.DisplayName} 的 API key。";
-                Status = "移除凭据失败";
+                LastError = removed.ErrorMessage ?? UiText.Format("CannotRemoveAPIKeyFor", row.DisplayName);
+                Status = UiText.Get("CredentialRemovalFailed");
                 SaveState = SettingsSaveState.Failed;
                 return;
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            LastError = $"无法移除 {row.DisplayName} 的 API key：{exception.Message}";
-            Status = "移除凭据失败";
+            LastError = UiText.Format("CannotRemoveAPIKeyForFormat", row.DisplayName, exception.Message);
+            Status = UiText.Get("CredentialRemovalFailed");
             SaveState = SettingsSaveState.Failed;
             return;
         }
@@ -885,7 +864,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         _owner.NotifyLlmCredentialsChanged();
         OnProviderRowChanged(row);
         RefreshProviderLists();
-        Status = $"{row.DisplayName} 的 API key 已移除。";
+        Status = UiText.Format("APIKeyRemovedFor", row.DisplayName);
     }
 
     private async Task<bool> StoreProviderSecretAsync(LlmProviderSettingsRowViewModel row)
@@ -917,9 +896,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
             if (saved.IsFailure)
             {
-                LastError = saved.ErrorMessage ?? $"无法保存 {row.DisplayName} 的 API key。";
+                LastError = saved.ErrorMessage ?? UiText.Format("CannotSaveAPIKeyFor", row.DisplayName);
                 SaveState = SettingsSaveState.Failed;
-                Status = "保存失败";
+                Status = UiText.Get("SaveFailedLabel");
                 Raise(nameof(IsDirty));
                 Raise(nameof(CanSave));
                 return false;
@@ -927,9 +906,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            LastError = $"无法保存 {row.DisplayName} 的 API key：{exception.Message}";
+            LastError = UiText.Format("CannotSaveAPIKeyForFormat", row.DisplayName, exception.Message);
             SaveState = SettingsSaveState.Failed;
-            Status = "保存失败";
+            Status = UiText.Get("SaveFailedLabel");
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             return false;
@@ -940,7 +919,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         return true;
     }
 
-    /// <summary>Refreshes readiness and loads saved API keys into their masked inputs.</summary>
     private async Task RefreshProviderCredentialsAsync(CancellationToken cancellationToken)
     {
         int generation = _generation();
@@ -960,7 +938,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
         catch (Exception exception)
         {
-            Status = $"读取凭据状态失败：{exception.Message}";
+            Status = UiText.Format("FailedToReadCredentialStatus", exception.Message);
             return;
         }
 
@@ -1133,15 +1111,13 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         FillModelOptions(OcrModelOptions, OcrProviderId, OcrModel);
     }
 
-    /// <summary>The blank translation provider means "follow the default selection"; see
-    /// <see cref="DeviceTranslationSettings"/>.</summary>
     private void FillTranslationProviderOptions()
     {
         Dictionary<string, LlmSelectionOption> existing =
             TranslationProviderOptions.ToDictionary(option => option.ProviderId);
         List<LlmSelectionOption> options =
         [
-            existing.GetValueOrDefault("") ?? new LlmSelectionOption("", "跟随默认模型")
+            existing.GetValueOrDefault("") ?? new LlmSelectionOption("", UiText.Get("UseDefaultModel"))
         ];
         options.AddRange(Providers.Where(row => row.Readiness?.IsConfigured == true)
             .Select(row => existing.GetValueOrDefault(row.ProviderId) ??
@@ -1157,8 +1133,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
             return;
         }
 
-        // A blank provider follows chat; offering the chat provider's known models lets the user
-        // override only the model while still using the chat provider.
         if (!string.IsNullOrWhiteSpace(ChatProviderId))
         {
             FillModelOptions(TranslationModelOptions, ChatProviderId, TranslationModel);
@@ -1223,8 +1197,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         TranslationErrorMessage = null;
     }
 
-    /// <summary>Updates one range-checked number; an out-of-range or non-numeric draft leaves the
-    /// previously committed value in place and records a field-level error.</summary>
     private void ApplyTranslationNumber(string text, int minimum, int maximum, string errorMessage,
         Action<string?> setError, Action<int> apply)
     {
@@ -1245,19 +1217,19 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         string language = value.Trim();
         if (language.Length == 0)
         {
-            return "目标语言不能为空，请填写语言代码，如 en。";
+            return UiText.Get("EnterATargetLanguageCodeEG");
         }
 
         if (language.Length > 35)
         {
-            return "目标语言代码过长。";
+            return UiText.Get("TargetLanguageCodeTooLong");
         }
 
         foreach (char character in language)
         {
             if (!char.IsLetterOrDigit(character) && character is not '-' and not '_')
             {
-                return "目标语言只能包含字母、数字、连字符或下划线，如 en、zh-CN。";
+                return UiText.Get("UseOnlyLettersNumbersHyphensOrUnderscores");
             }
         }
 
@@ -1274,10 +1246,9 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
         return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int tokens) && tokens > 0
             ? null
-            : "Token 上限需为正整数，或留空表示不限制。";
+            : UiText.Get("EnterAPositiveIntegerForTokenLimit");
     }
 
-    /// <summary>Recomputes every field error and reflects the aggregate on the section state.</summary>
     private void RefreshTranslationValidationState()
     {
         TranslationTargetLanguageError = DescribeTargetLanguageProblem(TranslationTargetLanguage);
@@ -1288,7 +1259,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         {
             ValidationState = SettingsValidationState.Invalid;
             LastError = translationProblem;
-            Status = "翻译设置中有无效字段，暂未保存";
+            Status = UiText.Get("TranslationSettingsContainInvalidFieldsChangesUnsaved");
             return;
         }
 
@@ -1350,7 +1321,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
     private void OnTranslationEdited()
     {
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
         RefreshTranslationValidationState();
     }
 
@@ -1421,27 +1392,28 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         foreach (LlmProviderSettingsRowViewModel row in VisibleProviders.Where(row =>
                      row.Readiness?.IsConfigured == false))
         {
-            problems.Add($"{row.DisplayName}：{row.DiagnosticText}");
+            problems.Add(UiText.Format("LabelAndValue", row.DisplayName, row.DiagnosticText));
         }
 
         if (!string.IsNullOrWhiteSpace(ChatProviderId) &&
             readiness.TryGetValue(ChatProviderId, out DeviceLlmProviderReadiness? chat)
             && !chat.IsConfigured)
         {
-            problems.Add($"默认 provider「{chat.DisplayName}」尚未配置完成：{chat.Diagnostic}");
+            problems.Add(UiText.Format("DefaultProviderIncomplete", chat.DisplayName, chat.Diagnostic));
         }
 
         if (!string.IsNullOrWhiteSpace(OcrProviderId) &&
             readiness.TryGetValue(OcrProviderId, out DeviceLlmProviderReadiness? ocr) && !ocr.IsConfigured)
         {
-            problems.Add($"OCR 默认 provider「{ocr.DisplayName}」尚未配置完成：{ocr.Diagnostic}");
+            problems.Add(UiText.Format("DefaultOCRProviderIncomplete", ocr.DisplayName, ocr.Diagnostic));
         }
 
         if (!string.IsNullOrWhiteSpace(TranslationProviderId) &&
             readiness.TryGetValue(TranslationProviderId, out DeviceLlmProviderReadiness? translation) &&
             !translation.IsConfigured)
         {
-            problems.Add($"翻译默认 provider「{translation.DisplayName}」尚未配置完成：{translation.Diagnostic}");
+            problems.Add(UiText.Format("DefaultTranslationProviderIncomplete", translation.DisplayName,
+                translation.Diagnostic));
         }
 
         return problems.Count == 0 ? null : string.Join(" ", problems);
@@ -1478,12 +1450,12 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         {
             LastError = null;
             SaveState = SettingsSaveState.Clean;
-            Status = "无未保存的更改";
+            Status = UiText.Get("NoUnsavedChanges");
         }
         else if (_isDirty && SaveState == SettingsSaveState.Saved)
         {
             SaveState = SettingsSaveState.Dirty;
-            Status = "有未保存的更改";
+            Status = UiText.Get("UnsavedChanges");
         }
 
         Raise(nameof(IsDirty));
@@ -1498,7 +1470,7 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         _current = _current with { ChatModel = value ?? "" };
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
         Raise(nameof(SelectedChatModel));
         RebuildTranslationModelOptions();
     }
@@ -1511,10 +1483,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         _current = _current with { OcrModel = value ?? "" };
-        MarkDirty("有未保存的更改");
+        MarkDirty(UiText.Get("UnsavedChanges"));
     }
-
-    // ---- Translation change handlers ----
 
     partial void OnTranslationTargetLanguageChanged(string value)
     {
@@ -1550,7 +1520,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         ApplyTranslationNumber(value, TranslationSettings.MinBatchSize, TranslationSettings.MaxBatchSize,
-            $"批量大小需为 {TranslationSettings.MinBatchSize}–{TranslationSettings.MaxBatchSize} 的整数。",
+            UiText.Format("BatchSizeMustBeAnIntegerFrom", TranslationSettings.MinBatchSize,
+                TranslationSettings.MaxBatchSize),
             error => TranslationBatchSizeError = error,
             parsed => _current = _current with
             {
@@ -1568,8 +1539,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
         ApplyTranslationNumber(value, TranslationSettings.MinMaxBatchCharacters,
             TranslationSettings.MaxMaxBatchCharacters,
-            $"单请求最大字符需为 {TranslationSettings.MinMaxBatchCharacters}–" +
-            $"{TranslationSettings.MaxMaxBatchCharacters} 的整数。",
+            UiText.Format("RequestCharacterLimitRangeError", TranslationSettings.MinMaxBatchCharacters,
+                TranslationSettings.MaxMaxBatchCharacters),
             error => TranslationMaxBatchCharactersError = error,
             parsed => _current = _current with
             {
@@ -1608,7 +1579,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         ApplyTranslationNumber(value, TranslationSettings.MinConcurrency, TranslationSettings.MaxConcurrency,
-            $"并发数需为 {TranslationSettings.MinConcurrency}–{TranslationSettings.MaxConcurrency} 的整数。",
+            UiText.Format("ConcurrencyRangeError", TranslationSettings.MinConcurrency,
+                TranslationSettings.MaxConcurrency),
             error => TranslationConcurrencyError = error,
             parsed => _current = _current with
             {
@@ -1626,8 +1598,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
         ApplyTranslationNumber(value, _owner.LlmValidationBounds.MinRequestIntervalSeconds,
             _owner.LlmValidationBounds.MaxRequestIntervalSeconds,
-            $"请求间隔需为 {_owner.LlmValidationBounds.MinRequestIntervalSeconds}–" +
-            $"{_owner.LlmValidationBounds.MaxRequestIntervalSeconds} 秒的整数。",
+            UiText.Format("RequestIntervalRangeError", _owner.LlmValidationBounds.MinRequestIntervalSeconds,
+                _owner.LlmValidationBounds.MaxRequestIntervalSeconds),
             error => TranslationRequestIntervalSecondsError = error,
             parsed => _current = _current with
             {
@@ -1645,8 +1617,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
 
         ApplyTranslationNumber(value, _owner.LlmValidationBounds.MinRequestTimeoutSeconds,
             _owner.LlmValidationBounds.MaxRequestTimeoutSeconds,
-            $"超时需为 {_owner.LlmValidationBounds.MinRequestTimeoutSeconds}–" +
-            $"{_owner.LlmValidationBounds.MaxRequestTimeoutSeconds} 秒的整数。",
+            UiText.Format("RequestTimeoutRangeError", _owner.LlmValidationBounds.MinRequestTimeoutSeconds,
+                _owner.LlmValidationBounds.MaxRequestTimeoutSeconds),
             error => TranslationRequestTimeoutSecondsError = error,
             parsed => _current = _current with
             {
@@ -1663,7 +1635,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         ApplyTranslationNumber(value, TranslationSettings.MinMaxRetries, TranslationSettings.MaxMaxRetries,
-            $"重试次数需为 {TranslationSettings.MinMaxRetries}–{TranslationSettings.MaxMaxRetries} 的整数。",
+            UiText.Format("RetryCountMustBeAnIntegerFrom", TranslationSettings.MinMaxRetries,
+                TranslationSettings.MaxMaxRetries),
             error => TranslationMaxRetriesError = error,
             parsed => _current = _current with
             {
@@ -1680,7 +1653,8 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         }
 
         ApplyTranslationNumber(value, TranslationSettings.MinWindowRadius, TranslationSettings.MaxWindowRadius,
-            $"上下文窗口半径需为 {TranslationSettings.MinWindowRadius}–{TranslationSettings.MaxWindowRadius} 的整数。",
+            UiText.Format("ContextWindowRadiusMustBeAnInteger", TranslationSettings.MinWindowRadius,
+                TranslationSettings.MaxWindowRadius),
             error => TranslationWindowRadiusError = error,
             parsed => _current = _current with
             {
@@ -1708,8 +1682,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
         bool isUserEdit = !IsWaitingForDraftSync();
         if (isUserEdit)
         {
-            // A model id belongs to the provider it was typed for; switching provider falls back to
-            // "follow the default model" instead of silently carrying an unusable id over.
             if (!string.IsNullOrEmpty(TranslationModel))
             {
                 TranslationModel = "";
@@ -1747,9 +1719,6 @@ public sealed partial class LlmSettingsViewModel : SettingsSectionViewModelBase
     }
 }
 
-/// <summary>One catalog provider row of the LLM form. The shape is identical for every provider; the extra
-/// fields are driven by <see cref="DeviceLlmProvider.RequiresSubscription"/> and
-/// <see cref="DeviceLlmProvider.RequiresDeployment"/> rather than by a provider id.</summary>
 public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 {
     private readonly Action<LlmProviderSettingsRowViewModel> _onChanged;
@@ -1795,24 +1764,20 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     [ExcludeFromDerivedGeneration] public string DisplayName => Entry.DisplayName;
 
-    /// <summary>The catalog default endpoint, shown as the field default; empty means the vendor default.</summary>
-    [ExcludeFromDerivedGeneration]
-    public string DefaultBaseUrl => Entry.DefaultBaseUrl;
+    [ExcludeFromDerivedGeneration] public string DefaultBaseUrl => Entry.DefaultBaseUrl;
 
-    /// <summary>True when the catalog entry cannot be called without an explicit endpoint.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool RequiresBaseUrl => Entry.RequiresBaseUrl;
+    [ExcludeFromDerivedGeneration] public bool RequiresBaseUrl => Entry.RequiresBaseUrl;
 
-    /// <summary>Azure OpenAI: subscription, deployment and api-version fields are shown for this row only.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool IsAzure => Entry.IsAzure;
+    [ExcludeFromDerivedGeneration] public bool IsAzure => Entry.IsAzure;
 
     [ExcludeFromDerivedGeneration] public bool IsAzureSubscriptionRequired => Entry.RequiresSubscription;
 
     [ExcludeFromDerivedGeneration] public bool IsAzureDeploymentRequired => Entry.RequiresDeployment;
 
     [ExcludeFromDerivedGeneration]
-    public string ModelWatermark => string.IsNullOrWhiteSpace(Entry.DefaultBaseUrl) ? "模型名称" : "模型名称（可选）";
+    public string ModelWatermark => string.IsNullOrWhiteSpace(Entry.DefaultBaseUrl)
+        ? UiText.Get("ModelName")
+        : UiText.Get("ModelNameOptional");
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedSubscriptionModel))]
@@ -1861,7 +1826,7 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     [ExcludeFromDerivedGeneration] public ObservableCollection<LlmSelectionOption> AuthenticationOptions { get; } = [];
     [ExcludeFromDerivedGeneration] public ObservableCollection<string> SubscriptionModels { get; } = [];
-    [ObservableProperty] public partial string SubscriptionStatusText { get; set; } = "尚未登录订阅";
+    [ObservableProperty] public partial string SubscriptionStatusText { get; set; } = UiText.Get("SignedOut");
 
     public AsyncCommand LoginSubscriptionCommand { get; }
     public AsyncCommand RefreshSubscriptionModelsCommand { get; }
@@ -1870,7 +1835,6 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     [ObservableProperty] public partial string BaseUrl { get; set; } = "";
 
-    /// <summary>Masked input containing the saved API key or a replacement draft.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CredentialStatusText))]
     public partial string ApiKeyInput { get; set; } = "";
@@ -1883,25 +1847,22 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
 
     [ExcludeFromDerivedGeneration] public DeviceLlmProviderReadiness? Readiness { get; private set; }
 
-    /// <summary>True when a credential for this provider exists in the credential store.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool HasCredential => _hasCredential;
+    [ExcludeFromDerivedGeneration] public bool HasCredential => _hasCredential;
 
-    [ExcludeFromDerivedGeneration] public string ApiKeyPlaceholder => "输入后保存写入本机凭据存储";
+    [ExcludeFromDerivedGeneration] public string ApiKeyPlaceholder => UiText.Get("SaveToLocalCredentialStore");
 
     [ExcludeFromDerivedGeneration]
     internal bool HasPendingApiKey => !IsSubscription && !string.IsNullOrWhiteSpace(ApiKeyInput) &&
                                       !string.Equals(ApiKeyInput.Trim(), _storedApiKey, StringComparison.Ordinal);
 
-    /// <summary>The only credential information the form ever shows: configured or not, never the secret.</summary>
     [ExcludeFromDerivedGeneration]
     public string CredentialStatusText => IsSubscription
-        ? _hasCredential ? "已登录订阅" : "尚未登录订阅"
+        ? _hasCredential ? UiText.Get("SignedInToSubscription") : UiText.Get("SignedOut")
         : HasPendingApiKey
-            ? "保存后更新 API key"
+            ? UiText.Get("SaveToUpdateAPIKey")
             : _hasCredential
-                ? "已配置 API key"
-                : "未配置 API key";
+                ? UiText.Get("APIKeyConfigured")
+                : UiText.Get("NoAPIKeyConfigured");
 
     [ExcludeFromDerivedGeneration] public string DiagnosticText => Readiness?.Diagnostic ?? "";
 
@@ -2058,7 +2019,6 @@ public sealed partial class LlmProviderSettingsRowViewModel : ViewModelBase
     }
 }
 
-/// <summary>Provider choice for the chat/OCR default selectors.</summary>
 public sealed class LlmSelectionOption
 {
     public LlmSelectionOption(string providerId, string displayName)

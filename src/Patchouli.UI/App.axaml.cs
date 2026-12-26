@@ -9,6 +9,7 @@ using Patchouli.Core.Diagnostics;
 using Patchouli.UI.Diagnostics;
 using Patchouli.UI.Services;
 using Patchouli.UI.Themes;
+using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI;
 
@@ -16,16 +17,17 @@ public sealed partial class App : Application
 {
     private IDisposable? _activationSubscription;
     private IDisposable? _uriSubscription;
+    private SettingsLoadResult<PatchouliAppSettings> _startupSettings = null!;
 
     internal IDesktopInstanceCoordinator? Coordinator { get; set; }
     internal string? StartupUri { get; set; }
 
     public override void Initialize()
     {
-        // Never resolve UIThread from a worker: after headless teardown that getter can create a
-        // fresh dispatcher on the worker itself. Pin this App's dispatcher and reject retired Apps.
         Dispatcher dispatcher = Dispatcher.UIThread;
         UiThreadExecutionGuard.Configure(() => ReferenceEquals(Current, this) && dispatcher.CheckAccess());
+        _startupSettings = PatchouliAppSettings.LoadWithResult();
+        UiText.ApplyLanguage(_startupSettings.Settings.Ui.Language);
         AvaloniaXamlLoader.Load(this);
     }
 
@@ -33,15 +35,15 @@ public sealed partial class App : Application
     {
         try
         {
-            RichEditorChineseLocalization.Apply();
+            if (_startupSettings.Settings.Ui.Language == UiPreferences.Chinese)
+            {
+                RichEditorChineseLocalization.Apply();
+            }
 
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                // MainWindowViewModel loads the same platform settings and applies the palette in
-                // its constructor, before the window's XAML is built; doing it here as well only
-                // parsed the settings files and rebuilt the palette resources twice before the
-                // first frame.
-                MainWindow mainWindow = new();
+                MainWindow mainWindow = new(new MainWindowViewModel(autoStartMcpServer: true,
+                    enforceRuntimeHostOwnership: true, startupSettings: _startupSettings), true);
                 desktop.MainWindow = mainWindow;
                 SubscribeToActivation(mainWindow);
                 mainWindow.StartStartupAfterFirstFrame();
@@ -55,7 +57,7 @@ public sealed partial class App : Application
             }
             else
             {
-                PatchouliAppSettings settings = PatchouliAppSettings.Load();
+                PatchouliAppSettings settings = _startupSettings.Settings;
                 ThemePaletteApplier.Apply(settings.Ui.PaletteId, settings.Ui.ThemeMode);
             }
         }

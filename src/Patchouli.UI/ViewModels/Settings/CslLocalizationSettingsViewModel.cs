@@ -10,45 +10,47 @@ using Patchouli.UI.ViewModels;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>Device-local language-to-locale rules used by CSL styles.</summary>
 public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionViewModelBase
 {
     private static readonly IReadOnlyList<CslLanguageOption> KnownLanguages =
     [
-        new("zh", "中文（zh）"), new("en", "英语（en）"), new("ja", "日语（ja）"),
-        new("ko", "韩语（ko）"), new("de", "德语（de）"), new("fr", "法语（fr）"),
-        new("es", "西班牙语（es）"), new("pt", "葡萄牙语（pt）"), new("ru", "俄语（ru）"),
-        new("it", "意大利语（it）"), new("nl", "荷兰语（nl）"), new("ar", "阿拉伯语（ar）"),
-        new("cs", "捷克语（cs）"), new("da", "丹麦语（da）"), new("el", "希腊语（el）"),
-        new("fi", "芬兰语（fi）"), new("he", "希伯来语（he）"), new("hi", "印地语（hi）"),
-        new("hu", "匈牙利语（hu）"), new("id", "印度尼西亚语（id）"), new("no", "挪威语（no）"),
-        new("pl", "波兰语（pl）"), new("ro", "罗马尼亚语（ro）"), new("sv", "瑞典语（sv）"),
-        new("th", "泰语（th）"), new("tr", "土耳其语（tr）"), new("uk", "乌克兰语（uk）"),
-        new("vi", "越南语（vi）")
+        new("zh", UiText.Get("ChineseZh")), new("en", UiText.Get("EnglishEn")), new("ja", UiText.Get("JapaneseJa")),
+        new("ko", UiText.Get("KoreanKo")), new("de", UiText.Get("GermanDe")), new("fr", UiText.Get("FrenchFr")),
+        new("es", UiText.Get("SpanishEs")), new("pt", UiText.Get("PortuguesePt")), new("ru", UiText.Get("RussianRu")),
+        new("it", UiText.Get("ItalianIt")), new("nl", UiText.Get("DutchNl")), new("ar", UiText.Get("ArabicAr")),
+        new("cs", UiText.Get("CzechCs")), new("da", UiText.Get("DanishDa")), new("el", UiText.Get("GreekEl")),
+        new("fi", UiText.Get("FinnishFi")), new("he", UiText.Get("HebrewHe")), new("hi", UiText.Get("HindiHi")),
+        new("hu", UiText.Get("HungarianHu")), new("id", UiText.Get("IndonesianId")),
+        new("no", UiText.Get("NorwegianNo")),
+        new("pl", UiText.Get("PolishPl")), new("ro", UiText.Get("RomanianRo")), new("sv", UiText.Get("SwedishSv")),
+        new("th", UiText.Get("ThaiTh")), new("tr", UiText.Get("TurkishTr")), new("uk", UiText.Get("UkrainianUk")),
+        new("vi", UiText.Get("VietnameseVi"))
     ];
 
     private static readonly IReadOnlyList<CslLocaleOption> KnownLocales =
     [
-        new("", "使用默认输出"),
-        new("zh-CN", "中文（简体，中国）zh-CN"), new("zh-TW", "中文（繁体，台湾）zh-TW"),
-        new("zh-HK", "中文（繁体，香港）zh-HK"), new("zh-Hans", "中文（简体）zh-Hans"),
-        new("zh-Hant", "中文（繁体）zh-Hant"), new("en-US", "英语（美国）en-US"),
-        new("en-GB", "英语（英国）en-GB"), new("ja-JP", "日语（日本）ja-JP"),
-        new("ko-KR", "韩语（韩国）ko-KR"), new("de-DE", "德语（德国）de-DE"),
-        new("de-AT", "德语（奥地利）de-AT"), new("de-CH", "德语（瑞士）de-CH"),
-        new("fr-FR", "法语（法国）fr-FR"), new("fr-CA", "法语（加拿大）fr-CA"),
-        new("es-ES", "西班牙语（西班牙）es-ES"), new("es-MX", "西班牙语（墨西哥）es-MX"),
-        new("pt-BR", "葡萄牙语（巴西）pt-BR"), new("pt-PT", "葡萄牙语（葡萄牙）pt-PT"),
-        new("ru-RU", "俄语（俄罗斯）ru-RU"), new("it-IT", "意大利语（意大利）it-IT"),
-        new("nl-NL", "荷兰语（荷兰）nl-NL"), new("ar-SA", "阿拉伯语（沙特）ar-SA"),
-        new("hi-IN", "印地语（印度）hi-IN"), new("id-ID", "印度尼西亚语（印度尼西亚）id-ID"),
-        new("sv-SE", "瑞典语（瑞典）sv-SE"), new("th-TH", "泰语（泰国）th-TH"),
-        new("tr-TR", "土耳其语（土耳其）tr-TR"), new("vi-VN", "越南语（越南）vi-VN"),
-        new("cs-CZ", "捷克语（捷克）cs-CZ"), new("da-DK", "丹麦语（丹麦）da-DK"),
-        new("el-GR", "希腊语（希腊）el-GR"), new("fi-FI", "芬兰语（芬兰）fi-FI"),
-        new("he-IL", "希伯来语（以色列）he-IL"), new("hu-HU", "匈牙利语（匈牙利）hu-HU"),
-        new("no-NO", "挪威语（挪威）no-NO"), new("pl-PL", "波兰语（波兰）pl-PL"),
-        new("ro-RO", "罗马尼亚语（罗马尼亚）ro-RO"), new("uk-UA", "乌克兰语（乌克兰）uk-UA")
+        new("", UiText.Get("UseDefaultOutput")),
+        new("zh-CN", UiText.Get("ChineseSimplifiedChinaZhCN")),
+        new("zh-TW", UiText.Get("ChineseTraditionalTaiwanZhTW")),
+        new("zh-HK", UiText.Get("ChineseTraditionalHongKongZhHK")),
+        new("zh-Hans", UiText.Get("ChineseSimplifiedZhHans")),
+        new("zh-Hant", UiText.Get("ChineseTraditionalZhHant")), new("en-US", UiText.Get("EnglishUSEnUS")),
+        new("en-GB", UiText.Get("EnglishUKEnGB")), new("ja-JP", UiText.Get("JapaneseJapanJaJP")),
+        new("ko-KR", UiText.Get("KoreanSouthKoreaKoKR")), new("de-DE", UiText.Get("GermanGermanyDeDE")),
+        new("de-AT", UiText.Get("GermanAustriaDeAT")), new("de-CH", UiText.Get("GermanSwitzerlandDeCH")),
+        new("fr-FR", UiText.Get("FrenchFranceFrFR")), new("fr-CA", UiText.Get("FrenchCanadaFrCA")),
+        new("es-ES", UiText.Get("SpanishSpainEsES")), new("es-MX", UiText.Get("SpanishMexicoEsMX")),
+        new("pt-BR", UiText.Get("PortugueseBrazilPtBR")), new("pt-PT", UiText.Get("PortuguesePortugalPtPT")),
+        new("ru-RU", UiText.Get("RussianRussiaRuRU")), new("it-IT", UiText.Get("ItalianItalyItIT")),
+        new("nl-NL", UiText.Get("DutchNetherlandsNlNL")), new("ar-SA", UiText.Get("ArabicSaudiArabiaArSA")),
+        new("hi-IN", UiText.Get("HindiIndiaHiIN")), new("id-ID", UiText.Get("IndonesianIndonesiaIdID")),
+        new("sv-SE", UiText.Get("SwedishSwedenSvSE")), new("th-TH", UiText.Get("ThaiThailandThTH")),
+        new("tr-TR", UiText.Get("TurkishTRkiyeTrTR")), new("vi-VN", UiText.Get("VietnameseVietnamViVN")),
+        new("cs-CZ", UiText.Get("CzechCzechiaCsCZ")), new("da-DK", UiText.Get("DanishDenmarkDaDK")),
+        new("el-GR", UiText.Get("GreekGreeceElGR")), new("fi-FI", UiText.Get("FinnishFinlandFiFI")),
+        new("he-IL", UiText.Get("HebrewIsraelHeIL")), new("hu-HU", UiText.Get("HungarianHungaryHuHU")),
+        new("no-NO", UiText.Get("NorwegianNorwayNoNO")), new("pl-PL", UiText.Get("PolishPolandPlPL")),
+        new("ro-RO", UiText.Get("RomanianRomaniaRoRO")), new("uk-UA", UiText.Get("UkrainianUkraineUkUA"))
     ];
 
     private readonly MainWindowViewModel _main;
@@ -63,7 +65,7 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
     {
         _main = main;
         DefaultLocaleOptions = new ObservableCollection<CslLocaleOption>(KnownLocales.Skip(1));
-        DefaultLocaleOptions.Insert(0, new CslLocaleOption("", "使用样式默认"));
+        DefaultLocaleOptions.Insert(0, new CslLocaleOption("", UiText.Get("UseStyleDefault")));
         _selectedDefaultLocale = DefaultLocaleOptions[0];
         Rows.CollectionChanged += OnRowsCollectionChanged;
         foreach ((string language, string locale) in CslSettings.DefaultLanguageLocaleMappings)
@@ -130,7 +132,7 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
 
             if (result.IsFailure)
             {
-                ReportSaveFailure(result.ErrorMessage ?? "无法读取题录本地化规则。");
+                ReportSaveFailure(result.ErrorMessage ?? UiText.Get("CannotReadCitationLocalizationRules"));
                 return;
             }
 
@@ -144,7 +146,7 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
             CslLocaleOption? selected = DefaultLocaleOptions.FirstOrDefault(option => option.Locale == savedLocale);
             if (selected is null)
             {
-                selected = new CslLocaleOption(savedLocale, $"保留现有 Locale（{savedLocale}）");
+                selected = new CslLocaleOption(savedLocale, UiText.Format("KeepExistingLocale", savedLocale));
                 DefaultLocaleOptions.Add(selected);
             }
 
@@ -160,7 +162,7 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
             ValidationState = SettingsValidationState.Valid;
             SaveState = SettingsSaveState.Clean;
             LastError = null;
-            Status = "题录本地化规则已加载。";
+            Status = UiText.Get("CitationLocalizationRulesLoaded");
         }
         finally
         {
@@ -195,7 +197,7 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
 
             if (result.IsFailure)
             {
-                ReportSaveFailure(result.ErrorMessage ?? "无法保存题录本地化规则。");
+                ReportSaveFailure(result.ErrorMessage ?? UiText.Get("CannotSaveCitationLocalizationRules"));
                 return;
             }
 
@@ -204,8 +206,8 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
             bool hasNewEdits = IsDirty;
             SaveState = hasNewEdits ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
             Status = hasNewEdits
-                ? "已保存开始时的题录本地化规则，仍有新更改待保存。"
-                : "题录本地化规则已保存。";
+                ? UiText.Get("OriginalCitationRulesSavedNewChangesPending")
+                : UiText.Get("CitationLocalizationRulesSaved");
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             await _main.RefreshCslPreviewsAsync();
@@ -229,7 +231,8 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
 
     private static ObservableCollection<CslLanguageOption> CreateLanguageOptions(string selectedCode)
     {
-        ObservableCollection<CslLanguageOption> options = new() { new CslLanguageOption("", "选择语言") };
+        ObservableCollection<CslLanguageOption> options = new()
+            { new CslLanguageOption("", UiText.Get("ChooseLanguage")) };
         foreach (CslLanguageOption option in KnownLanguages)
         {
             options.Add(option);
@@ -243,7 +246,9 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
             CslLanguageOption? known = KnownLanguages.FirstOrDefault(option =>
                 string.Equals(option.Code, primary, StringComparison.OrdinalIgnoreCase));
             options.Add(new CslLanguageOption(selectedCode,
-                known is null ? $"保留原语言码（{selectedCode}）" : $"{known.DisplayName}（原值：{selectedCode}）"));
+                known is null
+                    ? UiText.Format("KeepOriginalLanguageCode", selectedCode)
+                    : UiText.Format("OriginalFormat", known.DisplayName, selectedCode)));
         }
 
         return options;
@@ -254,7 +259,7 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
         ObservableCollection<CslLocaleOption> options = new(KnownLocales);
         if (!options.Any(option => string.Equals(option.Locale, selectedLocale, StringComparison.Ordinal)))
         {
-            options.Add(new CslLocaleOption(selectedLocale, $"保留现有 locale（{selectedLocale}）"));
+            options.Add(new CslLocaleOption(selectedLocale, UiText.Format("KeepExistingLocaleFormat", selectedLocale)));
         }
 
         return options;
@@ -313,13 +318,15 @@ public sealed partial class CslLocalizationSettingsViewModel : SettingsSectionVi
         {
             ValidationState = SettingsValidationState.Invalid;
             Status = HasDuplicateLanguage()
-                ? "源语言重复，请为每种语言只保留一条映射。"
-                : "请选择每条规则的源语言。";
+                ? UiText.Get("KeepOnlyOneMappingPerSourceLanguage")
+                : UiText.Get("SelectASourceLanguageForEachRule");
         }
         else
         {
             ValidationState = SettingsValidationState.Valid;
-            Status = IsDirty ? "有未保存的题录本地化规则。" : "题录本地化规则已保存。";
+            Status = IsDirty
+                ? UiText.Get("UnsavedCitationLocalizationRules")
+                : UiText.Get("CitationLocalizationRulesSaved");
         }
 
         if (SaveState is not (SettingsSaveState.Saving or SettingsSaveState.Failed))

@@ -12,13 +12,6 @@ using Patchouli.UI.Device;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>
-///     "OCR 预设编排" settings tab: per-scope preset selection (document/page/region)
-///     plus the inline composition table. Rows combine registry components — an image OCR engine
-///     and an independent text-layer provider. The settings scope saves metadata and any new
-///     immutable version atomically. A rename keeps the frozen version. Component configuration
-///     stays in the component catalog dialogs.
-/// </summary>
 public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewModelBase
 {
     private readonly MainWindowViewModel? _main;
@@ -62,9 +55,9 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         _persistedSelections = owner.EmptyOcrSelections;
         AddPresetRowCommand = new AsyncCommand(AddPresetRow);
         RefreshPresetRowsCommand = new AsyncCommand(RefreshConfigurationAsync);
-        DocumentPresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Document, "文档级 OCR");
-        PagePresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Page, "页面级 OCR");
-        RegionPresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Region, "区域级 OCR");
+        DocumentPresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Document, UiText.Get("DocumentLevelOCR"));
+        PagePresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Page, UiText.Get("PageLevelOCR"));
+        RegionPresetPicker = new OcrPresetScopePickerViewModel(OcrScope.Region, UiText.Get("RegionLevelOCR"));
         foreach (OcrPresetScopePickerViewModel picker in
                  new[] { DocumentPresetPicker, PagePresetPicker, RegionPresetPicker })
         {
@@ -74,7 +67,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                     !_isConstructing && !_isSyncing)
                 {
                     UpdateDirtyState();
-                    MarkDirty("有未保存的更改");
+                    MarkDirty(UiText.Get("UnsavedChanges"));
                 }
             };
         }
@@ -92,7 +85,6 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             () => main.IsCurrentLibraryContext(services, generation));
     }
 
-    // Used by the compatibility constructor that accepts a stored OCR version.
     internal static string? ReadLegacyMissingTextPolicy(string parametersJson)
     {
         return HostServices.ReadDeviceOcrMissingTextPolicy(parametersJson);
@@ -120,14 +112,14 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            PresetStatus = $"预设默认值初始化失败:{exception.Message}";
+            PresetStatus = UiText.Format("FailedToInitializePresetDefaults", exception.Message);
         }
 
         Result<IReadOnlyList<DeviceOcrPresetOption>> options =
             await Task.Run(() => _owner.ReadOcrPresetOptionsAsync(scope, cancellationToken), cancellationToken);
         if (options.IsFailure)
         {
-            PresetStatus = $"预设列表不可用:{options.ErrorMessage}";
+            PresetStatus = UiText.Format("PresetListUnavailable", options.ErrorMessage);
             return;
         }
 
@@ -143,10 +135,8 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                 .ToList());
     }
 
-    /// <summary>Header plus button — appends one unsaved composition row.</summary>
     public AsyncCommand AddPresetRowCommand { get; }
 
-    /// <summary>Header refresh — reloads preset rows and scope selections from storage.</summary>
     public AsyncCommand RefreshPresetRowsCommand { get; }
 
     public OcrPresetScopePickerViewModel DocumentPresetPicker { get; }
@@ -160,11 +150,10 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         if (!_isConstructing && !_isSyncing)
         {
             UpdateDirtyState();
-            MarkDirty("有未保存的更改");
+            MarkDirty(UiText.Get("UnsavedChanges"));
         }
     }
 
-    /// <summary>The inline composition rows; unsaved rows survive refreshes.</summary>
     [ExcludeFromDerivedGeneration]
     public ObservableCollection<OcrPresetCompositionRowViewModel> PresetRows { get; } = new();
 
@@ -210,17 +199,17 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
 
             if (IsDirty)
             {
-                Status = "OCR 设置有未保存的更改，已保留当前草稿。";
+                Status = UiText.Get("UnsavedOCRSettingsDraftRetained");
                 return;
             }
 
             LastError = null;
             ValidationState = SettingsValidationState.Valid;
-            Status = PresetStatus ?? "OCR 预设已加载。";
+            Status = PresetStatus ?? UiText.Get("OCRPresetsLoaded");
         }
         catch (Exception exception)
         {
-            Status = $"加载 OCR 预设失败：{exception.Message}";
+            Status = UiText.Format("FailedToLoadOCRPresets", exception.Message);
         }
     }
 
@@ -243,24 +232,20 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         Raise(nameof(IsDirty));
         Raise(nameof(CanSave));
         SaveState = SettingsSaveState.Clean;
-        Status = "已放弃更改";
+        Status = UiText.Get("ChangesDiscarded");
         return Task.CompletedTask;
     }
 
-    /// <summary>Persists the three scope selections; composition rows save through their own commands.</summary>
     public override async Task SaveAsync()
     {
         SaveState = SettingsSaveState.Saving;
-        Status = "正在保存...";
+        Status = UiText.Get("Saving");
 
         IDeviceOcrConfigurationScope scope = await _scopeFactory();
         DeviceOcrSelections selections = new(
             SelectedPresetId(DocumentPresetPicker),
             SelectedPresetId(PagePresetPicker),
             SelectedPresetId(RegionPresetPicker), _owner.EmptyOcrSelections.EnableDifferentOcrPresetsParallel);
-        // Scopes still showing an "unavailable" stored id are left out of the write entirely —
-        // an unrelated settings save must never clear a stale explicit choice or reassign it to
-        // Automatic / the latest preset behind the user's back.
         Dictionary<OcrScope, OcrPresetId?> selectionWrites = new();
         if (!DocumentPresetPicker.SelectedOption.IsUnavailable)
         {
@@ -277,7 +262,6 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             selectionWrites[OcrScope.Region] = ParsePresetId(selections.RegionPresetId);
         }
 
-        // ADO.NET/file IO off the dispatcher — SQLite async often runs synchronously.
         Result selectionsSaved =
             await Task.Run(() => _owner.SaveOcrSelectionsAsync(scope, selectionWrites,
                 EnableDifferentOcrPresetsParallel != _persistedSelections.EnableDifferentOcrPresetsParallel
@@ -287,7 +271,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         {
             LastError = selectionsSaved.ErrorMessage;
             SaveState = SettingsSaveState.Failed;
-            Status = "预设选择保存失败";
+            Status = UiText.Get("FailedToSavePresetSelection");
             Raise(nameof(IsDirty));
             Raise(nameof(CanSave));
             return;
@@ -311,24 +295,14 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         LastError = null;
         SaveState = _isDirty ? SettingsSaveState.Dirty : SettingsSaveState.Saved;
         ValidationState = SettingsValidationState.Valid;
-        Status = "已保存";
+        Status = UiText.Get("Saved");
     }
 
-    /// <summary>
-    ///     Saves one composition row. A name-only change persists metadata and keeps the frozen
-    ///     version; an engine/provider change captures the components' current resolved
-    ///     configuration into a new immutable version via the composition service, then commits
-    ///     metadata + version pointer atomically through the settings scope.
-    /// </summary>
     internal async Task SavePresetRowAsync(OcrPresetCompositionRowViewModel row)
     {
         await SavePresetRowAsync(row, false);
     }
 
-    /// <summary>
-    ///     Explicit row refresh: always recaptures the selected components into a NEW immutable
-    ///     version — the documented way to fold edited component configuration into a preset.
-    /// </summary>
     internal async Task RefreshPresetRowConfigAsync(OcrPresetCompositionRowViewModel row)
     {
         await SavePresetRowAsync(row, true);
@@ -338,31 +312,30 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
     {
         if (string.IsNullOrWhiteSpace(row.Name))
         {
-            row.MarkFailed("预设名称不能为空。");
+            row.MarkFailed(UiText.Get("PresetNameRequired"));
             return;
         }
 
         if (row.SelectedEngine is null || string.IsNullOrWhiteSpace(row.SelectedEngineId))
         {
-            row.MarkFailed("请选择 OCR 引擎。");
+            row.MarkFailed(UiText.Get("SelectAnOCREngine"));
             return;
         }
 
         if (row.SelectedEngine.IsUnavailable)
         {
-            row.MarkFailed($"引擎 '{row.SelectedEngineId}' 当前不可用；请重新选择可用的引擎后再保存。");
+            row.MarkFailed(UiText.Format("EngineUnavailableChooseAnotherEngineBeforeSaving", row.SelectedEngineId));
             return;
         }
 
         if (row.SelectedProvider is { IsUnavailable: true })
         {
-            row.MarkFailed($"文本层提供器 '{row.SelectedProviderId}' 当前不可用；请重新选择后再保存。");
+            row.MarkFailed(UiText.Format("TextLayerProviderUnavailableChooseAnotherBefore", row.SelectedProviderId));
             return;
         }
 
         CompositionContext context = await GetCompositionContextAsync();
         int rowRevision = row.EditRevision;
-        // Capture UI state + app-level MinerU options on the dispatcher before background IO.
         DeviceMinerUPresetPreferences minerU = _owner.PresentedMinerUPresetPreferences;
         string name = row.Name.Trim();
         string engineId = row.SelectedEngineId;
@@ -398,16 +371,16 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
                 {
                     if (save.CaptureFailed)
                     {
-                        row.MarkFailed($"组件配置捕获失败:{saved.ErrorMessage}");
+                        row.MarkFailed(UiText.Format("FailedToCaptureComponentSettings", saved.ErrorMessage));
                     }
                     else if (saved.ErrorCode == AppErrorCodes.Conflict)
                     {
                         row.MarkConflict(
-                            $"预设在编辑期间已被更新:{saved.ErrorMessage}（请刷新后重试）");
+                            UiText.Format("PresetChangedDuringEditingRefreshAndRetry", saved.ErrorMessage));
                     }
                     else
                     {
-                        row.MarkFailed($"保存失败:{saved.ErrorMessage}");
+                        row.MarkFailed(UiText.Format("SaveFailedFormat", saved.ErrorMessage));
                     }
                 }
 
@@ -416,15 +389,13 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
 
             if (rowRevision != row.EditRevision)
             {
-                // The user kept editing while the save was in flight: the persisted baseline
-                // still moves forward, but the row stays dirty with the newer edits visible.
                 row.ApplyPersisted(saved.Value, _engineOptions, _providerOptions,
-                    "已保存（行内容随后又被修改）", true);
+                    UiText.Get("SavedRowEditedAgain"), true);
                 return;
             }
 
             row.ApplyPersisted(saved.Value, _engineOptions, _providerOptions);
-            PresetStatus = $"已保存预设「{saved.Value.Name}」。";
+            PresetStatus = UiText.Format("PresetSaved", saved.Value.Name);
             await RefreshPresetRowsAsync(context, CancellationToken.None);
         }
         finally
@@ -433,7 +404,6 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         }
     }
 
-    /// <summary>Archives a persisted row; an unsaved row is simply removed from the table.</summary>
     internal async Task ArchivePresetRowAsync(OcrPresetCompositionRowViewModel row)
     {
         if (row.IsNew)
@@ -455,12 +425,12 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
 
             if (archived.IsFailure)
             {
-                row.MarkFailed($"归档失败:{archived.ErrorMessage}");
+                row.MarkFailed(UiText.Format("ArchiveFailed", archived.ErrorMessage));
                 return;
             }
 
             row.MarkArchived();
-            PresetStatus = "已归档;历史版本保留。";
+            PresetStatus = UiText.Get("ArchivedHistoryRetained");
             await RefreshPresetRowsAsync(context, CancellationToken.None);
         }
         finally
@@ -475,11 +445,6 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    ///     Compatibility surface for existing MainWindow call-sites: MinerU credential state now
-    ///     lives on the MinerU component dialog; engine-token notifications no longer own state
-    ///     here. Kept as thin no-ops so notification paths compile unchanged.
-    /// </summary>
     internal void LoadPersistedToken(string token)
     {
     }
@@ -488,17 +453,10 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
     {
     }
 
-    /// <summary>
-    ///     Reloads preset rows, scope selections, and registry options. Clean rows refresh in
-    ///     place; dirty/new rows are never rewritten; presets that vanished stay visible through
-    ///     <see cref="OcrPresetCompositionRowViewModel.MarkRemoved" />.
-    /// </summary>
     private async Task RefreshPresetRowsAsync(CompositionContext context,
         CancellationToken cancellationToken)
     {
         IDeviceOcrConfigurationScope scope = context.Settings.Configuration;
-        // Presets are the only selectable unit: materialize each registered engine's managed
-        // default before listing so an unused engine (e.g. RapidOCR) stays reachable here.
         try
         {
             await Task.Run(() => _owner.EnsureOcrDefaultsAsync(scope, cancellationToken),
@@ -506,7 +464,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            PresetStatus = $"预设默认值初始化失败:{exception.Message}";
+            PresetStatus = UiText.Format("FailedToInitializePresetDefaults", exception.Message);
         }
 
         Result<DeviceOcrPresetListing> presets = await Task.Run(
@@ -514,7 +472,7 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             cancellationToken);
         if (presets.IsFailure)
         {
-            PresetStatus = $"预设列表不可用:{presets.ErrorMessage}";
+            PresetStatus = UiText.Format("PresetListUnavailable", presets.ErrorMessage);
             return;
         }
 
@@ -556,14 +514,10 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
             _isSyncing = false;
         }
 
-        PresetStatus = stored.IsFailure ? $"预设选择读取失败:{stored.ErrorMessage}" : null;
+        PresetStatus = stored.IsFailure ? UiText.Format("FailedToReadPresetSelection", stored.ErrorMessage) : null;
         UpdateDirtyState();
     }
 
-    /// <summary>
-    ///     Merge pass: clean rows update in place, dirty/unsaved rows are untouched, and rows
-    ///     whose preset disappeared are marked removed rather than silently dropped.
-    /// </summary>
     private void ApplyPresetSnapshots(IReadOnlyList<DeviceOcrPresetRow> snapshots)
     {
         HashSet<OcrPresetId> seen = [];
@@ -571,9 +525,9 @@ public sealed partial class OcrProviderSettingsViewModel : SettingsSectionViewMo
         {
             seen.Add(snapshot.PresetId);
             string? statusOverride = snapshot.VersionReadError is { } error
-                ? $"版本读取失败:{error}"
+                ? UiText.Format("FailedToReadVersion", error)
                 : snapshot.Version is null
-                    ? "无可执行版本"
+                    ? UiText.Get("NoRunnableVersion")
                     : null;
             OcrPresetCompositionRowViewModel? row = PresetRows.FirstOrDefault(candidate =>
                 candidate.PresetId == snapshot.PresetId);

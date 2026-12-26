@@ -22,7 +22,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
 {
     private static readonly TimeSpan AutoSaveThrottle = TimeSpan.FromMilliseconds(800);
 
-    // Defensive bound for the follow-up passes that drain edits made while a save is in flight.
     private const int MaxAutoSavePasses = 4;
 
     private readonly MainWindowViewModel _main;
@@ -129,30 +128,31 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
         SectionEntries =
         [
-            new SettingsSectionEntryViewModel("appearance", "主题与阅读", AppearanceSettings),
-            new SettingsSectionEntryViewModel("startup", "启动", StartupSettings),
-            new SettingsSectionEntryViewModel("system_integration", "链接与系统", SystemIntegrationSettings),
-            new SettingsSectionEntryViewModel("update", "更新", UpdateSettings),
-            new SettingsSectionEntryViewModel("library", "文件与扫描", LibrarySettings),
-            new SettingsSectionEntryViewModel("import", "导入", ImportSettings),
-            new SettingsSectionEntryViewModel("local_files", "本机存储", LocalFileManagement),
-            new SettingsSectionEntryViewModel("ocr_presets", "OCR 预设", OcrProviderSettings),
-            new SettingsSectionEntryViewModel("ocr_components", "OCR 组件", OcrComponents),
-            new SettingsSectionEntryViewModel("translation", "翻译",
+            new SettingsSectionEntryViewModel("appearance", UiText.Get("ThemeAndReading"), AppearanceSettings),
+            new SettingsSectionEntryViewModel("startup", UiText.Get("Startup"), StartupSettings),
+            new SettingsSectionEntryViewModel("system_integration", UiText.Get("LinksAndSystem"),
+                SystemIntegrationSettings),
+            new SettingsSectionEntryViewModel("update", UiText.Get("Update"), UpdateSettings),
+            new SettingsSectionEntryViewModel("library", UiText.Get("FilesAndScanning"), LibrarySettings),
+            new SettingsSectionEntryViewModel("import", UiText.Get("Import"), ImportSettings),
+            new SettingsSectionEntryViewModel("local_files", UiText.Get("LocalStorage"), LocalFileManagement),
+            new SettingsSectionEntryViewModel("ocr_presets", UiText.Get("OCRPresets"), OcrProviderSettings),
+            new SettingsSectionEntryViewModel("ocr_components", UiText.Get("OCRComponents"), OcrComponents),
+            new SettingsSectionEntryViewModel("translation", UiText.Get("Translation"),
                 new TranslationDefaultsViewModel(LlmSettings)),
-            new SettingsSectionEntryViewModel("metadata", "元数据来源", MetadataLookupSettings),
-            new SettingsSectionEntryViewModel("llm", "模型连接", LlmSettings),
+            new SettingsSectionEntryViewModel("metadata", UiText.Get("MetadataSources"), MetadataLookupSettings),
+            new SettingsSectionEntryViewModel("llm", UiText.Get("ModelConnections"), LlmSettings),
             new SettingsSectionEntryViewModel("agents", "Agent", AgentIntegrationSettings),
-            new SettingsSectionEntryViewModel("mcp", "MCP 服务", McpSettings),
-            new SettingsSectionEntryViewModel("permissions", "访问权限", McpPermissionsSettings),
-            new SettingsSectionEntryViewModel("search_rewrite", "搜索重写", SearchRewriteSettings),
-            new SettingsSectionEntryViewModel("search_awareness", "页面感知", SearchAwarenessSettings),
-            new SettingsSectionEntryViewModel("search_links", "链接解析", SearchLinkSettings),
-            new SettingsSectionEntryViewModel("csl_localization", "本地化", CslLocalizationSettings),
-            new SettingsSectionEntryViewModel("csl_installed", "已安装样式", CslStyleManager),
-            new SettingsSectionEntryViewModel("csl_online", "在线样式", CslOnlineStyles),
+            new SettingsSectionEntryViewModel("mcp", UiText.Get("MCPService"), McpSettings),
+            new SettingsSectionEntryViewModel("permissions", UiText.Get("AccessPermissions"), McpPermissionsSettings),
+            new SettingsSectionEntryViewModel("search_rewrite", UiText.Get("SearchRewriting"), SearchRewriteSettings),
+            new SettingsSectionEntryViewModel("search_awareness", UiText.Get("PageAwareness"), SearchAwarenessSettings),
+            new SettingsSectionEntryViewModel("search_links", UiText.Get("LinkResolution"), SearchLinkSettings),
+            new SettingsSectionEntryViewModel("csl_localization", UiText.Get("Localization"), CslLocalizationSettings),
+            new SettingsSectionEntryViewModel("csl_installed", UiText.Get("InstalledStyles"), CslStyleManager),
+            new SettingsSectionEntryViewModel("csl_online", UiText.Get("OnlineStyles"), CslOnlineStyles),
             new SettingsSectionEntryViewModel("csl_cayw", "Cite As You Write", CaywSettings),
-            new SettingsSectionEntryViewModel("sync", "同步", SyncSettings)
+            new SettingsSectionEntryViewModel("sync", UiText.Get("Sync"), SyncSettings)
         ];
         foreach (SettingsSectionEntryViewModel entry in SectionEntries)
         {
@@ -162,14 +162,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
         }
 
-        // The catalog tabs live inside the OCR component group (not in SectionEntries as
-        // individual entries); give them titles so save/validation summaries never hit a
-        // missing-key lookup.
-        _sectionTitles[LayoutModelCatalog] = "版面识别模型";
-        _sectionTitles[OcrEngineCatalog] = "OCR 引擎";
-        _sectionTitles[OcrTextLayerCatalog] = "文本层提取算法";
-        _sectionTitles[VirtualLinkSettings] = "链接与系统";
-        _sectionTitles[NetworkProxySettings] = "网络代理";
+        _sectionTitles[LayoutModelCatalog] = UiText.Get("LayoutRecognitionModel");
+        _sectionTitles[OcrEngineCatalog] = UiText.Get("OCREngine");
+        _sectionTitles[OcrTextLayerCatalog] = UiText.Get("TextLayerExtraction");
+        _sectionTitles[VirtualLinkSettings] = UiText.Get("LinksAndSystem");
+        _sectionTitles[NetworkProxySettings] = UiText.Get("NetworkProxy");
         _sectionTitlesReady = true;
 
         SettingsSectionEntryViewModel Entry(string id)
@@ -190,15 +187,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
             Entry("csl_online"), Entry("csl_cayw"));
         Categories =
         [
-            new NavCategoryViewModel("显示", "Palette", AppearanceSettings),
-            new NavCategoryViewModel("行为", "MousePointer2", behavior),
-            new NavCategoryViewModel("书库", "Database", LibrarySettings),
-            new NavCategoryViewModel("数据", "FolderOpen", data),
-            new NavCategoryViewModel("文献加工", "ScanText", processing),
-            new NavCategoryViewModel("AI 集成", "Sparkles", ai),
-            new NavCategoryViewModel("搜索", "Search", search),
-            new NavCategoryViewModel("引用", "Quote", citations),
-            new NavCategoryViewModel("同步", "Cloud", SyncSettings)
+            new NavCategoryViewModel(UiText.Get("Display"), "Palette", AppearanceSettings),
+            new NavCategoryViewModel(UiText.Get("Behavior"), "MousePointer2", behavior),
+            new NavCategoryViewModel(UiText.Get("Library"), "Database", LibrarySettings),
+            new NavCategoryViewModel(UiText.Get("Data"), "FolderOpen", data),
+            new NavCategoryViewModel(UiText.Get("DocumentProcessing"), "ScanText", processing),
+            new NavCategoryViewModel(UiText.Get("AIIntegrationLabel"), "Sparkles", ai),
+            new NavCategoryViewModel(UiText.Get("Search"), "Search", search),
+            new NavCategoryViewModel(UiText.Get("Citations"), "Quote", citations),
+            new NavCategoryViewModel(UiText.Get("Sync"), "Cloud", SyncSettings)
         ];
         foreach (NavCategoryViewModel category in Categories)
         {
@@ -233,8 +230,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
         ActiveCategory = Categories.First();
 
-        // Kept as the manual unified entry points for tests and non-view hosts; the settings
-        // page persists edits through the auto-save pipeline instead of binding these.
         SaveCommand = new AsyncCommand(SaveAllSectionsAsync);
 
         DiscardCommand = new AsyncCommand(DiscardAllSectionsAsync);
@@ -384,12 +379,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _sections.Where(section => !string.IsNullOrWhiteSpace(section.LastError) &&
                                    (section.ValidationState == SettingsValidationState.Invalid ||
                                     section.SaveState == SettingsSaveState.Failed))
-            .Select(section => $"{_sectionTitles[section]}：{section.LastError}"));
+            .Select(section => UiText.Format("LabelAndValue", _sectionTitles[section], section.LastError)));
 
     [ExcludeFromDerivedGeneration]
     public bool ShowSaveControls => ActiveSections().Any(section => section.SupportsEditing);
 
-    /// <summary>The unified save command commits every dirty section in one action.</summary>
     [ExcludeFromDerivedGeneration]
     public bool CanSaveAll => HasDirtySections &&
                               _sections
@@ -397,16 +391,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
                                   .All(section => section.SupportsEditing && section.CanSave) &&
                               !_isRoutingCommand;
 
-    /// <summary>The unified discard command reverts every dirty section in one action.</summary>
-    [ExcludeFromDerivedGeneration]
-    public bool CanDiscardAll => HasDirtySections && !_isRoutingCommand;
+    [ExcludeFromDerivedGeneration] public bool CanDiscardAll => HasDirtySections && !_isRoutingCommand;
 
-    /// <summary>
-    /// Starts the debounced auto-save pipeline (idempotent). The settings page view activates it
-    /// when it attaches. MCP drafts require explicit discard or save-and-restart on departure;
-    /// other editable sections persist automatically. Hosts without the view (tests)
-    /// keep the manual save/discard commands and nothing is persisted implicitly.
-    /// </summary>
     public void EnableAutoSave()
     {
         if (_autoSaveSubscription is not null)
@@ -468,8 +454,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         NetworkProxySettings.NotifyLibraryContextChanged();
     }
 
-    /// <summary>Saves every dirty section in one pass. On success the aggregated status is reported
-    /// once; a section that requires a service reload (MCP) surfaces a single restart hint.</summary>
     public Task<bool> SaveAllDirtySectionsAsync()
     {
         return SaveDirtySectionsAsync(new Dictionary<ISettingsSection, string>());
@@ -496,13 +480,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
             catch (Exception exception)
             {
                 ((SettingsSectionViewModelBase)section).ReportSaveFailure(exception.Message);
-                failures[section] = $"「{_sectionTitles[section]}」保存失败：{exception.Message}";
+                failures[section] = UiText.Format("FailedToSave", _sectionTitles[section], exception.Message);
                 continue;
             }
 
             if (section.SaveState == SettingsSaveState.Failed || section.IsSaving)
             {
-                failures[section] = $"「{_sectionTitles[section]}」保存失败：{section.LastError ?? section.SaveStateText}";
+                failures[section] = UiText.Format("FailedToSave", _sectionTitles[section],
+                    section.LastError ?? section.SaveStateText);
                 continue;
             }
 
@@ -510,20 +495,20 @@ public sealed partial class SettingsViewModel : ViewModelBase
             requiresReload |= section.RequiresReload;
             if (section.ValidationState == SettingsValidationState.Invalid)
             {
-                warnings.Add($"「{_sectionTitles[section]}」{section.SaveStateText}");
+                warnings.Add(UiText.Format("SectionWarning", _sectionTitles[section], section.SaveStateText));
             }
         }
 
         if (savedTitles.Count > 0)
         {
-            GlobalStatus = $"已保存：{string.Join("、", savedTitles)}。" +
-                           (requiresReload ? "MCP 服务需重启后生效，可在「AI 集成 → MCP 服务」中保存并重启。" : "");
+            GlobalStatus = UiText.Format("SavedFormat", string.Join(UiText.Get("ListSeparator"), savedTitles)) +
+                           (requiresReload ? UiText.Get("RestartMCPToApplySaveAndRestart") : "");
         }
 
         if (failures.Count > 0 || warnings.Count > 0)
         {
             GlobalStatus = (savedTitles.Count > 0 ? GlobalStatus : "") +
-                           string.Join("；", warnings.Concat(failures.Values));
+                           string.Join(UiText.Get("ClauseSeparator"), warnings.Concat(failures.Values));
         }
 
         Raise(nameof(HasDirtySections));
@@ -531,9 +516,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         return failures.Count == 0;
     }
 
-    /// <summary>Feeds the debounced auto-save trigger from section changes. Events raised by the
-    /// save pass itself are suppressed so a failed save is not immediately retried; the next user
-    /// edit re-arms the pipeline.</summary>
     private void RequestAutoSave()
     {
         if (_autoSaveSubscription is not null && !_isAutoSaving && HasAutoSaveChanges)
@@ -542,9 +524,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Drains all dirty sections after the throttle window. Edits made while a pass is
-    /// running are picked up by the next pass; a failed pass reports through
-    /// <see cref="GlobalStatus"/> and stops without retrying.</summary>
     private async Task AutoSaveDirtySectionsAsync(CancellationToken cancellationToken)
     {
         await _autoSaveGate.WaitAsync(CancellationToken.None);
@@ -566,7 +545,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 }
                 catch (Exception exception)
                 {
-                    GlobalStatus = $"自动保存失败：{exception.Message}";
+                    GlobalStatus = UiText.Format("AutosaveFailed", exception.Message);
                     _main.ReportError(GlobalStatus);
                     _reportedErrorStatus = GlobalStatus;
                     completed = false;
@@ -629,7 +608,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 await section.DiscardAsync();
             }
 
-            GlobalStatus = "已放弃所有未保存的更改。";
+            GlobalStatus = UiText.Get("AllPendingChangesDiscarded");
         }
         finally
         {
@@ -640,7 +619,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     private void RaiseActiveSectionState()
     {
-        // Construction can emit section changes before their display titles are registered.
         if (_sectionTitlesReady)
         {
             string summary = ValidationSummary;
@@ -653,8 +631,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 }
                 else if (_main.StatusIsError && _main.Status == _reportedErrorStatus)
                 {
-                    // Clear only the message owned by settings, preserving later host notifications.
-                    _main.Report("设置校验已通过。");
+                    _main.Report(UiText.Get("SettingsValidated"));
                     _reportedErrorStatus = null;
                 }
 
@@ -669,8 +646,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Raise(nameof(HasDirtySections));
     }
 
-    /// <summary>Raised after a settings-search result navigated to its section. The view brings
-    /// the card into view and highlights it briefly; no result tab is created.</summary>
     public event EventHandler<SettingsCardNavigationEventArgs>? CardNavigationRequested;
 
     public async Task NavigateToSearchEntryAsync(SettingsSearchEntry entry)
@@ -680,7 +655,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
             !ReferenceEquals(ActiveCategory, category) ||
             (category.Content is SettingsSectionGroupViewModel group && group.ActiveEntry.Id != entry.SectionId))
         {
-            // A pending MCP draft can cancel navigation. Do not highlight a retained, hidden page.
             return;
         }
 
@@ -691,7 +665,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         if (!_sectionCategories.TryGetValue(id, out NavCategoryViewModel? category))
         {
-            throw new ArgumentException($"未知设置入口：{id}", nameof(id));
+            throw new ArgumentException(UiText.Format("UnknownSettingsEntry", id), nameof(id));
         }
 
         SettingsSectionEntryViewModel? selectedEntry = null;

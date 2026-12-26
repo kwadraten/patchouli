@@ -4,7 +4,7 @@ public sealed class TaskQueueErrorsDialogViewModel
 {
     public TaskQueueErrorsDialogViewModel(string title, IReadOnlyList<string> errors)
     {
-        Title = "任务错误 · " + title;
+        Title = UiText.Get("TaskError") + title;
         Errors = Array.AsReadOnly(errors.ToArray());
         ConfirmCommand = new RelayCommand(_ => RequestClose?.Invoke(true));
     }

@@ -66,7 +66,6 @@ namespace Patchouli.UI
     private static ClassDeclarationSyntax? GetSemanticTargetForGeneration(GeneratorSyntaxContext context)
     {
         ClassDeclarationSyntax classDeclaration = (ClassDeclarationSyntax)context.Node;
-        // Simple heuristic to filter earlier if needed.
         return classDeclaration;
     }
 
@@ -141,9 +140,6 @@ namespace Patchouli.UI
             return;
         }
 
-        // The dependency graph aggregates the whole inheritance chain: this class plus every
-        // base class up to (excluding) ObservableObject. Base classes with source available are
-        // getter-analyzed; metadata-only bases still contribute mutable source leaves.
         List<INamedTypeSymbol> chainTypes = new();
         for (INamedTypeSymbol? current = classSymbol;
              current != null && current.Name != "ObservableObject";
@@ -183,7 +179,7 @@ namespace Patchouli.UI
             hasErrors = true;
         }
 
-        Dictionary<string, HashSet<string>> dependencies = new(); // source -> derived
+        Dictionary<string, HashSet<string>> dependencies = new();
         HashSet<string> ownComputedNames = new(computedProperties.Select(p => p.Name));
 
         foreach (INamedTypeSymbol chainType in chainTypes)
@@ -221,8 +217,6 @@ namespace Patchouli.UI
                     continue;
                 }
 
-                // Inherited getters are re-analyzed for every participating derived class; only the
-                // declaring class reports diagnostics so a base getter never produces duplicates.
                 SemanticModel propSemanticModel = compilation.GetSemanticModel(propSyntax.SyntaxTree);
                 GetterAnalyzer analyzer = new(propSemanticModel, classSymbol, context, prop,
                     propSyntax.Identifier.GetLocation(), isOwnType);
@@ -265,7 +259,6 @@ namespace Patchouli.UI
             hasErrors = true;
         }
 
-        // Global Topological Sort
         Dictionary<string, int> inDegree = new();
         HashSet<string> allNodes = new();
         foreach (KeyValuePair<string, HashSet<string>> kvp in dependencies)
@@ -322,7 +315,6 @@ namespace Patchouli.UI
 
         if (topoOrder.Count < allNodes.Count)
         {
-            // Cycle found
             string? remaining = allNodes.Except(topoOrder).OrderBy(x => x).First();
             ISymbol? remainingSymbol = null;
             foreach (INamedTypeSymbol chainType in chainTypes)
@@ -344,8 +336,6 @@ namespace Patchouli.UI
             return;
         }
 
-        // Mutable sources come from the whole inheritance chain so a base-declared source still
-        // drives notifications for derived computed properties.
         HashSet<string> mutableSourceNames = new(
             chainTypes.SelectMany(type => type.GetMembers().OfType<IPropertySymbol>())
                 .Where(p => p.SetMethod != null)
@@ -373,8 +363,6 @@ namespace Patchouli.UI
             }
 
             DFS(src);
-            // Only this class's own computed properties are notified from this override; the base
-            // class (when it also participates) notifies its own via its generated override.
             List<string> ownReach = reach.Where(ownComputedNames.Contains).ToList();
             if (ownReach.Count > 0)
             {
@@ -388,7 +376,6 @@ namespace Patchouli.UI
             return;
         }
 
-        // Generate override
         StringBuilder sb = new();
         sb.AppendLine("using System.ComponentModel;");
         sb.AppendLine();
@@ -466,6 +453,16 @@ namespace Patchouli.UI
                 return;
             }
 
+            if (_semanticModel.GetSymbolInfo(node).Symbol is IMethodSymbol
+                {
+                    IsStatic: true, Name: "Get" or "Format"
+                } method &&
+                method.ContainingType.ToDisplayString() == "Patchouli.UI.Localization.UiText")
+            {
+                Visit(node.ArgumentList);
+                return;
+            }
+
             ReportUnsafe(node.GetLocation());
             base.VisitInvocationExpression(node);
         }
@@ -511,10 +508,6 @@ namespace Patchouli.UI
 
         public override void VisitMemberBindingExpression(MemberBindingExpressionSyntax node)
         {
-            // This node is the `?.Member` part of a ConditionalAccessExpression.
-            // The root dependency was already registered when VisitConditionalAccessExpression
-            // visited node.Expression. Property and field reads here are safe; method
-            // invocations (unsafe) are caught separately by VisitInvocationExpression.
             ISymbol? symbol = _semanticModel.GetSymbolInfo(node).Symbol;
             if (symbol is IPropertySymbol or IFieldSymbol)
             {
@@ -525,7 +518,6 @@ namespace Patchouli.UI
             {
                 return;
             }
-            // Unrecognised symbol kinds: let children be visited normally.
         }
 
         public override void VisitIdentifierName(IdentifierNameSyntax node)

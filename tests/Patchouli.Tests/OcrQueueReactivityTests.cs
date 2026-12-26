@@ -68,6 +68,21 @@ public sealed class OcrQueueReactivityTests : IDisposable
     }
 
     [Fact]
+    public void English_task_filter_selects_the_translation_queue()
+    {
+        using MainWindowViewModel main = CreateMainWindow();
+        using IDisposable scope = UiCultureScope.Enter("en");
+        using OcrQueueViewModel queue = new(main);
+        queue.UpdateTranslations([Translation()], new TranslationService());
+        queue.TaskTypes.Should().Equal("All tasks", "OCR", "Translation", "Metadata", "Download");
+        queue.SelectedTaskType = "Metadata";
+        queue.ActiveTaskRows.Should().BeEmpty();
+        queue.SelectedTaskType = "Translation";
+        queue.ActiveTaskRows.Should().ContainSingle().Which.IsTranslation.Should().BeTrue();
+        queue.ActiveTabHeader.Should().Be("Active (1)");
+    }
+
+    [Fact]
     public void Task_type_filter_updates_counts_preserves_running_rows_and_resets_on_library_detach()
     {
         using MainWindowViewModel main = CreateMainWindow();

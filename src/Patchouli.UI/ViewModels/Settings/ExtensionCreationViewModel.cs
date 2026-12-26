@@ -8,7 +8,6 @@ using Patchouli.Host.Composition;
 
 namespace Patchouli.UI.ViewModels.Settings;
 
-/// <summary>Template selection creates a source draft, never an active implementation.</summary>
 public sealed partial class ExtensionCreationViewModel(MainWindowViewModel main, ExtensionKind kind) : ViewModelBase
 {
     public ObservableCollection<ExtensionListItem> Templates { get; } = [];
@@ -38,12 +37,12 @@ public sealed partial class ExtensionCreationViewModel(MainWindowViewModel main,
             }
 
             SelectedTemplate = Templates.FirstOrDefault();
-            Error = Templates.Count == 0 ? "没有可用的基础扩展。" : "";
+            Error = Templates.Count == 0 ? UiText.Get("NoBaseExtensionsAvailable") : "";
         }
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, "extension-create", nameof(LoadAsync));
-            Error = "无法读取扩展列表：" + exception.Message;
+            Error = UiText.Get("CannotReadExtensionList") + exception.Message;
         }
         finally
         {
@@ -69,7 +68,7 @@ public sealed partial class ExtensionCreationViewModel(MainWindowViewModel main,
                 services.TranslationExtensions.CreateCustomAsync(template.Id, id));
             if (!main.IsCurrentLibraryContext(services, libraryGeneration))
             {
-                Error = "书库已切换，请在原书库查看新建的扩展。";
+                Error = UiText.Get("InstalledExtensionLibraryChanged");
                 return null;
             }
 
@@ -83,7 +82,7 @@ public sealed partial class ExtensionCreationViewModel(MainWindowViewModel main,
         catch (Exception exception)
         {
             UnexpectedExceptions.Sink.Report(exception, "extension-create", nameof(CreateAsync));
-            Error = "创建失败：" + exception.Message;
+            Error = UiText.Get("CreationFailed") + exception.Message;
             return null;
         }
         finally

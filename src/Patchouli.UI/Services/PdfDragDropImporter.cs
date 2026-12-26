@@ -5,13 +5,10 @@ using Patchouli.UseCases.Import;
 
 namespace Patchouli.UI.Services;
 
-/// <summary>One file dropped on the window that was not imported.</summary>
 public sealed record DroppedFileRejection(string FileName, string Reason);
 
-/// <summary>One dropped PDF whose import failed.</summary>
 public sealed record DroppedFileFailure(string FileName, string ErrorMessage);
 
-/// <summary>Outcome of a window PDF drag-drop import batch.</summary>
 public sealed record DragDropImportOutcome(
     int Added,
     int Duplicates,
@@ -24,13 +21,6 @@ public sealed record DragDropImportOutcome(
     public string? ErrorMessage => null;
 }
 
-/// <summary>
-/// Issue #11: window PDF drag-drop import through the current library session.
-/// Local imports follow the "PDF drag" behavior setting and remote imports upload the PDF.
-/// The blocking dialog reports progress per file. Each import commits atomically, so
-/// cancellation keeps committed files and skips those still waiting. Rejected paths and
-/// import failures appear in the summary.
-/// </summary>
 public sealed class PdfDragDropImporter
 {
     private readonly ILibraryImportUseCases _imports;
@@ -47,7 +37,6 @@ public sealed class PdfDragDropImporter
         _dialogs = dialogs;
     }
 
-    /// <summary>True when at least one of the dropped paths looks like an importable PDF.</summary>
     public static bool LooksLikePdfDrop(IEnumerable<string> paths)
     {
         return paths.Any(path =>
@@ -69,15 +58,15 @@ public sealed class PdfDragDropImporter
             string fileName = Path.GetFileName(path);
             if (Directory.Exists(path))
             {
-                rejected.Add(new DroppedFileRejection(fileName, "不支持导入目录，请拖入单个 PDF 文件。"));
+                rejected.Add(new DroppedFileRejection(fileName, UiText.Get("DropIndividualPDFFilesFolderImportsAre")));
             }
             else if (!File.Exists(path))
             {
-                rejected.Add(new DroppedFileRejection(fileName, "文件不存在或无法访问。"));
+                rejected.Add(new DroppedFileRejection(fileName, UiText.Get("FileMissingOrInaccessible")));
             }
             else if (!IsPdfName(path))
             {
-                rejected.Add(new DroppedFileRejection(fileName, "仅支持 PDF 文件。"));
+                rejected.Add(new DroppedFileRejection(fileName, UiText.Get("OnlyPDFFilesAreSupported")));
             }
             else
             {
@@ -93,8 +82,8 @@ public sealed class PdfDragDropImporter
 
         DragDropImportOutcome outcome = await _modalOperations.RunAsync(
             new ModalOperationOptions(
-                "导入 PDF",
-                $"正在导入 {pdfs.Count} 个 PDF 文件。",
+                UiText.Get("ImportPDF"),
+                UiText.Format("ImportingPDFFiles", pdfs.Count),
                 true),
             context => RunImportsAsync(pdfs, rejected, context, cancellationToken));
 
@@ -118,8 +107,8 @@ public sealed class PdfDragDropImporter
                 cancellationToken.ThrowIfCancellationRequested();
                 string path = pdfs[index];
                 string fileName = Path.GetFileName(path);
-                // Show the current file while the use case fingerprints or uploads it.
-                context.Report(index + 1, pdfs.Count, $"正在导入 {index + 1}/{pdfs.Count}：{fileName}", fileName);
+                context.Report(index + 1, pdfs.Count, UiText.Format("Importing", index + 1, pdfs.Count, fileName),
+                    fileName);
                 Result<FileImportResult> imported = await _imports.AddFileAsync(
                     new LibraryAddRequest(path, Guid.CreateVersion7(), "pdf", LibraryImportOrigin.DragDrop,
                         LibraryImportKinds.Pdf), context.CancellationToken);
@@ -136,20 +125,18 @@ public sealed class PdfDragDropImporter
 
                     foreach (FileImportIssue issue in imported.Value.Issues)
                     {
-                        await context.AddLogAsync($"{fileName}：{issue.Message}");
+                        await context.AddLogAsync(UiText.Format("LabelAndValue", fileName, issue.Message));
                     }
                 }
                 else
                 {
-                    failures.Add(new DroppedFileFailure(fileName, imported.ErrorMessage ?? "导入失败。"));
-                    await context.AddLogAsync($"{fileName}：导入失败：{imported.ErrorMessage}");
+                    failures.Add(new DroppedFileFailure(fileName, imported.ErrorMessage ?? UiText.Get("ImportFailed")));
+                    await context.AddLogAsync(UiText.Format("ImportFailedFormat", fileName, imported.ErrorMessage));
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            // Completed files are kept, not-started files are skipped; the runner marks
-            // the blocking dialog cancelled and releases the blocking state.
             return new DragDropImportOutcome(added, duplicates, failures, rejected, true);
         }
 
@@ -161,22 +148,22 @@ public sealed class PdfDragDropImporter
         List<string> lines = [];
         if (outcome.Cancelled)
         {
-            lines.Add("已取消。已完成的文件保留，未开始的文件已跳过。");
+            lines.Add(UiText.Get("CanceledCompletedFilesWereKeptAndPending"));
         }
 
-        lines.Add($"新增 {outcome.Added} 个，重复 {outcome.Duplicates} 个，失败 {outcome.Failures.Count} 个。");
+        lines.Add(UiText.Format("AddedDuplicatesFailed", outcome.Added, outcome.Duplicates, outcome.Failures.Count));
         foreach (DroppedFileFailure failure in outcome.Failures)
         {
-            lines.Add($"失败：{failure.FileName}：{failure.ErrorMessage}");
+            lines.Add(UiText.Format("Failed", failure.FileName, failure.ErrorMessage));
         }
 
         foreach (DroppedFileRejection rejection in outcome.Rejected)
         {
-            lines.Add($"跳过：{rejection.FileName}：{rejection.Reason}");
+            lines.Add(UiText.Format("Skipped", rejection.FileName, rejection.Reason));
         }
 
         await _dialogs.ShowDialogAsync(
-            new ConfirmDialogViewModel("导入 PDF", string.Join("\n", lines), "确定"));
+            new ConfirmDialogViewModel(UiText.Get("ImportPDF"), string.Join("\n", lines), UiText.Get("OK")));
     }
 
     private static bool IsPdfName(string path)
