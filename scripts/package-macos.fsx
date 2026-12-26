@@ -51,9 +51,7 @@ entry (fun argv ->
         let description = capture "file" [pdfium]
         if not (description.Contains("Mach-O") && description.Contains(architecture)) then failwith $"Wrong PDFium format or architecture: {description}"
         if Directory.EnumerateFiles(macos, "*", SearchOption.AllDirectories) |> Seq.exists (fun path -> Path.GetFileName(path).Contains("mupdf", StringComparison.OrdinalIgnoreCase)) then failwith "Forbidden MuPDF payload remains in bundle"
-        // Real native rendering is validated on the packaging host, with recorded evidence.
         dotnetScript "scripts/run-tests.fsx" ["--configuration"; configuration; "--filter"; "FullyQualifiedName~RealPdfRendererTests|FullyQualifiedName~MinerUUploadPreparerTests.UploadAndExtract_splits_pdf_when_page_limit_would_be_exceeded"]
-        // MacOS is a nested-code location: managed DLLs/data live in Resources.
         for path in Directory.GetFileSystemEntries(macos) do
             if not (File.Exists(path) && capture "file" ["-b"; path] |> _.Contains("Mach-O")) then
                 let name = Path.GetFileName(path)
@@ -62,10 +60,15 @@ entry (fun argv ->
                 File.CreateSymbolicLink(path, "../Resources/" + name) |> ignore
         let defaultsCount = Directory.EnumerateFiles(resources, "appsettings.json", SearchOption.AllDirectories) |> Seq.length
         if defaultsCount <> 1 || not (File.Exists(Path.Combine(resources, "appsettings.json"))) then failwith "appsettings.json must exist exactly once in Resources"
-        // Ad-hoc integrity signing, not Developer ID trust/notarization; see ADR 0017.
+        let arm64GcWithSkewedTimestamp = "14c4cf02db9c94bccd24b8696bee1d6a4f0f7c97fce7391eefdcfdbd55aac6a9"
         for binary in Directory.EnumerateFiles(macos) do
             if binary <> Path.Combine(macos, "Patchouli.UI") && not (File.GetAttributes(binary).HasFlag(FileAttributes.ReparsePoint)) && (capture "file" ["-b"; binary]).Contains("Mach-O") then
-                run "codesign" ["--force"; "--sign"; "-"; "--preserve-metadata=entitlements"; binary]
+                if Path.GetFileName(binary) = "libclrgc.dylib" && sha256 binary = arm64GcWithSkewedTimestamp then
+                    printfn "Re-signing the staged .NET 10.0.16 arm64 GC library with mismatched timestamps (dotnet/dotnet#11831)"
+                    run "codesign" ["--remove-signature"; binary]
+                    run "codesign" ["--sign"; "-"; binary]
+                else
+                    run "codesign" ["--force"; "--sign"; "-"; "--preserve-metadata=entitlements"; binary]
         run "codesign" ["--force"; "--sign"; "-"; appDir]
         run "codesign" ["--verify"; "--deep"; "--strict"; "--verbose=4"; appDir]
         let dmg = insideTmp "Disk image output" ($".tmp/installer/Patchouli.NET-{version}-{runtime}.dmg")
