@@ -36,7 +36,7 @@ internal sealed class PdfPageSwipe
         }
 
         _lastTimestamp = timestamp;
-        if (modifiers != KeyModifiers.None)
+        if (modifiers != KeyModifiers.None || Math.Abs(delta.X) <= 1.5 * Math.Abs(delta.Y))
         {
             _scrolling = true;
         }
@@ -52,7 +52,7 @@ internal sealed class PdfPageSwipe
         }
 
         bool canPan = delta.X < 0 ? offset < maximum - 0.5 : offset > 0.5;
-        if (canPan || Math.Abs(delta.X) <= 1.5 * Math.Abs(delta.Y))
+        if (canPan)
         {
             _scrolling = true;
             return PdfSwipeAction.Scroll;
