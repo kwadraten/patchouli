@@ -19,6 +19,7 @@ namespace Patchouli.UI.Views;
 public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 {
     private PdfWorkspaceViewModel? _workspace;
+    private readonly PdfPageSwipe _pageSwipe = new();
     private bool _workspaceEventsSubscribed;
     private BoxOperationDialog? _boxOperationDialog;
     private PdfBBoxViewModel? _draggedBBox;
@@ -125,6 +126,11 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         BookReadingView.LinkClicked += OnReadingLinkClicked;
         PdfScrollViewer.AddHandler(PointerWheelChangedEvent, OnScrollPointerWheelChanged,
             RoutingStrategies.Tunnel);
+        if (OperatingSystem.IsMacOS())
+        {
+            PdfScrollViewer.PointerTouchPadGestureSwipe += OnTouchPadSwipe;
+        }
+
         PdfScrollViewer.PropertyChanged += OnPdfScrollViewerPropertyChanged;
         ReadingView.AddHandler(PointerMovedEvent, OnReadingSurfacePointerMoved,
             RoutingStrategies.Bubble, true);
@@ -171,6 +177,7 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        _pageSwipe.Reset();
         _chapterDragNode = null;
         _isChapterDragging = false;
         if (!ReferenceEquals(_workspace, DataContext))
@@ -621,10 +628,49 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         e.Handled = true;
     }
 
+    private void OnTouchPadSwipe(object? sender, PointerDeltaEventArgs e)
+    {
+        if (DataContext is PdfWorkspaceViewModel pdf)
+        {
+            HandlePageSwipe(pdf, e, e.Delta, true);
+        }
+    }
+
+    private void HandlePageSwipe(PdfWorkspaceViewModel pdf, PointerEventArgs e, Vector delta, bool discrete)
+    {
+        PdfSwipeAction action = _pageSwipe.Update(e.Timestamp, delta, e.KeyModifiers,
+            PdfScrollViewer.Offset.X, PdfScrollViewer.ScrollBarMaximum.X, discrete);
+        if (action == PdfSwipeAction.Scroll)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (action == PdfSwipeAction.Consume)
+        {
+            return;
+        }
+
+        AsyncCommand command = action == PdfSwipeAction.Next ? pdf.NextPageCommand : pdf.PreviousPageCommand;
+        if (command.CanExecute(null))
+        {
+            command.Execute(null);
+        }
+    }
+
     private void OnScrollPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
-        if (sender is not ScrollViewer scroll || DataContext is not PdfWorkspaceViewModel pdf ||
-            !e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (sender is not ScrollViewer scroll || DataContext is not PdfWorkspaceViewModel pdf)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            HandlePageSwipe(pdf, e, e.Delta, false);
+        }
+
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             return;
         }
