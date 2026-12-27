@@ -136,6 +136,9 @@ public static class SettingsSearchIndex
                 UiText.Get("PageLabel"), UiText.Get("Awareness"), UiText.Get("Default"), UiText.Get("Mode"),
                 UiText.Get("SearchBox")
             ]),
+        new("search_awareness", "search_awareness_results", UiText.Get("Search"), UiText.Get("PageAwareness"),
+            UiText.Get("FullTextSearchResults"),
+            [UiText.Get("FullTextResults"), UiText.Get("ExpandMatchesByDefault"), UiText.Get("CollapseAll")]),
         new("search_links", "search_links", UiText.Get("Search"), UiText.Get("LinkResolution"),
             UiText.Get("LinkResolution"),
             [UiText.Get("Link"), UiText.Get("Virtual"), "patchouli", UiText.Get("SearchBar"), UiText.Get("Parse")]),

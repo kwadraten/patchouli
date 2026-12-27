@@ -1,5 +1,4 @@
 using System.Collections.Specialized;
-using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -15,23 +14,12 @@ namespace Patchouli.UI.Views;
 
 public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 {
-    private static readonly MethodInfo? s_detailsTableWriter = typeof(DataGrid).GetMethod(
-        "OnRowDetailsVisibilityPropertyChanged",
-        BindingFlags.Instance | BindingFlags.NonPublic);
-
     private SearchEvidenceViewModel? _search;
     private bool _isAttached;
     private bool _isActive;
     private bool _isClosed;
-    private bool _pendingCollapseReset;
-    private bool _pendingSlotReset;
+    private bool _pendingDetailsReset;
     private bool _rowsSyncScheduled;
-
-    static SearchResultsPage()
-    {
-        DataContextProperty.Changed.AddClassHandler<DataGridRow>((row, _) =>
-            ApplyDetailsVisibility(row));
-    }
 
     public SearchResultsPage()
     {
@@ -115,14 +103,7 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
         }
 
         _isActive = true;
-        if (_pendingCollapseReset || _pendingSlotReset)
-        {
-            _pendingCollapseReset = false;
-            _pendingSlotReset = false;
-            ResetDetailsVisibilityTable();
-        }
-
-        ApplyAllRealizedRows();
+        SyncRealizedRows();
         SelectHit(FullTextGrid.SelectedItem as SearchHitItemViewModel);
     }
 
@@ -177,11 +158,7 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
 
     private void OnFullTextResultsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action == NotifyCollectionChangedAction.Reset)
-        {
-            _pendingSlotReset = true;
-        }
-
+        _pendingDetailsReset |= e.Action == NotifyCollectionChangedAction.Remove;
         ScheduleRealizedRowsSync();
     }
 
@@ -206,14 +183,19 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
                 return;
             }
 
-            if (_pendingSlotReset)
-            {
-                _pendingSlotReset = false;
-                ResetDetailsVisibilityTable();
-            }
-
-            ApplyAllRealizedRows();
+            SyncRealizedRows();
         }, DispatcherPriority.Loaded);
+    }
+
+    private void SyncRealizedRows()
+    {
+        if (_pendingDetailsReset)
+        {
+            _pendingDetailsReset = false;
+            ResetDetailsVisibilityTable();
+        }
+
+        ApplyAllRealizedRows();
     }
 
     private void OnFullTextGridLoaded(object? sender, RoutedEventArgs e)
@@ -236,7 +218,7 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
     {
         if (!_isActive)
         {
-            _pendingCollapseReset |= !expanded;
+            _pendingDetailsReset |= !expanded;
             return;
         }
 
@@ -276,21 +258,6 @@ public sealed partial class SearchResultsPage : UserControl, IWorkspaceTabPage
         if (row.AreDetailsVisible != hit.IsExpanded)
         {
             row.AreDetailsVisible = hit.IsExpanded;
-        }
-        else
-        {
-            SyncDetailsTableEntry(row.OwningGrid, row.Index, hit.IsExpanded);
-        }
-    }
-
-    private static void SyncDetailsTableEntry(DataGrid grid, int rowIndex, bool isVisible)
-    {
-        try
-        {
-            s_detailsTableWriter?.Invoke(grid, new object[] { rowIndex, isVisible });
-        }
-        catch (TargetInvocationException)
-        {
         }
     }
 
