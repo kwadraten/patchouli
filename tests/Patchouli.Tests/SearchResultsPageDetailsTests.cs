@@ -381,13 +381,58 @@ public class SearchResultsPageDetailsTests : IDisposable
     }
 
     [Fact]
-    public void ProDataGrid_details_table_writer_contract_exists()
+    public async Task Expanded_rows_show_their_actual_snippets_after_selection_and_recycling()
     {
-        // SearchResultsPage repairs recycled-row details state through this internal hook; if a
-        // ProDataGrid update renames it, the phantom-expansion guard silently degrades.
-        typeof(DataGrid).GetMethod("OnRowDetailsVisibilityPropertyChanged",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-            .Should().NotBeNull();
+        using HeadlessUnitTestSession session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApp));
+        await session.Dispatch(() =>
+        {
+            MainWindowViewModel vm = new(new FakeClipboard(), settingsPath: _settings.Path);
+            SearchResultsPage page = new() { DataContext = vm.SearchEvidence };
+            Window window = new() { Width = 1050, Height = 650, Content = page };
+            window.Show();
+            try
+            {
+                PumpLayout(window);
+                DataGrid grid = page.FindControl<DataGrid>("FullTextGrid")!;
+                List<SearchHitItemViewModel> hits = Enumerable.Range(0, 30)
+                    .Select(i => CreateHit(i, 1 + i % 6)).ToList();
+                vm.SearchEvidence.FullTextResults.Clear();
+                hits.ForEach(vm.SearchEvidence.FullTextResults.Add);
+                PumpLayout(window);
+                AssertSnippetsVisible(window);
+                foreach (SearchHitItemViewModel hit in hits.Append(hits[0]))
+                {
+                    ScrollToItem(window, hit);
+                    grid.SelectedItem = hit;
+                    AssertSnippetsVisible(window);
+                    hit.ToggleExpandedCommand.Execute(null);
+                    PumpLayout(window);
+                    hit.ToggleExpandedCommand.Execute(null);
+                    AssertSnippetsVisible(window);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return true;
+        }, CancellationToken.None);
+    }
+
+    private static void AssertSnippetsVisible(Window window)
+    {
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        PumpLayout(window);
+        DataGridRow[] rows = RealizedRows(window).Where(row => row.IsEffectivelyVisible).ToArray();
+        rows.Should().NotBeEmpty();
+        foreach (DataGridRow row in rows)
+        {
+            SearchHitItemViewModel item = (SearchHitItemViewModel)row.DataContext!;
+            row.Bounds.Height.Should().BeGreaterThan(item.DetailsContainerHeight, item.Item.ItemId);
+            row.GetVisualDescendants().OfType<ItemsControl>().Should()
+                .Contain(control => control.ItemsSource == item.Snippets && control.Bounds.Height > 0);
+        }
     }
 
     private static bool RowMatchesViewModel(DataGridRow row)
