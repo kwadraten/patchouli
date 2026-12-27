@@ -410,6 +410,13 @@ public class SearchResultsPageDetailsTests : IDisposable
                     hit.ToggleExpandedCommand.Execute(null);
                     AssertSnippetsVisible(window);
                 }
+
+                hits[1].ToggleExpandedCommand.Execute(null);
+                PumpLayout(window);
+                vm.SearchEvidence.FullTextResults.RemoveAt(1);
+                PumpLayout(window);
+                grid.SelectedItem = hits[2];
+                AssertSnippetsVisible(window);
             }
             finally
             {
