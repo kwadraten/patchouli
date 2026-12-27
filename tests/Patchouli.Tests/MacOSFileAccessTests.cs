@@ -10,7 +10,8 @@ namespace Patchouli.Tests;
 public sealed class MacOSFileAccessTests
 {
     [Theory]
-    [InlineData("paper", "pdf", true)]
+    [InlineData("paper", "pdf", false)]
+    [InlineData("paper.txt", "pdf", false)]
     [InlineData("paper", null, false)]
     [InlineData("paper.csl", "pdf", false)]
     [InlineData("paper.pdf", null, true)]
@@ -21,6 +22,19 @@ public sealed class MacOSFileAccessTests
                 ? Result.Success()
                 : Result.Failure("denied", "CSL denied")));
         result.IsSuccess.Should().Be(allowed);
+    }
+
+    [Fact]
+    public async Task Extensionless_download_with_explicit_kind_requires_both_permissions()
+    {
+        List<LocalImportKind> checks = [];
+        Result result = await MacOSNativeFileAccessAdapter.AuthorizeDownloadAsync("paper", "pdf", requested =>
+        {
+            checks.Add(requested);
+            return Task.FromResult(Result.Success());
+        });
+        result.IsSuccess.Should().BeTrue();
+        checks.Should().Equal(LocalImportKind.Pdf, LocalImportKind.Csl);
     }
 
     [Fact]

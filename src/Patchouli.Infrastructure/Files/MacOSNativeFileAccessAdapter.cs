@@ -82,7 +82,7 @@ public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
         {
             ".pdf" => LocalImportKind.Pdf,
             ".csl" => LocalImportKind.Csl,
-            _ => requested
+            _ => LocalImportKind.Unknown
         };
         if (inferred != LocalImportKind.Unknown && (requested == LocalImportKind.Unknown || requested == inferred))
         {
