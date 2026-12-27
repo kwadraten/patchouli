@@ -139,6 +139,27 @@ public sealed class MinerUResultArtifactTests
     }
 
     [Fact]
+    public void Pim_list_markdown_preserves_exponents_subscripts_and_literal_code()
+    {
+        const string middle = """
+                              {"schema":"docvortex.middle","schema_version":"2.0","pages":[
+                                {"page_idx":0,"blocks":[{"type":"list","index":0,"bbox":[0.1,0.1,0.9,0.2],"content":[
+                                  {"type":"text","content":[{"type":"text","content":"x"},
+                                    {"type":"text","content":"2","styles":["superscript"]},
+                                    {"type":"text","content":"i","styles":["subscript"]},
+                                    {"type":"code_inline","content":"a_`b"}]}]}]}]}
+                              """;
+        WithZip([("middle_json.json", middle)], path =>
+        {
+            using MinerUZipReader reader = MinerUZipReader.Open(path);
+            MinerUContentBlock block = MinerUResultArtifactReader.Read(reader).Value.Document.Pages.Single().Blocks
+                .Single();
+            PimListPayload payload = block.Structured.Should().BeOfType<PimListPayload>().Subject;
+            PimContent.Markdown(payload).Should().Be("- x^2^~i~`` a_`b ``");
+        });
+    }
+
+    [Fact]
     public void Preserves_underlined_text_and_ruby_in_the_authoritative_middle_payload()
     {
         string underline = Middle.Replace("\"content\":\"selected\"",

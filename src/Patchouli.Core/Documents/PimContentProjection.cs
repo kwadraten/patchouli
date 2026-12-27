@@ -178,6 +178,8 @@ public static class PimContent
                 {
                     PimText t when markdown => Escape(t.T),
                     PimText t when mode != Projection.Reading => t.T,
+                    PimMark { Kind: "code" } m when markdown =>
+                        InlineCode(BaseText(new PimTextPayload([new PimParagraph(m.C)]))),
                     PimMark m when markdown => Decorate(m.Kind, Inline(m.C)),
                     PimMark m => Inline(m.C),
                     PimRuby r when mode == Projection.Reading => r.Rt + " ",
@@ -264,6 +266,12 @@ public static class PimContent
         return result.ToString();
     }
 
+    private static string InlineCode(string value)
+    {
+        string fence = new('`', value.Split('`').Length);
+        return $"{fence} {value} {fence}";
+    }
+
     private static string Decorate(string kind, string value)
     {
         return kind switch
@@ -271,6 +279,8 @@ public static class PimContent
             "strong" => "**" + value + "**",
             "em" => "*" + value + "*",
             "strike" => "~~" + value + "~~",
+            "sup" => "^" + value + "^",
+            "sub" => "~" + value + "~",
             _ => value
         };
     }
