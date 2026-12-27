@@ -55,6 +55,22 @@ public sealed class PageXmlCodecTests
     }
 
     [Fact]
+    public void Pim_profile_change_reports_the_stale_revision_before_validating_payloads()
+    {
+        DocumentBox legacy = Box(DocumentBoxId.New(), null, DocumentBoxType.Text, new TextBoxPayload("字"));
+        DocumentBox current = legacy with
+        {
+            TreeRevisionId = DocumentTreeRevisionId.New(),
+            Payload = new PimTextPayload([new PimParagraph([new PimText("字")])])
+        };
+        string xml = PageXmlCodec.EncodePage(legacy.DocumentInstanceId, 1, legacy.TreeRevisionId, [legacy]);
+        Assert.Equal(AppErrorCodes.Conflict, PageXmlCodec.DecodePage(xml, current.DocumentInstanceId, 1,
+            current.TreeRevisionId, [current]).ErrorCode);
+        Assert.Equal(AppErrorCodes.ValidationFailed, PageXmlCodec.DecodePage(xml, current.DocumentInstanceId, 1,
+            legacy.TreeRevisionId, [current]).ErrorCode);
+    }
+
+    [Fact]
     public void Pim_source_hash_keeps_base_characters_and_ignores_readings_and_physical_lines()
     {
         DocumentBox box = Box(DocumentBoxId.New(), null, DocumentBoxType.Text,

@@ -63,8 +63,7 @@ public static class PageXmlCodec
                 return Failure<PageXmlDocument>("The page XML contains unsupported attributes or elements.");
             }
 
-            if (root.Name != "page" || Attr(root, "profile") !=
-                (sourceBoxes.Any(box => box.Payload is PimPayload) ? PimProfile : Profile) ||
+            if (root.Name != "page" || Attr(root, "profile") is not (Profile or PimProfile) ||
                 Attr(root, "document_id") != documentId.ToString() ||
                 Attr(root, "page_index") != pageIndex.ToString(CultureInfo.InvariantCulture))
             {
@@ -75,6 +74,11 @@ public static class PageXmlCodec
             {
                 return Result<PageXmlDocument>.Failure(
                     AppErrorCodes.Conflict, "The source page revision changed after this XML was read.");
+            }
+
+            if (Attr(root, "profile") != (sourceBoxes.Any(box => box.Payload is PimPayload) ? PimProfile : Profile))
+            {
+                return Failure<PageXmlDocument>("The XML profile does not match the source revision.");
             }
 
             if (!int.TryParse(Attr(root, "translation_version"), NumberStyles.None, CultureInfo.InvariantCulture,
