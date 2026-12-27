@@ -69,8 +69,11 @@ public sealed class DevicePluginViewsContractTests
         invalidError.Should().NotBeNullOrWhiteSpace();
 
         Result<DeviceFileSearchRootRescanSummary> completed = HostServices.ProjectDeviceFileSearchRootRescan(
-            Result<FileSearchRootRescanSummary>.Success(new FileSearchRootRescanSummary(9, 4, 3, 2, 1)));
-        completed.Value.Should().Be(new DeviceFileSearchRootRescanSummary(4, 3, 2));
+            Result<FileSearchRootRescanSummary>.Success(new FileSearchRootRescanSummary(10, 4, 3, 2, 1)
+            {
+                PendingDownloadCount = 1
+            }));
+        completed.Value.Should().Be(new DeviceFileSearchRootRescanSummary(4, 3, 2) { PendingDownloadCount = 1 });
 
         MappingRequiredDetails details = new("file_search_root", "documents", "library", "device", "bind");
         Result<DeviceFileSearchRootRescanSummary> failed = HostServices.ProjectDeviceFileSearchRootRescan(

@@ -272,11 +272,9 @@ public sealed class FileImportServiceIssue30Tests : IDisposable
 
         (await lookup.HasCommittedLocationAsync(committedPath)).Should().BeTrue(
             "the exact committed path is found");
-        (await lookup.HasCommittedLocationAsync(Path.Combine(_root, "committed.pdf"))).Should()
-            .Be(OperatingSystem.IsWindows(),
-                "path case is significant exactly where the platform says it is: " +
-                "on Linux committed.PDF and committed.pdf are different files and the " +
-                "lookup must agree with the claim coordinator's Ordinal semantics");
+        string variant = Path.Combine(_root, "committed.pdf");
+        (await lookup.HasCommittedLocationAsync(variant)).Should()
+            .Be(FileOperationCoordinator.PathComparer.Equals(committedPath, variant));
     }
 
     // ---- harness & fakes ----

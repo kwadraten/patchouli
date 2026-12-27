@@ -131,6 +131,30 @@ public sealed class FileSearchRootWatcherServiceTests
     }
 
     [Fact]
+    public async Task Mac_watcher_discovers_pdf_when_populated_directory_moves_into_root()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        await using HostContext context = await HostContext.CreateAsync();
+        string root = context.CreateRootDirectory();
+        string staging = context.CreateRootDirectory();
+        TestFixtures.CopyRealThreePagePdfTo(staging, "paper.PDF");
+        Result<FileSearchRoot> added = await context.Services.FileResolution.AddSearchRootAsync(SelectedRoot(root));
+        await using FileSearchRootWatcherService watcher = new(context.Services, new NoOpAppLogger());
+        await ActivateWatchersAsync(watcher, [added.Value]);
+        TaskCompletionSource completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.RescanCompleted += (_, _) => completed.TrySetResult();
+        Directory.Move(staging, Path.Combine(root, "papers"));
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await using SqliteConnection read = context.Services.ConnectionFactory.CreateReadConnection();
+        await read.OpenAsync();
+        (await read.ExecuteScalarAsync<int>("select count(*) from document_instances;")).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Watcher_rename_switches_location_without_changing_titles_or_identity()
     {
         await using HostContext context = await HostContext.CreateAsync();
@@ -285,10 +309,11 @@ public sealed class FileSearchRootWatcherServiceTests
         watcher.RescanCompleted += (_, _) => completed.Increment();
         watcher.RefreshWatchers([added.Value]);
         await watcher.StopAsync();
+        int completionsAtStop = completed.Count;
 
         await File.WriteAllTextAsync(Path.Combine(root, "after-stop.pdf"), "fake pdf payload");
         await Task.Delay(TimeSpan.FromSeconds(4));
-        completed.Count.Should().Be(0, "stopped watchers must not schedule rescans");
+        completed.Count.Should().Be(completionsAtStop, "stopped watchers must not schedule rescans");
     }
 
     [Fact]

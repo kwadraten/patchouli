@@ -47,8 +47,38 @@ public static partial class FileLocalityClassifier
             return AssessWindows(fullPath);
         }
 
-        // macOS iCloud is handled by MaterializeFileAsync before candidates are built.
+        if (OperatingSystem.IsMacOS())
+        {
+            MacOSNativeCallResult status = new PInvokeMacOSFileSystemInterop().FileStatus(fullPath);
+            return status.Code switch
+            {
+                0 => new FileLocalityAssessment(FileLocalityReadiness.LocalReady, false),
+                2 => new FileLocalityAssessment(FileLocalityReadiness.CloudReady, true),
+                1 or -4 => new FileLocalityAssessment(FileLocalityReadiness.CloudUnready, true,
+                    FileLocalityCodes.CloudNotDownloaded, status.Code == 1 ? "iCloud download pending." : status.Error),
+                _ => new FileLocalityAssessment(FileLocalityReadiness.CloudUnready, false,
+                    status.Code == -2 ? "access_denied" : "io_error", status.Error)
+            };
+        }
+
         return new FileLocalityAssessment(FileLocalityReadiness.LocalReady, false);
+    }
+
+    public static string? LogicalPdfPath(string path)
+    {
+        if (path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            return path;
+        }
+
+        string name = Path.GetFileName(path);
+        if (!OperatingSystem.IsMacOS() || !name.StartsWith('.') ||
+            !name.EndsWith(".pdf.icloud", StringComparison.OrdinalIgnoreCase) || name.Length <= ".pdf.icloud".Length)
+        {
+            return null;
+        }
+
+        return Path.Combine(Path.GetDirectoryName(path) ?? "", name[1..^".icloud".Length]);
     }
 
     public static int ImportPriority(string readiness)

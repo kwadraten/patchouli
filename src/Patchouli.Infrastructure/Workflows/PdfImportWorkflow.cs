@@ -61,6 +61,18 @@ public sealed class PdfImportWorkflow : IPdfImportWorkflow
         using CancellationTokenSource linkedCancellation =
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _hostLifetime);
         cancellationToken = linkedCancellation.Token;
+        if (OperatingSystem.IsMacOS())
+        {
+            Result<string> prepared =
+                await MacOSNativeFileAccessAdapter.PrepareImportAsync(request.PdfPath, cancellationToken);
+            if (prepared.IsFailure)
+            {
+                return new PdfImportResult(false, prepared.ErrorMessage, null, null, null, null);
+            }
+
+            request = request with { PdfPath = prepared.Value };
+        }
+
         if (!File.Exists(request.PdfPath))
         {
             return new PdfImportResult(false, "PDF file was not found at the specified path.", null, null, null, null);
@@ -279,6 +291,18 @@ public sealed class PdfImportWorkflow : IPdfImportWorkflow
         using CancellationTokenSource linkedCancellation =
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _hostLifetime);
         cancellationToken = linkedCancellation.Token;
+        if (OperatingSystem.IsMacOS())
+        {
+            Result<string> prepared =
+                await MacOSNativeFileAccessAdapter.PrepareImportAsync(request.PdfPath, cancellationToken);
+            if (prepared.IsFailure)
+            {
+                return new PdfAttachmentResult(false, prepared.ErrorMessage, null, null);
+            }
+
+            request = request with { PdfPath = prepared.Value };
+        }
+
         if (!File.Exists(request.PdfPath))
         {
             return new PdfAttachmentResult(false, "PDF file was not found at the specified path.", null, null);

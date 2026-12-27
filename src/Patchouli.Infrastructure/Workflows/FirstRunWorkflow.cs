@@ -116,6 +116,7 @@ public sealed class FirstRunWorkflow
 
             int importedCount = 0;
             int duplicateCount = 0;
+            int pendingCount = 0;
             int failedCount = 0;
             int booksWithPageFailures = 0;
             string? lastDocumentInstanceId = null;
@@ -139,6 +140,14 @@ public sealed class FirstRunWorkflow
                     locality = _pdfDiscoveryService.Assess(candidate.Path);
                     if (materialized.IsFailure)
                     {
+                        if (materialized.ErrorCode == FileLocalityCodes.ICloudDownloadPending)
+                        {
+                            pendingCount++;
+                            progress?.Invoke(index + 1, orderedCandidates.Count,
+                                $"云端文件仍在下载：{candidate.FileName}", candidate.Path);
+                            continue;
+                        }
+
                         failedCount++;
                         progress?.Invoke(index + 1, orderedCandidates.Count, $"云端文件下载失败：{candidate.FileName}",
                             materialized.ErrorMessage ?? locality.Reason);
@@ -212,7 +221,15 @@ public sealed class FirstRunWorkflow
                     FirstRunStep.Scan, "扫描到了 PDF 文件，但没有任何文件成功导入。", null,
                     libraryId, null, null, null, "没有任何 PDF 文件被成功导入。", false);
 
-            if (importedCount + duplicateCount > 0)
+            if (pendingCount > 0)
+            {
+                string pending = $"{pendingCount} 个云端文件仍在下载，请在下载完成后重新扫描。";
+                state = importedCount + duplicateCount == 0 && failedCount == 0
+                    ? state with { ProgressText = pending, LastError = null }
+                    : state with { ProgressText = state.ProgressText + pending };
+            }
+
+            if (importedCount + duplicateCount > 0 || (pendingCount > 0 && failedCount == 0))
             {
                 string completionDetail = scan.ScanStatus == FileSearchRootScanStatuses.Partial
                     ? $"Scan incomplete ({skippedPathCount} path(s) skipped); imported {importedCount} of " +
@@ -244,7 +261,8 @@ public sealed class FirstRunWorkflow
                 scan.Candidates.Count,
                 scan.Candidates.Count,
                 importedCount + duplicateCount > 0 ? "PDF 导入完成。" : "PDF 导入未完成。",
-                $"成功 {importedCount} 个，失败 {failedCount} 个。");
+                $"成功 {importedCount} 个，失败 {failedCount} 个。" +
+                (pendingCount > 0 ? $"仍在下载 {pendingCount} 个。" : ""));
 
             return new FirstRunImportResult(state, scan, importedCount, failedCount, duplicateCount);
         }

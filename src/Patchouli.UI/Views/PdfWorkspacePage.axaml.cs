@@ -103,7 +103,7 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
 
         _isChapterDragging = false;
         e.Handled = true;
-        bool asChild = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        bool asChild = e.KeyModifiers.HasCommandModifier();
         workspace.ChapterEditor.DropAsync(source.ChapterId, target.ChapterId, asChild)
             .Observe(nameof(PdfWorkspacePage), "chapter-drop");
     }
@@ -567,7 +567,7 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
     {
         if (DataContext is PdfWorkspaceViewModel pdf)
         {
-            pdf.OnPointerReleased(e.KeyModifiers.HasFlag(KeyModifiers.Control));
+            pdf.OnPointerReleased(e.KeyModifiers.HasCommandModifier());
             e.Pointer.Capture(null);
         }
     }
@@ -728,7 +728,7 @@ public sealed partial class PdfWorkspacePage : UserControl, IWorkspaceTabPage
         }
 
         PointerPointProperties properties = e.GetCurrentPoint(control).Properties;
-        bool additive = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        bool additive = e.KeyModifiers.HasCommandModifier();
         if (properties.IsRightButtonPressed)
         {
             if (!bbox.IsSelected)

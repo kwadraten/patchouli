@@ -199,6 +199,22 @@ public sealed class FirstRunViewModelTests
     }
 
     [Fact]
+    public async Task Pending_download_keeps_scan_open_without_reporting_a_failure()
+    {
+        RecordingHydrationAdapter adapter = new(null);
+        FileSearchRootAccess access = new(adapter, localityClassifier: _ =>
+            new FileLocalityAssessment(FileLocalityReadiness.CloudUnready, true));
+        await using ScanImportContext context = await ScanImportContext.CreateAsync(access);
+        TestFixtures.CopyRealThreePagePdfTo(context.ScanRoot, "b-cloud.pdf");
+
+        FirstRunImportResult result = await context.Workflow.ScanAndImportAsync(SelectedRoot(context.ScanRoot), null);
+
+        result.FailedCount.Should().Be(0);
+        result.State.LastError.Should().BeNull();
+        result.State.ProgressText.Should().Contain("仍在下载");
+    }
+
+    [Fact]
     public async Task ScanAndImport_imports_local_before_downloading_and_importing_cloud_placeholder()
     {
         bool cloudHydrated = false;
@@ -403,7 +419,7 @@ public sealed class FirstRunViewModelTests
         }
     }
 
-    private sealed class RecordingHydrationAdapter(Action hydrate) : INativeFileAccessAdapter
+    private sealed class RecordingHydrationAdapter(Action? hydrate) : INativeFileAccessAdapter
     {
         private readonly PortableNativeFileAccessAdapter _inner = new();
 
@@ -424,6 +440,12 @@ public sealed class FirstRunViewModelTests
             if (string.Equals(Path.GetFileName(path), "b-cloud.pdf", StringComparison.OrdinalIgnoreCase))
             {
                 MaterializedPaths.Add(path);
+                if (hydrate is null)
+                {
+                    return ValueTask.FromResult(new NativeFileMaterialization(false,
+                        FileLocalityCodes.ICloudDownloadPending, "Pending"));
+                }
+
                 hydrate();
             }
 

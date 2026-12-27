@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Patchouli.Reading;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Patchouli.UI.ViewModels;
@@ -65,7 +66,7 @@ public partial class ChapterEditorPanel : UserControl
         }
 
         _dropTarget = card;
-        bool inside = delta.X >= 20 || e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        bool inside = delta.X >= 20 || e.KeyModifiers.HasCommandModifier();
         card.Classes.Add(inside ? "inside" : e.GetPosition(card).Y > card.Bounds.Height / 2 ? "after" : "before");
         ScrollViewer? scroll = this.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
         if (scroll is not null)
@@ -97,7 +98,7 @@ public partial class ChapterEditorPanel : UserControl
             ReferenceEquals(owner, DataContext))
         {
             owner?.DropPreview(source, target, after,
-                delta.X >= 20 || e.KeyModifiers.HasFlag(KeyModifiers.Control), delta.X <= -20);
+                delta.X >= 20 || e.KeyModifiers.HasCommandModifier(), delta.X <= -20);
         }
 
         e.Handled = true;

@@ -1,5 +1,7 @@
 #import "patchouli_macos_fs.h"
 #import <Foundation/Foundation.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 static void copy_string(const char* source, char* destination, size_t destination_len)
 {
@@ -32,7 +34,10 @@ static void copy_error(NSError* error, char* err, size_t err_len)
 
 static int error_result_code(NSError* error)
 {
-    if (error != nil && (error.code == NSFileReadNoPermissionError || error.code == NSFileWriteNoPermissionError))
+    if (([error.domain isEqualToString:NSCocoaErrorDomain] &&
+         (error.code == NSFileReadNoPermissionError || error.code == NSFileWriteNoPermissionError)) ||
+        ([error.domain isEqualToString:NSPOSIXErrorDomain] &&
+         (error.code == EACCES || error.code == EPERM)))
     {
         return -2;
     }
@@ -104,113 +109,128 @@ int patchouli_resolve_path(const char* path, char* out, size_t out_len, char* er
     }
 }
 
-int patchouli_materialize_file(const char* path, char* out, size_t out_len, char* err, size_t err_len,
-    unsigned int timeout_ms)
+static int file_status(NSURL* url, char* err, size_t err_len)
 {
-    if (path == NULL || out == NULL || out_len == 0 || err == NULL || err_len == 0)
+    NSFileManager* manager = [NSFileManager defaultManager];
+    struct stat info;
+    BOOL exists = stat(url.fileSystemRepresentation, &info) == 0;
+    int failure = errno;
+    if (!exists && failure != ENOENT && failure != ENOTDIR)
     {
-        if (err != NULL && err_len > 0)
-        {
-            copy_string("Invalid arguments.", err, err_len);
-        }
+        copy_string(strerror(failure), err, err_len);
+        return failure == EACCES || failure == EPERM ? -2 : -1;
+    }
+    if (exists && !S_ISREG(info.st_mode))
+    {
+        copy_string("Expected a regular file.", err, err_len);
         return -1;
     }
 
+    NSError* error = nil;
+    NSNumber* ubiquitous = nil;
+    BOOL queried = [url getResourceValue:&ubiquitous forKey:NSURLIsUbiquitousItemKey error:&error];
+    if (!exists && !ubiquitous.boolValue)
+    {
+        if (error_result_code(error) == -2)
+        {
+            copy_error(error, err, err_len);
+            return -2;
+        }
+        NSString* marker = [NSString stringWithFormat:@".%@.icloud", url.lastPathComponent];
+        NSURL* placeholder = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:marker];
+        if ([manager fileExistsAtPath:placeholder.path] &&
+            ([manager isUbiquitousItemAtURL:placeholder] || [manager isUbiquitousItemAtURL:url]))
+        {
+            return 1;
+        }
+        copy_string("File not found.", err, err_len);
+        return -3;
+    }
+    if (!queried)
+    {
+        copy_error(error, err, err_len);
+        return error_result_code(error);
+    }
+    if (!ubiquitous.boolValue)
+    {
+        return 0;
+    }
+
+    NSString* status = nil;
+    if (![url getResourceValue:&status forKey:NSURLUbiquitousItemDownloadingStatusKey error:&error])
+    {
+        copy_error(error, err, err_len);
+        return error_result_code(error);
+    }
+    if (exists && ([status isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent] ||
+                   [status isEqualToString:NSURLUbiquitousItemDownloadingStatusDownloaded]))
+    {
+        return 2;
+    }
+    return 1;
+}
+
+int patchouli_file_status(const char* path, char* err, size_t err_len)
+{
     @autoreleasepool
     {
-        NSString* path_string = [NSString stringWithUTF8String:path];
-        if (path_string == nil)
+        NSString* name = path ? [NSString stringWithUTF8String:path] : nil;
+        if (!name.length || !err || !err_len)
         {
-            copy_string("Path is not valid UTF-8.", err, err_len);
+            return -1;
+        }
+        NSURL* url = [NSURL fileURLWithPath:name];
+        int status = file_status(url, err, err_len);
+        if (status == 1)
+        {
+            NSError* failure = nil;
+            if ([url getResourceValue:&failure forKey:NSURLUbiquitousItemDownloadingErrorKey error:NULL] && failure)
+            {
+                copy_error(failure, err, err_len);
+                return error_result_code(failure) == -2 ? -2 : -4;
+            }
+        }
+        return status;
+    }
+}
+
+int patchouli_materialize_file(const char* path, char* out, size_t out_len, char* err, size_t err_len,
+    unsigned int timeout_ms)
+{
+    @autoreleasepool
+    {
+        NSString* name = path ? [NSString stringWithUTF8String:path] : nil;
+        if (!name.length || !out || !out_len || !err || !err_len)
+        {
             return -1;
         }
 
-        NSURL* url = [NSURL fileURLWithPath:path_string];
-        NSError* error = nil;
-
-        // Check whether this is an iCloud Drive item.
-        NSNumber* is_ubiquitous = nil;
-        if (![url getResourceValue:&is_ubiquitous forKey:NSURLIsUbiquitousItemKey error:&error])
+        NSURL* url = [NSURL fileURLWithPath:name];
+        int status = file_status(url, err, err_len);
+        if (status == 1)
         {
-            if (error_result_code(error) == -2)
+            NSNumber* downloading = nil;
+            [url getResourceValue:&downloading forKey:NSURLUbiquitousItemIsDownloadingKey error:NULL];
+            NSError* error = nil;
+            if (!downloading.boolValue &&
+                ![[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:url error:&error])
             {
                 copy_error(error, err, err_len);
-                return -2;
+                return error_result_code(error) == -2 ? -2 : -4;
             }
 
-            // A non-ubiquitous path can still fail resource-value reads; keep going.
-            is_ubiquitous = @NO;
-        }
-
-        if (is_ubiquitous.boolValue)
-        {
-            NSString* downloading_status = nil;
-            if ([url getResourceValue:&downloading_status forKey:NSURLUbiquitousItemDownloadingStatusKey error:&error])
+            NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + timeout_ms / 1000.0;
+            while (status == 1 && NSProcessInfo.processInfo.systemUptime < deadline)
             {
-                if (![downloading_status isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent])
-                {
-                    if (![[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:url error:&error])
-                    {
-                        copy_error(error, err, err_len);
-                        return error_result_code(error) == -2 ? -2 : 1;
-                    }
-
-                    // If the caller provided a timeout, poll until the file becomes locally
-                    // available or the timeout expires. A timeout of 0 means "start the download
-                    // and return immediately" so the managed caller can poll with cancellation.
-                    if (timeout_ms > 0)
-                    {
-                        NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
-                        NSTimeInterval timeout_seconds = timeout_ms / 1000.0;
-                        while (([NSDate timeIntervalSinceReferenceDate] - start) < timeout_seconds)
-                        {
-                            NSString* current_status = nil;
-                            if ([url getResourceValue:&current_status
-                                               forKey:NSURLUbiquitousItemDownloadingStatusKey
-                                                error:nil])
-                            {
-                                if ([current_status isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent])
-                                {
-                                    break;
-                                }
-                            }
-
-                            // 50 ms polling interval.
-                            [NSThread sleepForTimeInterval:0.05];
-                        }
-
-                        NSString* final_status = nil;
-                        if (![url getResourceValue:&final_status
-                                            forKey:NSURLUbiquitousItemDownloadingStatusKey
-                                             error:nil] ||
-                            ![final_status isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent])
-                        {
-                            copy_string("iCloud file is not downloaded and could not be materialized.", err, err_len);
-                            return 1;
-                        }
-                    }
-                    else
-                    {
-                        copy_string("iCloud file is not downloaded and download was started.", err, err_len);
-                        return 1;
-                    }
-                }
-            }
-            else if (error != nil)
-            {
-                copy_error(error, err, err_len);
-                return error_result_code(error);
+                [NSThread sleepForTimeInterval:0.05];
+                status = patchouli_file_status(path, err, err_len);
             }
         }
-
-        const char* resolved_path = url.fileSystemRepresentation;
-        if (resolved_path == NULL)
+        if (status == 0 || status == 2)
         {
-            copy_string("Could not obtain filesystem representation.", err, err_len);
-            return -1;
+            copy_string(path, out, out_len);
+            return 0;
         }
-
-        copy_string(resolved_path, out, out_len);
-        return 0;
+        return status;
     }
 }

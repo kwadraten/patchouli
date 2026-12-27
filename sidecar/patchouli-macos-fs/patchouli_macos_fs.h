@@ -20,6 +20,9 @@ extern "C" {
  */
 int patchouli_resolve_path(const char* path, char* out, size_t out_len, char* err, size_t err_len);
 
+/* Non-downloading probe: 0 local, 1 pending, 2 downloaded, negative on failure. */
+int patchouli_file_status(const char* path, char* err, size_t err_len);
+
 /*
  * Ensures the file at `path` is available locally. If the file is an iCloud
  * Drive placeholder, this starts the download and waits up to `timeout_ms`
@@ -29,6 +32,8 @@ int patchouli_resolve_path(const char* path, char* out, size_t out_len, char* er
  *   0  - the file is available locally; `out` contains the path
  *   1  - the file is an iCloud placeholder that could not be materialized
  *        within the timeout (e.g. offline or user cancelled)
+ *   -4 - iCloud download failed
+ *   -3 - file not found
  *   -2 - access was denied by TCC or the filesystem ACL; `err` contains a reason
  *   -1 - failure; `err` contains a user-readable message
  *

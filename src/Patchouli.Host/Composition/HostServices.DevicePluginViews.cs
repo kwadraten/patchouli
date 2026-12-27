@@ -54,7 +54,10 @@ public sealed partial class HostServices
         Result<FileSearchRootRescanSummary> result)
     {
         return ProjectDeviceResult(result, static summary => new DeviceFileSearchRootRescanSummary(
-            summary.ImportedPdfCount, summary.SkippedKnownPdfCount, summary.FailedPdfCount));
+            summary.ImportedPdfCount, summary.SkippedKnownPdfCount, summary.FailedPdfCount)
+        {
+            PendingDownloadCount = summary.PendingDownloadCount
+        });
     }
 
     private static Result<TTarget> ProjectDeviceResult<TSource, TTarget>(Result<TSource> result,

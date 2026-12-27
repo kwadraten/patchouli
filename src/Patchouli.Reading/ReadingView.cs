@@ -625,7 +625,7 @@ public sealed class ReadingView : Control, ICustomHitTest
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key == Key.C && e.KeyModifiers.HasFlag(KeyModifiers.Control) && HasSelection)
+        if (e.Key == Key.C && e.KeyModifiers.HasCommandModifier() && HasSelection)
         {
             e.Handled = true;
             _ = CopySelectionAsync();

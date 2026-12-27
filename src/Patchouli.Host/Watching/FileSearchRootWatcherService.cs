@@ -32,7 +32,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
     private readonly WatchLoopSchedule _schedule;
 
     private readonly Dictionary<string, FileSystemWatcher> _fileSearchRootWatchers =
-        new(StringComparer.OrdinalIgnoreCase);
+        new(FileOperationCoordinator.PathComparer);
 
     private readonly object _fileSearchRootWatchSync = new();
 
@@ -123,7 +123,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
 
     /// <summary>
     /// Reconciles the watcher fleet with the given available roots: drops watchers for removed or
-    /// unavailable roots and creates recursive <c>*.pdf</c> watchers for new ones.
+    /// unavailable roots and creates recursive watchers for new ones.
     /// </summary>
     public void RefreshWatchers(IReadOnlyList<FileSearchRoot> roots)
     {
@@ -145,7 +145,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
         }
 
         HashSet<string> wanted = roots.Where(root => root.IsAvailable && Directory.Exists(root.RootPath))
-            .Select(root => Path.GetFullPath(root.RootPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(root => Path.GetFullPath(root.RootPath)).ToHashSet(FileOperationCoordinator.PathComparer);
         foreach (string path in _fileSearchRootWatchers.Keys.Where(path => !wanted.Contains(path)).ToArray())
         {
             _fileSearchRootWatchers[path].Dispose();
@@ -165,15 +165,13 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                 {
                     IncludeSubdirectories = true,
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite |
-                                   NotifyFilters.Size,
-                    Filter = "*.pdf",
-                    EnableRaisingEvents = true
+                                   NotifyFilters.Size | (OperatingSystem.IsMacOS() ? NotifyFilters.Attributes : 0),
+                    Filter = OperatingSystem.IsMacOS() ? "*" : "*.pdf"
                 };
                 FileSystemEventHandler changed = (_, e) =>
-                    NoteFileEvent($"{e.ChangeType}: {e.FullPath}", watcherGeneration, e.FullPath);
+                    NoteFileEvent(e, watcherGeneration);
                 RenamedEventHandler renamed = (_, e) =>
-                    NoteFileEvent($"Renamed: {e.OldFullPath} -> {e.FullPath}", watcherGeneration,
-                        e.OldFullPath, e.FullPath);
+                    NoteFileEvent(e, watcherGeneration);
                 ErrorEventHandler error = (_, e) =>
                     NoteWatcherError($"Error: {e.GetException()?.Message ?? "unknown"}", watcherGeneration);
                 watcher.Created += changed;
@@ -181,6 +179,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                 watcher.Deleted += changed;
                 watcher.Renamed += renamed;
                 watcher.Error += error;
+                watcher.EnableRaisingEvents = true;
                 _fileSearchRootWatchers[path] = watcher;
             }
             catch (Exception exception)
@@ -324,6 +323,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
             int scanned = 0;
             int imported = 0;
             int skipped = 0;
+            int pendingDownloads = 0;
             int failed = 0;
             int partialRoots = 0;
             int unavailableRoots = 0;
@@ -439,6 +439,16 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                         locality = _dependencies.AssessFileLocality(normalizedPath);
                         if (materialized.IsFailure)
                         {
+                            if (materialized.ErrorCode == FileLocalityCodes.ICloudDownloadPending)
+                            {
+                                pendingDownloads++;
+                                RequeueDirtyPath(normalizedPath);
+                                _rescanSignal.Writer.TryWrite(0);
+                                progress?.Invoke(processedRoots, roots.Value.Count,
+                                    $"云端文件仍在下载，稍后重试：{candidate.FileName}", normalizedPath);
+                                continue;
+                            }
+
                             failed++;
                             string error = materialized.ErrorMessage ?? locality.Reason ?? "云端文件下载未完成。";
                             progress?.Invoke(processedRoots, roots.Value.Count,
@@ -531,7 +541,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
             }
 
             FileSearchRootRescanSummary summary = new(scanned, imported, skipped, failed, partialRoots,
-                unavailableRoots, skippedDirectories, skippedFiles);
+                unavailableRoots, skippedDirectories, skippedFiles) { PendingDownloadCount = pendingDownloads };
             if (!summary.HasWarnings)
             {
                 lock (_fileSearchRootWatchSync)
@@ -550,7 +560,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
             progress?.Invoke(roots.Value.Count, roots.Value.Count, "文件重新扫描完成。", message);
             await LogOperationAsync("file-scan",
                 $"Rescan finished (trigger={trigger}): scanned={scanned}, imported={imported}, " +
-                $"known={skipped}, failed={failed}, partialRoots={partialRoots}, " +
+                $"known={skipped}, pending={pendingDownloads}, failed={failed}, partialRoots={partialRoots}, " +
                 $"unavailableRoots={unavailableRoots}.");
             if (operationId is not null)
             {
@@ -610,7 +620,9 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
         string completionMessage)
     {
         return
-            $"{completionMessage} 扫描 {summary.ScannedPdfCount} 个 PDF，新增 {summary.ImportedPdfCount} 个，已存在 {summary.SkippedKnownPdfCount} 个，失败 {summary.FailedPdfCount} 个；部分扫描 {summary.PartialRootCount} 个，不可用 {summary.UnavailableRootCount} 个，跳过目录 {summary.SkippedDirectoryCount} 个、文件 {summary.SkippedFileCount} 个。";
+            $"{completionMessage} 扫描 {summary.ScannedPdfCount} 个 PDF，新增 {summary.ImportedPdfCount} 个，已存在 {summary.SkippedKnownPdfCount} 个，" +
+            (summary.PendingDownloadCount > 0 ? $"仍在下载 {summary.PendingDownloadCount} 个，" : "") +
+            $"失败 {summary.FailedPdfCount} 个；部分扫描 {summary.PartialRootCount} 个，不可用 {summary.UnavailableRootCount} 个，跳过目录 {summary.SkippedDirectoryCount} 个、文件 {summary.SkippedFileCount} 个。";
     }
 
     /// <summary>
@@ -618,10 +630,21 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
     /// the event time and signal the watch loop. Nothing here cancels anything; a scan
     /// or import already running is never interrupted by later events.
     /// </summary>
-    private void NoteFileEvent(string changeDescription, long watcherGeneration, params string[] changedPaths)
+    private void NoteFileEvent(FileSystemEventArgs change, long watcherGeneration)
     {
         try
         {
+            string path = change.FullPath;
+            bool directory = change.ChangeType is WatcherChangeTypes.Created or WatcherChangeTypes.Renamed &&
+                             Directory.Exists(path);
+            string? oldPath = (change as RenamedEventArgs)?.OldFullPath;
+            string? pdf = FileLocalityClassifier.LogicalPdfPath(path);
+            string? oldPdf = oldPath is null ? null : FileLocalityClassifier.LogicalPdfPath(oldPath);
+            if (!directory && pdf is null && oldPdf is null)
+            {
+                return;
+            }
+
             lock (_fileSearchRootWatchSync)
             {
                 if (!_fileSearchRootWatchersActive || watcherGeneration != _fileSearchRootWatchGeneration)
@@ -629,20 +652,31 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                     return;
                 }
 
-                if (_changedPaths.Count == 0)
+                if (_changedPaths.Count == 0 && _fullRescanRequested == 0)
                 {
                     Volatile.Write(ref _burstStartTimestamp, _timeProvider.GetTimestamp());
                 }
 
-                foreach (string path in changedPaths)
+                if (directory)
                 {
-                    _changedPaths[path] = ++_fileChangeVersion;
+                    Interlocked.Exchange(ref _fullRescanRequested, 1);
+                }
+
+                if (oldPdf is not null)
+                {
+                    _changedPaths[oldPdf] = ++_fileChangeVersion;
+                }
+
+                if (!directory && pdf is not null)
+                {
+                    _changedPaths[pdf] = ++_fileChangeVersion;
                 }
             }
 
             Volatile.Write(ref _lastFileEventTimestamp, _timeProvider.GetTimestamp());
             _rescanSignal.Writer.TryWrite(0);
-            _ = LogOperationAsync(FileWatcherTrigger, $"Change detected: {changeDescription}; rescan scheduled.");
+            string description = oldPath is null ? $"{change.ChangeType}: {path}" : $"Renamed: {oldPath} -> {path}";
+            _ = LogOperationAsync(FileWatcherTrigger, $"Change detected: {description}; rescan scheduled.");
         }
         catch (Exception exception)
         {
@@ -774,6 +808,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
             return;
         }
 
+        fullRequested |= Interlocked.Exchange(ref _fullRescanRequested, 0) == 1;
         if (_schedule.SelectWorkAfterDebounce(fullRequested, reconciliationDue) == WatchLoopWork.FullRescan)
         {
             _lastFullRescanUtc = _timeProvider.GetUtcNow();
@@ -965,8 +1000,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
         CancellationToken stopToken)
     {
         string normalizedPath = Path.GetFullPath(path);
-        if (!string.Equals(Path.GetExtension(normalizedPath), ".pdf", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(normalizedPath))
+        if (!string.Equals(Path.GetExtension(normalizedPath), ".pdf", StringComparison.OrdinalIgnoreCase))
         {
             // Deleted, renamed away, or not a PDF (rename sources, ".importing" temps):
             // nothing to import here; full reconciliation owns database-side staleness.
@@ -977,12 +1011,9 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
         // Re-fingerprint this bounded dirty batch; only reconciliation scans may use the
         // unchanged-path shortcut. The import pipeline still deduplicates identical content.
         FileLocalityAssessment locality = _dependencies.AssessFileLocality(normalizedPath);
-        if (locality.Readiness != FileLocalityReadiness.CloudUnready && !CanOpenForRead(normalizedPath))
+        if (!File.Exists(normalizedPath) && !(OperatingSystem.IsMacOS() && locality.IsCloudPath))
         {
-            // Still being written by an external copy: defer quietly instead of
-            // importing a partial file or logging a spurious failure.
-            RequeueDirtyPath(normalizedPath);
-            return IncrementalImportOutcome.Deferred;
+            return IncrementalImportOutcome.Skipped;
         }
 
         IFileOperationLease? lease = _dependencies.FileOperations.TryClaim([normalizedPath]);
@@ -1002,6 +1033,12 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                     $"Hydrating cloud file (trigger={FileWatcherTrigger}): {normalizedPath}");
                 Result materialized =
                     await _dependencies.FileSearchRootAccess.EnsureAvailableAsync(normalizedPath, stopToken);
+                if (materialized.ErrorCode == FileLocalityCodes.ICloudDownloadPending)
+                {
+                    RequeueDirtyPath(normalizedPath);
+                    return IncrementalImportOutcome.Deferred;
+                }
+
                 locality = _dependencies.AssessFileLocality(normalizedPath);
                 if (materialized.IsFailure)
                 {
@@ -1010,6 +1047,12 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                         $"{materialized.ErrorMessage ?? locality.Reason ?? "云端文件下载未完成。"}");
                     return IncrementalImportOutcome.Failed;
                 }
+            }
+
+            if (!CanOpenForRead(normalizedPath))
+            {
+                RequeueDirtyPath(normalizedPath);
+                return IncrementalImportOutcome.Deferred;
             }
 
             await LogOperationAsync("file-scan",
