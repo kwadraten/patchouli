@@ -328,11 +328,32 @@ public sealed class BuiltInExtensionUpgradeTests
         }
     }
 
+    [Fact]
+    public async Task Ensure_upgrades_the_pre_Pim_translation_package()
+    {
+        string root = NewRuntimeDirectory();
+        try
+        {
+            await using TranslationExtensionCatalog catalog = new(root, LlmAppSettings.Default,
+                TestExtensionResources.Unavailable());
+            ExtensionPackageSnapshot previous = new(EngineId, Bundled.Sources.ToDictionary(pair => pair.Key,
+                pair => pair.Value.Replace("version=\"1.1.1\"", "version=\"1.1.0\"")));
+            previous.Fingerprint.Should().NotBe(Bundled.Fingerprint);
+            await catalog.Manager.SavePackageAsync(previous);
+            await catalog.EnsureExtensionAsync(EngineId);
+            catalog.Manager.List().Single().Fingerprint.Should().Be(Bundled.Fingerprint);
+        }
+        finally
+        {
+            TestTempFileCleanup.DeleteDirectoryForcingExtensionUnload(root);
+        }
+    }
+
     [Theory]
     [InlineData("1.10.0", false)]
-    [InlineData("1.1.0", false)]
-    [InlineData("1.1.0+alternate", false)]
-    [InlineData("1.1.0", true)]
+    [InlineData("1.1.1", false)]
+    [InlineData("1.1.1+alternate", false)]
+    [InlineData("1.1.1", true)]
     public async Task Newer_versions_and_equal_precedence_user_edits_are_retained(string version, bool alreadyActive)
     {
         string root = NewRuntimeDirectory();
@@ -343,7 +364,7 @@ public sealed class BuiltInExtensionUpgradeTests
                 TestExtensionResources.Unavailable(), logger);
             ExtensionPackageSnapshot installed = new(EngineId, Bundled.Sources.ToDictionary(pair => pair.Key,
                 pair => pair.Key == "main.fsx"
-                    ? pair.Value.Replace("version=\"1.1.0\"", $"version=\"{version}\"") + "\n// different content"
+                    ? pair.Value.Replace("version=\"1.1.1\"", $"version=\"{version}\"") + "\n// different content"
                     : pair.Value));
             await catalog.Manager.SavePackageAsync(installed, CancellationToken.None);
             if (alreadyActive)
@@ -404,7 +425,7 @@ public sealed class BuiltInExtensionUpgradeTests
 
     [Theory]
     [InlineData("1.0.0", false, false)]
-    [InlineData("1.1.0", true, true)]
+    [InlineData("1.1.1", true, true)]
     [InlineData("1.2.0", true, false)]
     public async Task Community_install_uses_shared_version_policy(string incomingVersion, bool succeeds,
         bool retainsEdits)
@@ -418,7 +439,7 @@ public sealed class BuiltInExtensionUpgradeTests
                 pair => pair.Key == "main.fsx" ? pair.Value + "\n// user edit" : pair.Value));
             await catalog.Manager.SavePackageAsync(installed);
             ExtensionPackageSnapshot incoming = new(EngineId, Bundled.Sources.ToDictionary(pair => pair.Key,
-                pair => pair.Value.Replace("version=\"1.1.0\"", $"version=\"{incomingVersion}\"")));
+                pair => pair.Value.Replace("version=\"1.1.1\"", $"version=\"{incomingVersion}\"")));
 
             ExtensionCheckResult result = await catalog.InstallAsync(incoming);
 
@@ -458,7 +479,7 @@ public sealed class BuiltInExtensionUpgradeTests
             await using TranslationExtensionCatalog catalog = new(root, LlmAppSettings.Default,
                 TestExtensionResources.Unavailable());
             ExtensionPackageSnapshot installed = new(EngineId, Bundled.Sources.ToDictionary(pair => pair.Key,
-                pair => pair.Value.Replace("version=\"1.1.0\"", "version=\"1.2.0\"")));
+                pair => pair.Value.Replace("version=\"1.1.1\"", "version=\"1.2.0\"")));
             (await catalog.ActivateAsync(installed)).Succeeded.Should().BeTrue();
             File.Exists(Path.Combine(root, "extensions", EngineId, "main.fsx")).Should().BeFalse();
 
