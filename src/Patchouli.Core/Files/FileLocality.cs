@@ -16,6 +16,7 @@ public static class FileLocalityReadiness
 public static class FileLocalityCodes
 {
     public const string CloudNotDownloaded = "cloud_not_downloaded";
+    public const string ICloudDownloadPending = "icloud_download_pending";
 }
 
 public sealed record FileLocalityAssessment(

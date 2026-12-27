@@ -260,9 +260,14 @@ public sealed partial class LibrarySettingsViewModel : SettingsSectionViewModelB
         if (result.IsSuccess)
         {
             await LoadFileSearchRootsAsync();
-            SetStatus(
-                UiText.Format("RescanCompleteAddedExistingFailed", result.Value.ImportedPdfCount,
-                    result.Value.SkippedKnownPdfCount, result.Value.FailedPdfCount));
+            string message = UiText.Format("RescanCompleteAddedExistingFailed", result.Value.ImportedPdfCount,
+                result.Value.SkippedKnownPdfCount, result.Value.FailedPdfCount);
+            if (result.Value.PendingDownloadCount > 0)
+            {
+                message += " " + UiText.Format("RescanPendingDownloads", result.Value.PendingDownloadCount);
+            }
+
+            SetStatus(message);
         }
     }
 

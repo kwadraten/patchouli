@@ -16,22 +16,18 @@ namespace Patchouli.Infrastructure.Import;
 /// </summary>
 public sealed class FileOperationCoordinator : IFileOperationCoordinator
 {
+    public static StringComparer PathComparer { get; } = OperatingSystem.IsMacOS()
+        ? new MacPathComparer()
+        : OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
     /// <summary>
     /// Process-wide fallback for constructions that were not given an explicit instance.
     /// Coordination only works when every importer shares one registry, so the fallback
     /// is a shared instance rather than a silent no-op.
     /// </summary>
     public static FileOperationCoordinator Shared { get; } = new();
-
-    /// <summary>
-    /// The single source of truth for path-case semantics: paths compare
-    /// case-insensitively only on Windows. Anything that keys state by path — claim
-    /// slots, watcher dirty sets, committed-location lookups — must use this comparer
-    /// (or its SQL equivalent) so two components never disagree about whether two paths
-    /// name the same file.
-    /// </summary>
-    public static StringComparer PathComparer =>
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     private readonly object _sync = new();
     private readonly Dictionary<string, ClaimSlot> _slots = new(PathComparer);

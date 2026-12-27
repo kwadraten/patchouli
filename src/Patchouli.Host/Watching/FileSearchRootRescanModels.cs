@@ -12,6 +12,8 @@ public sealed record FileSearchRootRescanSummary(
     int SkippedDirectoryCount = 0,
     int SkippedFileCount = 0)
 {
+    public int PendingDownloadCount { get; init; }
+
     public bool HasWarnings => FailedPdfCount > 0 || PartialRootCount > 0 || UnavailableRootCount > 0 ||
                                SkippedDirectoryCount > 0 || SkippedFileCount > 0;
 }

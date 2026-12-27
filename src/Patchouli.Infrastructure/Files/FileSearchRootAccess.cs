@@ -1,6 +1,7 @@
 using Patchouli.Core.Files;
 using Patchouli.Core.Import;
 using Patchouli.Core.Results;
+using Patchouli.Infrastructure.Import;
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -191,9 +192,25 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
         IEnumerable<string>? exclusionPatterns = null,
         Func<string, FileLocalityAssessment>? localityClassifier = null)
     {
-        _native = native ?? new PortableNativeFileAccessAdapter();
+        _native = native ?? (OperatingSystem.IsMacOS()
+            ? new MacOSNativeFileAccessAdapter()
+            : new PortableNativeFileAccessAdapter());
         _assess = localityClassifier ?? FileLocalityClassifier.Assess;
         _exclusions = CompileExclusions(exclusionPatterns ?? Array.Empty<string>());
+    }
+
+    public bool IsExcluded(string relativePath)
+    {
+        for (string? entry = relativePath; !string.IsNullOrEmpty(entry); entry = Path.GetDirectoryName(entry))
+        {
+            string candidate = entry.Replace(Path.DirectorySeparatorChar, '/');
+            if (_exclusions.Any(rule => rule.Regex.IsMatch(candidate)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public void UpdateExclusionPatterns(IEnumerable<string> exclusionPatterns)
@@ -315,7 +332,8 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
         List<FileSearchRootIssue> skippedFiles = traversal.SkippedFiles.ToList();
 
         foreach (string path in traversal.Files.Where(path =>
-                     string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)))
+                         string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase))
+                     .Distinct(FileOperationCoordinator.PathComparer))
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -326,6 +344,14 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
             try
             {
                 FileLocalityAssessment locality = _assess(path);
+                if (OperatingSystem.IsMacOS() && !locality.IsCloudPath &&
+                    locality.Readiness == FileLocalityReadiness.CloudUnready)
+                {
+                    skippedFiles.Add(new FileSearchRootIssue(path, locality.ReasonCode ?? "io_error",
+                        locality.Reason ?? "Unable to determine file status."));
+                    continue;
+                }
+
                 if (locality.Readiness == FileLocalityReadiness.CloudUnready)
                 {
                     // Preserve placeholders in the queue without opening or hashing them.
@@ -406,8 +432,7 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
         List<FileSearchRootIssue> skippedFiles = new();
         List<FileSearchRootExcludedEntry> excludedEntries = new();
         Stack<string> pending = new();
-        HashSet<string> visited =
-            new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        HashSet<string> visited = new(FileOperationCoordinator.PathComparer);
         pending.Push(root.ResolvedPath);
         bool started = false;
 
@@ -500,7 +525,13 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
                     }
                     else
                     {
-                        string relativePath = Path.GetRelativePath(root.ResolvedPath, entry)
+                        string file = FileLocalityClassifier.LogicalPdfPath(entry) ?? entry;
+                        if (file != entry && !_assess(file).IsCloudPath)
+                        {
+                            file = entry;
+                        }
+
+                        string relativePath = Path.GetRelativePath(root.ResolvedPath, file)
                             .Replace(Path.DirectorySeparatorChar, '/');
                         (string Pattern, Regex Regex) exclusion = _exclusions.FirstOrDefault(rule =>
                             rule.Regex.IsMatch(relativePath));
@@ -511,7 +542,7 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
                         }
                         else
                         {
-                            files.Add(entry);
+                            files.Add(file);
                         }
                     }
                 }

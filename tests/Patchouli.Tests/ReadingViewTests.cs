@@ -20,6 +20,14 @@ namespace Patchouli.Tests;
 [Collection("Avalonia")]
 public sealed class ReadingViewTests
 {
+    [Fact]
+    public void Command_modifier_accepts_meta_on_mac_and_control_everywhere()
+    {
+        KeyModifiers.Meta.HasCommandModifier().Should().Be(OperatingSystem.IsMacOS());
+        KeyModifiers.Control.HasCommandModifier().Should().BeTrue();
+        KeyModifiers.Shift.HasCommandModifier().Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("current-page")]
     [InlineData("page:2")]

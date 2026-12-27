@@ -1,3 +1,7 @@
+using Patchouli.Core.Files;
+using Patchouli.Core.Import;
+using Patchouli.Core.Results;
+
 namespace Patchouli.Infrastructure.Files;
 
 /// <summary>
@@ -7,6 +11,7 @@ namespace Patchouli.Infrastructure.Files;
 public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
 {
     private const int DefaultNativeCallTimeoutMs = 3000;
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(10);
     private readonly IMacOSFileSystemInterop _interop;
     private readonly TimeSpan _nativeCallTimeout;
 
@@ -19,6 +24,73 @@ public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
     {
         _interop = interop;
         _nativeCallTimeout = nativeCallTimeout;
+    }
+
+    internal static async Task<Result<string>> PrepareImportAsync(string path, CancellationToken cancellationToken,
+        FileImportRequest? request = null)
+    {
+        string logical = FileLocalityClassifier.LogicalPdfPath(path) ?? path;
+        if (logical != path && File.Exists(logical))
+        {
+            if (File.Exists(path) || !FileLocalityClassifier.Assess(logical).IsCloudPath)
+            {
+                return Result<string>.Failure(FileImportErrorCodes.PathNotFound,
+                    $"No matching iCloud placeholder. Retry with '{Path.GetFileName(logical)}'.");
+            }
+        }
+
+        if (request?.AuthorizeKindAsync is not null)
+        {
+            FileLocalityAssessment locality = FileLocalityClassifier.Assess(logical);
+            if (locality.Readiness != FileLocalityReadiness.CloudUnready)
+            {
+                return Result<string>.Success(logical);
+            }
+
+            if (!locality.IsCloudPath)
+            {
+                return Result<string>.Failure(File.Exists(logical)
+                    ? FileImportErrorCodes.UnreadableFile
+                    : FileImportErrorCodes.PathNotFound, "The local file is unavailable.");
+            }
+
+            Result permission = await AuthorizeDownloadAsync(logical, request.Kind, request.AuthorizeKindAsync);
+            if (permission.IsFailure)
+            {
+                return Result<string>.Failure(permission.ErrorCode!, permission.ErrorMessage!);
+            }
+        }
+
+        NativeFileMaterialization result = await new MacOSNativeFileAccessAdapter()
+            .MaterializeFileAsync(logical, cancellationToken);
+        return result.IsAvailable
+            ? Result<string>.Success(logical)
+            : Result<string>.Failure(result.FailureCode == "not_found"
+                ? FileImportErrorCodes.PathNotFound
+                : result.FailureCode!, result.FailureReason!);
+    }
+
+    internal static async Task<Result> AuthorizeDownloadAsync(string path, string? kind,
+        Func<LocalImportKind, Task<Result>> authorize)
+    {
+        if (!FileContentSniffer.TryParseKind(kind, out LocalImportKind requested))
+        {
+            return Result.Failure(AppErrorCodes.InvalidArgument, "kind must be \"pdf\" or \"csl\".");
+        }
+
+        LocalImportKind inferred = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".pdf" => LocalImportKind.Pdf,
+            ".csl" => LocalImportKind.Csl,
+            _ => LocalImportKind.Unknown
+        };
+        if (inferred != LocalImportKind.Unknown && (requested == LocalImportKind.Unknown || requested == inferred))
+        {
+            return await authorize(inferred);
+        }
+
+        Result pdf = await authorize(LocalImportKind.Pdf);
+        return pdf.IsFailure ? pdf : await authorize(LocalImportKind.Csl);
     }
 
     public async ValueTask<NativeDirectoryResolution> ResolveDirectoryAsync(string path,
@@ -54,23 +126,34 @@ public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
         {
             MacOSNativeCallResult result = await RunNativeCall(() => _interop.MaterializeFile(path),
                 cancellationToken);
-            if (result.Code == 0)
+            if (result.Code == 1)
             {
-                return new NativeFileMaterialization(true);
+                using CancellationTokenSource timeout =
+                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(DownloadTimeout);
+                try
+                {
+                    do
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(250), timeout.Token);
+                        result = await RunNativeCall(() => _interop.FileStatus(path), timeout.Token);
+                    } while (result.Code == 1);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return new NativeFileMaterialization(false, FileLocalityCodes.ICloudDownloadPending,
+                        $"iCloud download is still pending: {path}");
+                }
             }
 
-            if (result.Code < 0)
+            return result.Code switch
             {
-                return new NativeFileMaterialization(false, result.Code == -2 ? "access_denied" : "io_error",
-                    result.Error);
-            }
-
-            // Code 1 means the file is an iCloud placeholder and the download was started.
-            // Skip the file instead of polling: the file-search-root watcher triggers a rescan
-            // once the download lands on disk, which picks the file up.
-            return new NativeFileMaterialization(false, "icloud_not_downloaded",
-                "iCloud file is not downloaded; the download was started and the file will be " +
-                "picked up by the next rescan.");
+                0 or 2 => new NativeFileMaterialization(true),
+                -2 => new NativeFileMaterialization(false, "access_denied", result.Error),
+                -3 => new NativeFileMaterialization(false, "not_found", result.Error),
+                -4 => new NativeFileMaterialization(false, "icloud_not_downloaded", result.Error),
+                _ => new NativeFileMaterialization(false, "io_error", result.Error)
+            };
         }
         catch (TimeoutException)
         {

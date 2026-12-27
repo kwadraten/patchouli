@@ -37,7 +37,10 @@ public interface IDevicePluginViews
 public sealed record DeviceFileSearchRootRescanSummary(
     int ImportedPdfCount,
     int SkippedKnownPdfCount,
-    int FailedPdfCount);
+    int FailedPdfCount)
+{
+    public int PendingDownloadCount { get; init; }
+}
 
 /// <summary>File search root settings scoped to the library that supplied them.</summary>
 public interface IDeviceLibrarySearchRoots

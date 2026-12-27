@@ -9,6 +9,8 @@ internal interface IMacOSFileSystemInterop
     MacOSNativeCallResult ResolvePath(string path);
 
     MacOSNativeCallResult MaterializeFile(string path);
+
+    MacOSNativeCallResult FileStatus(string path);
 }
 
 internal sealed record MacOSNativeCallResult(int Code, string? Path, string Error);
@@ -29,6 +31,11 @@ internal sealed partial class PInvokeMacOSFileSystemInterop : IMacOSFileSystemIn
     {
         return InvokeWithBuffers((outBuf, errBuf) => patchouli_materialize_file(path, outBuf,
             (nuint)PathBufferSize, errBuf, (nuint)ErrorBufferSize, 0));
+    }
+
+    public MacOSNativeCallResult FileStatus(string path)
+    {
+        return InvokeWithBuffers((_, errBuf) => patchouli_file_status(path, errBuf, ErrorBufferSize));
     }
 
     private static MacOSNativeCallResult InvokeWithBuffers(Func<IntPtr, IntPtr, int> invoke)
@@ -76,6 +83,9 @@ internal sealed partial class PInvokeMacOSFileSystemInterop : IMacOSFileSystemIn
         Marshal.Copy(pointer, bytes, 0, length);
         return Encoding.UTF8.GetString(bytes);
     }
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int patchouli_file_status(string path, IntPtr errBuffer, nuint errLen);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

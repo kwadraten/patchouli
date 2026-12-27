@@ -2135,6 +2135,7 @@ MCP settings, tokens and permissions stay unchanged. Restart active sessions man
   <data name="ExtensionRepairPrompt" xml:space="preserve"><value>Required files for extension “{0}” are missing or invalid. Download them again to run tasks.</value></data>
   <data name="PluginRepairPrompt" xml:space="preserve"><value>Required files for plugin “{0}” are missing or invalid. Download them again to continue.</value></data>
   <data name="Rescan" xml:space="preserve"><value>Rescan</value></data>
+  <data name="RescanPendingDownloads" xml:space="preserve"><value>Downloads still in progress: {0}. Patchouli will retry automatically.</value></data>
   <data name="RescanCompleteAddedExistingFailed" xml:space="preserve"><value>Rescan complete. Added: {0}, existing: {1}, failed: {2}.</value></data>
   <data name="RescanFiles" xml:space="preserve"><value>Rescan files</value></data>
   <data name="RescanNow" xml:space="preserve"><value>Rescan now</value></data>

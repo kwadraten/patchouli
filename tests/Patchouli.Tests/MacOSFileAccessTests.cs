@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
+using Patchouli.Core.Import;
 using Patchouli.Core.Results;
 using Patchouli.Infrastructure.Files;
 
@@ -8,6 +9,34 @@ namespace Patchouli.Tests;
 
 public sealed class MacOSFileAccessTests
 {
+    [Theory]
+    [InlineData("paper", "pdf", false)]
+    [InlineData("paper.txt", "pdf", false)]
+    [InlineData("paper", null, false)]
+    [InlineData("paper.csl", "pdf", false)]
+    [InlineData("paper.pdf", null, true)]
+    public async Task Download_checks_permissions_before_content_sniffing(string path, string? kind, bool allowed)
+    {
+        Result result = await MacOSNativeFileAccessAdapter.AuthorizeDownloadAsync(path, kind,
+            requested => Task.FromResult(requested == LocalImportKind.Pdf
+                ? Result.Success()
+                : Result.Failure("denied", "CSL denied")));
+        result.IsSuccess.Should().Be(allowed);
+    }
+
+    [Fact]
+    public async Task Extensionless_download_with_explicit_kind_requires_both_permissions()
+    {
+        List<LocalImportKind> checks = [];
+        Result result = await MacOSNativeFileAccessAdapter.AuthorizeDownloadAsync("paper", "pdf", requested =>
+        {
+            checks.Add(requested);
+            return Task.FromResult(Result.Success());
+        });
+        result.IsSuccess.Should().BeTrue();
+        checks.Should().Equal(LocalImportKind.Pdf, LocalImportKind.Csl);
+    }
+
     [Fact]
     public void FileSearchRootAuthorizationKinds_contains_tcc_picker()
     {
@@ -115,17 +144,51 @@ public sealed class MacOSFileAccessTests
     }
 
     [Fact]
-    public async Task MacOSNativeFileAccessAdapter_skips_icloud_placeholder_immediately()
+    public async Task Pending_download_polls_without_starting_again()
     {
-        TestMacOSInterop interop = new(new MacOSNativeCallResult(1, null, "Download started."));
+        TestMacOSInterop interop = new(new MacOSNativeCallResult(1, null, ""), new MacOSNativeCallResult(2, null, ""));
         MacOSNativeFileAccessAdapter adapter = new(interop, TimeSpan.FromSeconds(1));
 
         NativeFileMaterialization materialization =
             await adapter.MaterializeFileAsync("/Users/test/iCloud.pdf", default);
 
-        materialization.IsAvailable.Should().BeFalse();
-        materialization.FailureCode.Should().Be("icloud_not_downloaded");
+        materialization.IsAvailable.Should().BeTrue();
         interop.MaterializeCallCount.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(-4, "icloud_not_downloaded")]
+    [InlineData(-3, "not_found")]
+    [InlineData(-2, "access_denied")]
+    [InlineData(-1, "io_error")]
+    public async Task Materialization_preserves_native_failure(int code, string expected)
+    {
+        TestMacOSInterop interop = new(new MacOSNativeCallResult(code, null, "failure"));
+        NativeFileMaterialization result = await new MacOSNativeFileAccessAdapter(interop, TimeSpan.FromSeconds(1))
+            .MaterializeFileAsync("paper.pdf", default);
+        result.FailureCode.Should().Be(expected);
+        result.FailureReason.Should().Be("failure");
+    }
+
+    [Fact]
+    public async Task Pending_download_reports_failure_during_poll()
+    {
+        TestMacOSInterop interop = new(new MacOSNativeCallResult(1, null, ""),
+            new MacOSNativeCallResult(-4, null, "Offline"));
+        MacOSNativeFileAccessAdapter adapter = new(interop, TimeSpan.FromSeconds(1));
+        NativeFileMaterialization result = await adapter.MaterializeFileAsync("paper.pdf", default);
+        result.IsAvailable.Should().BeFalse();
+        result.FailureReason.Should().Be("Offline");
+        interop.MaterializeCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void Only_mac_legacy_pdf_markers_map_to_logical_paths()
+    {
+        FileLocalityClassifier.LogicalPdfPath(".Paper.PDF.icloud").Should()
+            .Be(OperatingSystem.IsMacOS() ? "Paper.PDF" : null);
+        FileLocalityClassifier.LogicalPdfPath("Paper.pdf.icloud").Should().BeNull();
+        FileLocalityClassifier.LogicalPdfPath(".Paper.txt.icloud").Should().BeNull();
     }
 
     [Fact]
@@ -211,6 +274,11 @@ public sealed class MacOSFileAccessTests
         public MacOSNativeCallResult MaterializeFile(string path)
         {
             MaterializeCallCount++;
+            return FileStatus(path);
+        }
+
+        public MacOSNativeCallResult FileStatus(string path)
+        {
             if (MaterializeHandler is not null)
             {
                 return MaterializeHandler(path);

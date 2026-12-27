@@ -90,6 +90,15 @@ public sealed class FileLocalityClassifierTests
     }
 
     [Fact]
+    public void Incremental_exclusions_apply_to_ancestor_directories_and_file_names()
+    {
+        FileSearchRootAccess access = new(exclusionPatterns: ["^private$", @"\.draft\.pdf$"]);
+        access.IsExcluded(Path.Combine("private", "nested", "paper.pdf")).Should().BeTrue();
+        access.IsExcluded(Path.Combine("public", "paper.draft.pdf")).Should().BeTrue();
+        access.IsExcluded(Path.Combine("public", "paper.pdf")).Should().BeFalse();
+    }
+
+    [Fact]
     public void Assess_does_not_use_path_names_to_decide_cloud()
     {
         // Ordinary local content under a folder named like a sync product stays local_ready.

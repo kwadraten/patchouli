@@ -21,6 +21,32 @@ public sealed class FileOperationCoordinatorIssue30Tests
     }
 
     [Fact]
+    public async Task Mac_claims_follow_volume_case_rules_and_canonical_unicode_equivalence()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string path = PathFor("café/Résumé.pdf");
+        string directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(path, "sample");
+            FileOperationCoordinator coordinator = new();
+            await using IFileOperationLease lease = await coordinator.ClaimAsync([path]);
+            coordinator.TryClaim([path.Normalize(System.Text.NormalizationForm.FormD)]).Should().BeNull();
+            string variant = Path.Combine(directory, "RÉSUMÉ.PDF");
+            coordinator.IsClaimed(variant).Should().Be(File.Exists(variant));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(directory)!, true);
+        }
+    }
+
+    [Fact]
     public async Task TryClaim_fails_while_another_lease_holds_the_path_and_succeeds_after_release()
     {
         FileOperationCoordinator coordinator = new();

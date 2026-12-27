@@ -6,6 +6,7 @@ using Patchouli.Core.Import;
 using Patchouli.Core.Results;
 using Patchouli.Core.Settings;
 using Patchouli.Core.Time;
+using Patchouli.Infrastructure.Files;
 
 namespace Patchouli.Infrastructure.Import;
 
@@ -246,13 +247,25 @@ public sealed class FileImportService : IFileImportService
                 "The local path is not a valid file path.");
         }
 
-        string fileName = Path.GetFileName(fullPath);
         if (Directory.Exists(fullPath))
         {
             return Result<ValidatedImportFile>.Failure(FileImportErrorCodes.NotRegularFile,
                 "Directories cannot be imported; pass a single file path.");
         }
 
+        if (OperatingSystem.IsMacOS())
+        {
+            Result<string> prepared =
+                await MacOSNativeFileAccessAdapter.PrepareImportAsync(fullPath, cancellationToken, request);
+            if (prepared.IsFailure)
+            {
+                return Result<ValidatedImportFile>.Failure(prepared.ErrorCode!, prepared.ErrorMessage!);
+            }
+
+            fullPath = prepared.Value;
+        }
+
+        string fileName = Path.GetFileName(fullPath);
         if (!File.Exists(fullPath))
         {
             return Result<ValidatedImportFile>.Failure(FileImportErrorCodes.PathNotFound,
@@ -949,9 +962,7 @@ public sealed class FileImportService : IFileImportService
 
     private static bool PathsEqual(string left, string right)
     {
-        return OperatingSystem.IsWindows()
-            ? string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
-            : string.Equals(left, right, StringComparison.Ordinal);
+        return FileOperationCoordinator.PathComparer.Equals(left, right);
     }
 
     private async Task RecordRecoveryAsync(
