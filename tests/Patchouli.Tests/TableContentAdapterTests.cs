@@ -6,6 +6,22 @@ namespace Patchouli.Tests;
 
 public sealed class TableContentAdapterTests
 {
+    [Fact]
+    public void Legacy_archive_images_become_inert_placeholders_only_in_the_projection()
+    {
+        string image = $"<img src=\"images/{new string('a', 64)}.jpg\"/>";
+        string original = $"<table><tr><td>{image}</td></tr></table>";
+        TableBoxPayload legacy = new("[Table]", original);
+        TableContentAdapter.TryGetHtml(legacy, out string html).Should().BeTrue();
+        html.Should().Be("<table><tr><td>[Image]</td></tr></table>");
+        legacy.Html.Should().Be(original);
+        TableContentAdapter.ValidateHtml(original).IsFailure.Should().BeTrue();
+        TableContentAdapter.TryGetHtml(legacy with { Html = original.Replace("images/", "https://example.org/") },
+            out _).Should().BeFalse();
+        TableContentAdapter.TryGetHtml(legacy with { Html = original.Replace("/>", " onerror=\"alert(1)\"/>") },
+            out _).Should().BeFalse();
+    }
+
     private const string SourceHtml = """
                                       <table><thead><tr><th rowspan="2"><strong>Metric</strong></th><th colspan="2">Value</th></tr><tr><th>2024</th><th>2025</th></tr></thead><tbody><tr><td><em>Revenue</em></td><td><eq>LaTex</eq></td><td>10</td></tr></tbody></table>
                                       """;

@@ -45,7 +45,7 @@ public sealed class SearchIndexRebuilder : ISearchIndexRebuilder
             await SearchFtsCacheWriter.DeleteForDocumentInstancesAsync(
                 connection, tx, [documentInstanceId.ToString()], cancellationToken);
             IEnumerable<SearchFtsUnitRow> units = await connection.QueryAsync<SearchFtsUnitRow>(
-                "select unit_id as UnitId, document_instance_id as DocumentInstanceId, page_id as PageId, resolved_text as ResolvedText from search_units where document_instance_id = @Id and status = @Status and length(trim(resolved_text)) > 0;",
+                "select unit_id as UnitId, document_instance_id as DocumentInstanceId, page_id as PageId, resolved_text as ResolvedText, reading_text as ReadingText from search_units where document_instance_id = @Id and status = @Status and (reading_text is not null or length(trim(resolved_text)) > 0);",
                 new { Id = documentInstanceId.ToString(), Status = SearchUnitStatus.Current },
                 tx);
             foreach (SearchFtsUnitRow[] chunk in units.Chunk(500))

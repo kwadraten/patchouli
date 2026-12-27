@@ -1277,6 +1277,13 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
                         "Splitting PIM content requires structured fragments.");
                 }
 
+                if (!PimCodec.PreservesOpaqueFragments([original.Payload],
+                        [command.FirstPayload, command.SecondPayload]))
+                {
+                    return Mutation<IReadOnlyList<DocumentBox>>.Failure(
+                        "Splitting must preserve read-only PIM fragments.");
+                }
+
                 DocumentBox first = original with
                 {
                     BoxId = DocumentBoxId.New(),
@@ -1342,6 +1349,11 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
                 if (selected.Any(box => box.Payload is PimPayload) && command.Payload is not PimPayload)
                 {
                     return Mutation<DocumentBox>.Failure("Merging PIM content requires a structured payload.");
+                }
+
+                if (!PimCodec.PreservesOpaqueFragments(selected.Select(box => box.Payload), [command.Payload]))
+                {
+                    return Mutation<DocumentBox>.Failure("Merging must preserve read-only PIM fragments.");
                 }
 
                 if (selected.Any(box => box.ParentBoxId != first.ParentBoxId || box.BoxType != first.BoxType ||
@@ -1864,10 +1876,16 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
             }
 
             DocumentBox original = boxes[index];
+            if (!PimCodec.CanReplace(original.Payload, candidate.Payload))
+            {
+                return Mutation<DocumentBox>.Failure(
+                    "Local OCR must preserve the PIM format, read-only fragments and list identities.");
+            }
+
             DocumentBox updated = original with
             {
                 BoxType = candidate.BoxType,
-                Payload = candidate.Payload,
+                Payload = candidate.Payload with { Annotations = original.Payload?.Annotations },
                 HeadingLevel = candidate.HeadingLevel,
                 CodeLanguage = candidate.BoxType is DocumentBoxType.Code or DocumentBoxType.Algorithm
                     ? original.CodeLanguage

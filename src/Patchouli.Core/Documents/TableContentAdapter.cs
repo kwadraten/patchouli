@@ -83,6 +83,15 @@ public static class TableContentAdapter
             : legacy && string.Equals(payload.Markdown.Trim(), "[Table]", StringComparison.OrdinalIgnoreCase)
                 ? payload.Html
                 : null;
+        // Historical MinerU placeholders can refer to an image in the original OCR archive.
+        // Never expose a resource URL to the renderer or change the stored diagnostic HTML.
+        if (legacy && candidate is { Length: <= MaximumHtmlLength } &&
+            candidate.Contains("<img", StringComparison.Ordinal))
+        {
+            candidate = Regex.Replace(candidate, """<img src="images/[0-9a-f]{64}\.jpg"\s*/>""", "[Image]",
+                RegexOptions.CultureInvariant);
+        }
+
         if (string.IsNullOrWhiteSpace(candidate) || ValidateHtml(candidate).IsFailure)
         {
             return false;

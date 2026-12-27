@@ -271,7 +271,8 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
 
             inserts.Add(new UnitInsertRow(
                 unitId, unit.DocumentInstanceId, unit.PageId, unit.BoxId, unit.TreeRevisionId,
-                unit.ResolvedText, unit.BBoxJson, unit.BoxType, unit.Ordinal, SearchUnitStatus.Current,
+                unit.ResolvedText, unit.ReadingText, unit.BBoxJson, unit.BoxType, unit.Ordinal,
+                SearchUnitStatus.Current,
                 predecessor?.UnitId, now, now));
             if (predecessor is not null)
             {
@@ -349,7 +350,8 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
             }
 
             string text = DocumentBoxProjection.PlainText(box, _markdown);
-            if (string.IsNullOrWhiteSpace(text))
+            string? reading = box.Payload is PimPayload pim ? PimContent.ReadingText(pim).Trim() : null;
+            if (string.IsNullOrWhiteSpace(text) && string.IsNullOrEmpty(reading))
             {
                 continue;
             }
@@ -360,6 +362,7 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
                 box.BoxId.ToString(),
                 revisionId.ToString(),
                 StorageText.NormalizeInvalidCodePoints(text.Trim())!,
+                string.IsNullOrEmpty(reading) ? null : reading,
                 JsonSerializer.Serialize(new BBoxJson(box.BBox.X, box.BBox.Y, box.BBox.Width, box.BBox.Height)),
                 box.BoxType,
                 ordinal++);
@@ -386,8 +389,18 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
                 .Append("PageId,@p").Append(i).Append("BoxId,@p").Append(i).Append("RevId,@p").Append(i)
                 .Append("Text,@p").Append(i).Append("BBox,@p").Append(i).Append("BoxType,@p").Append(i)
                 .Append("Ordinal,@p").Append(i).Append("Status,@p").Append(i).Append("Supersedes,@p").Append(i)
-                .Append("Created,@p").Append(i).Append("Updated)");
+                .Append("Created,@p").Append(i).Append("Updated,");
             string prefix = "p" + i;
+            if (unit.ReadingText is null)
+            {
+                values.Append("null)");
+            }
+            else
+            {
+                values.Append('@').Append(prefix).Append("Reading)");
+                parameters[prefix + "Reading"] = unit.ReadingText;
+            }
+
             parameters[prefix + "UnitId"] = unit.UnitId;
             parameters[prefix + "DocId"] = unit.DocumentInstanceId;
             parameters[prefix + "PageId"] = unit.PageId;
@@ -406,10 +419,10 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
         await connection.ExecuteAsync(
             "insert into search_units (" +
             "unit_id, document_instance_id, page_id, box_id, tree_revision_id, resolved_text, bbox_json, " +
-            "box_type, ordinal, status, supersedes_unit_id, created_at, updated_at) values " +
+            "box_type, ordinal, status, supersedes_unit_id, created_at, updated_at, reading_text) values " +
             values +
             " on conflict(tree_revision_id, box_id) do update set " +
-            "resolved_text = excluded.resolved_text, bbox_json = excluded.bbox_json, " +
+            "resolved_text = excluded.resolved_text, reading_text = excluded.reading_text, bbox_json = excluded.bbox_json, " +
             "box_type = excluded.box_type, ordinal = excluded.ordinal, " +
             "status = excluded.status, updated_at = excluded.updated_at;",
             parameters,
@@ -529,6 +542,7 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
         string BoxId,
         string TreeRevisionId,
         string ResolvedText,
+        string? ReadingText,
         string BBoxJson,
         string BoxType,
         int Ordinal);
@@ -602,6 +616,7 @@ public sealed class SearchUnitBuilder : ISearchUnitBuilder, ISearchDirtyMarker
         string BoxId,
         string TreeRevisionId,
         string ResolvedText,
+        string? ReadingText,
         string BBoxJson,
         string BoxType,
         int Ordinal,

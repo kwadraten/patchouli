@@ -63,14 +63,73 @@ public sealed class SearchUnitFtsBoxTreeTests
             .MatchedUnits.Single().BoxId.Should().Be(id);
         (await context.Search.SearchLibraryAsync(new SearchRequest("reading:漢文"))).Value.Results.Should().BeEmpty();
         (await connection.ExecuteScalarAsync<string>(
-                "select reading_text from fts_row_map where reading_text is not null;"))
+                "select reading_text from search_units where reading_text is not null;"))
             .Should().Be("かん レ");
-        await connection.ExecuteAsync("alter table fts_row_map drop column reading_text;");
+        await connection.ExecuteAsync("delete from fts_cache_state;");
         (await context.Search.SearchLibraryAsync(new SearchRequest("漢文"))).Value.Results.Should().ContainSingle();
-        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:かん"))).Value.Results.Should().BeEmpty();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:かん"))).Value.Results.Should()
+            .ContainSingle();
         (await context.Index.RebuildFtsForLibraryAsync()).IsSuccess.Should().BeTrue();
         (await context.Search.SearchLibraryAsync(new SearchRequest("reading:かん", document))).Value.Results.Single()
             .MatchedUnits.Single().Text.Should().Be("かん レ");
+    }
+
+    [Fact]
+    public async Task Reading_only_boxes_survive_document_and_library_rebuilds_without_polluting_body_search()
+    {
+        await using Context context = await Context.CreateAsync();
+        DocumentInstanceId document = context.Document.DocumentInstanceId;
+        PimTextPayload payload = new([new PimParagraph([new PimKunten("レ")])]);
+        DocumentTreeRevision revision = (await context.Trees.BeginWorkingRevisionAsync(document, context.Page.PageId,
+        [
+            new DocumentBoxSeed(null, null, 0, DocumentBoxType.Text, null,
+                new NormalizedBBox(.1, .1, .8, .1), payload)
+        ], DocumentTreeRevisionSource.Import)).Value;
+        (await context.Trees.CommitWorkingRevisionAsync(revision.TreeRevisionId)).IsSuccess.Should().BeTrue();
+        (await context.Units.RebuildForDocumentInstanceAsync(document)).IsSuccess.Should().BeTrue();
+        (await context.Index.RebuildFtsForDocumentInstanceAsync(document)).IsSuccess.Should().BeTrue();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:レ"))).Value.Results.Should()
+            .ContainSingle();
+        (await context.Index.RebuildFtsForLibraryAsync()).IsSuccess.Should().BeTrue();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:レ"))).Value.Results.Single()
+            .MatchedUnits.Single().Text.Should().Be("レ");
+        (await context.Search.SearchLibraryAsync(new SearchRequest("レ"))).Value.Results.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Split_merge_and_local_ocr_preserve_read_only_pim_fragments()
+    {
+        await using Context context = await Context.CreateAsync();
+        DocumentInstanceId document = context.Document.DocumentInstanceId;
+        PageId page = context.Page.PageId;
+        DocumentBoxId id = DocumentBoxId.New();
+        PimTextPayload rich = new([
+            new PimParagraph([new PimText("a"), new PimOpaqueInline("custom", 1, "protected")])
+        ]);
+        PimTextPayload plain = new([new PimParagraph([new PimText("b")])]);
+        NormalizedBBox top = new(.1, .1, .8, .1);
+        NormalizedBBox bottom = new(.1, .2, .8, .1);
+        DocumentTreeRevision revision = (await context.Trees.BeginWorkingRevisionAsync(document, page,
+            [new DocumentBoxSeed(id, null, 0, DocumentBoxType.Text, null, top, rich)],
+            DocumentTreeRevisionSource.Import)).Value;
+        (await context.Trees.CommitWorkingRevisionAsync(revision.TreeRevisionId)).IsSuccess.Should().BeTrue();
+        PageEditSessionId session = (await context.Trees.BeginPageEditAsync(document, page)).Value.SessionId;
+        IDocumentTreeEditor editor = (IDocumentTreeEditor)context.Trees;
+        (await editor.AcceptLocalOcrCandidateAsync(session, id,
+                new LocalOcrCandidate(DocumentBoxType.Text, new TextBoxPayload("legacy"), null))).IsFailure.Should()
+            .BeTrue();
+        (await editor.AcceptLocalOcrCandidateAsync(session, id,
+            new LocalOcrCandidate(DocumentBoxType.Text, plain, null))).IsFailure.Should().BeTrue();
+        (await editor.SplitLeafAsync(session, new SplitLeafCommand(id, top, plain, bottom, plain))).IsFailure.Should()
+            .BeTrue();
+        (await editor.SplitLeafAsync(session, new SplitLeafCommand(id, top, rich, bottom, rich))).IsFailure.Should()
+            .BeTrue();
+        IReadOnlyList<DocumentBox> split =
+            (await editor.SplitLeafAsync(session, new SplitLeafCommand(id, top, rich, bottom, plain))).Value;
+        DocumentBoxId[] ids = split.Select(box => box.BoxId).ToArray();
+        (await editor.MergeLeavesAsync(session, new MergeLeavesCommand(ids, plain))).IsFailure.Should().BeTrue();
+        (await editor.MergeLeavesAsync(session, new MergeLeavesCommand(ids, rich))).IsSuccess.Should().BeTrue();
+        (await context.Trees.CommitPageEditAsync(session)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]

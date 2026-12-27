@@ -874,23 +874,32 @@ public sealed class SnapshotBranchInspectionService : ISnapshotBranchInspectionS
                         transaction);
                 }
 
+                bool hasReadings = await connection.ExecuteScalarAsync<bool>(
+                    "select exists(select 1 from pragma_table_info('search_units', 'branch') where name = 'reading_text');",
+                    transaction: transaction);
                 await connection.ExecuteAsync(
-                    """
-                    insert or ignore into pages select * from branch.pages where document_instance_id in @Docs;
-                    insert or ignore into document_tree_revisions
-                    select * from branch.document_tree_revisions where document_instance_id in @Docs and status = 'committed';
-                    insert or ignore into document_boxes
-                    select b.* from branch.document_boxes b
-                    join branch.document_tree_revisions r on r.tree_revision_id = b.tree_revision_id
-                    where b.document_instance_id in @Docs and r.status = 'committed';
-                    insert or ignore into search_units select * from branch.search_units where document_instance_id in @Docs;
-                    insert or ignore into document_commits
-                    select * from branch.document_commits where document_instance_id in @Docs;
-                    insert or ignore into document_commit_pages
-                    select cp.* from branch.document_commit_pages cp
-                    join branch.document_commits c on c.commit_id = cp.commit_id
-                    where c.document_instance_id in @Docs;
-                    """,
+                    $"""
+                     insert or ignore into pages select * from branch.pages where document_instance_id in @Docs;
+                     insert or ignore into document_tree_revisions
+                     select * from branch.document_tree_revisions where document_instance_id in @Docs and status = 'committed';
+                     insert or ignore into document_boxes
+                     select b.* from branch.document_boxes b
+                     join branch.document_tree_revisions r on r.tree_revision_id = b.tree_revision_id
+                     where b.document_instance_id in @Docs and r.status = 'committed';
+                     insert or ignore into search_units (
+                         unit_id, document_instance_id, page_id, box_id, tree_revision_id, resolved_text, bbox_json,
+                         box_type, ordinal, status, supersedes_unit_id, superseded_by_unit_id, created_at, updated_at, reading_text)
+                     select unit_id, document_instance_id, page_id, box_id, tree_revision_id, resolved_text, bbox_json,
+                         box_type, ordinal, status, supersedes_unit_id, superseded_by_unit_id, created_at, updated_at,
+                         {(hasReadings ? "reading_text" : "null")}
+                     from branch.search_units where document_instance_id in @Docs;
+                     insert or ignore into document_commits
+                     select * from branch.document_commits where document_instance_id in @Docs;
+                     insert or ignore into document_commit_pages
+                     select cp.* from branch.document_commit_pages cp
+                     join branch.document_commits c on c.commit_id = cp.commit_id
+                     where c.document_instance_id in @Docs;
+                     """,
                     new { Docs = documents },
                     transaction);
 

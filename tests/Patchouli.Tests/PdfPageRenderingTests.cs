@@ -549,7 +549,8 @@ public sealed class PdfPageRenderingTests
                 "061_library_min_host_version.sql",
                 "062_item_capture_provenance.sql",
                 "063_peer_import_receipts.sql",
-                "064_peer_import_restore_cutoff.sql");
+                "064_peer_import_restore_cutoff.sql",
+                "065_search_unit_readings.sql");
     }
 
     private sealed class Context : IAsyncDisposable

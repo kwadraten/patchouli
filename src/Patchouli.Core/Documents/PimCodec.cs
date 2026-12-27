@@ -238,6 +238,17 @@ public static class PimCodec
         return next == list.NextSeq;
     }
 
+    public static bool PreservesOpaqueFragments(IEnumerable<DocumentBoxPayload?> sources,
+        IEnumerable<DocumentBoxPayload> replacements)
+    {
+        static IEnumerable<XElement> Fragments(IEnumerable<DocumentBoxPayload?> payloads)
+        {
+            return payloads.OfType<PimPayload>().SelectMany(payload => OpaqueNodes(Encode(payload)));
+        }
+
+        return Fragments(sources).SequenceEqual(Fragments(replacements), XNode.EqualityComparer);
+    }
+
     private static IEnumerable<XElement> OpaqueNodes(XElement? element)
     {
         return element?.Descendants().Where(child => child.Name == "opaqueBlock" || child.Name == "opaqueInline") ?? [];

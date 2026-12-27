@@ -147,7 +147,8 @@ public sealed class FileImportMigrationTests : IDisposable
             new AppliedMigration("061", "061_library_min_host_version"),
             new AppliedMigration("062", "062_item_capture_provenance"),
             new AppliedMigration("063", "063_peer_import_receipts"),
-            new AppliedMigration("064", "064_peer_import_restore_cutoff"));
+            new AppliedMigration("064", "064_peer_import_restore_cutoff"),
+            new AppliedMigration("065", "065_search_unit_readings"));
         (await connection.QueryAsync<string>(
                 "select name from pragma_index_info('idx_known_file_locations_path_file_asset_id') order by seqno;"))
             .Should().Equal("path", "file_asset_id");

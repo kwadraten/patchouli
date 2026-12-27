@@ -123,14 +123,7 @@ public sealed class SqliteSearchService : ISearchService
             string documentScopePredicate = request.DocumentInstanceId is null
                 ? string.Empty
                 : "and su.document_instance_id = @DocumentInstanceId";
-            if (readings && (!useFtsCandidates ||
-                             !await SearchFtsCacheWriter.HasReadingColumnAsync(connection, null, cancellationToken)))
-            {
-                return Result<SearchResultPage>.Success(new SearchResultPage([], null, 0,
-                    SearchIndexStatusValue.Stale, "Rebuild the full-text index to search readings."));
-            }
-
-            string textProjection = readings ? "coalesce(fm.reading_text, '')" : "su.resolved_text";
+            string textProjection = readings ? "coalesce(su.reading_text, '')" : "su.resolved_text";
             string exactPredicate = string.Join(" OR ",
                 queries.Select((_, index) => $"{ExactContainsFunction}({textProjection}, @ExactQuery{index})"));
             connection.CreateFunction<string, string, bool>(ExactContainsFunction,

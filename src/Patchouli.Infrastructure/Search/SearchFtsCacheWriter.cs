@@ -2,8 +2,6 @@ using System.Data.Common;
 using System.Text;
 using Dapper;
 using Microsoft.Data.Sqlite;
-using Patchouli.Core.Documents;
-using Patchouli.Infrastructure.Documents;
 using Patchouli.Core.Search;
 
 namespace Patchouli.Infrastructure.Search;
@@ -11,15 +9,6 @@ namespace Patchouli.Infrastructure.Search;
 internal static class SearchFtsCacheWriter
 {
     private const int BatchSize = 500;
-
-    private sealed record ReadingRow(string UnitId, string BoxType, string? SubType, string Payload);
-
-    private static string ProjectReading(ReadingRow row)
-    {
-        return DocumentBoxPayloadSerializer.Deserialize(row.BoxType, row.SubType, row.Payload) is PimPayload pim
-            ? PimContent.ReadingText(pim)
-            : string.Empty;
-    }
 
     /// <returns>True only when this call rebuilt the cache; false for an already-ready cache.</returns>
     internal static async Task<bool> EnsureReadyAsync(
@@ -97,7 +86,7 @@ internal static class SearchFtsCacheWriter
             """
             select count(*)
             from search_units
-            where status = @Status and length(trim(resolved_text)) > 0;
+            where status = @Status and (reading_text is not null or length(trim(resolved_text)) > 0);
             """,
             new { Status = SearchUnitStatus.Current },
             transaction,
@@ -106,9 +95,9 @@ internal static class SearchFtsCacheWriter
         IEnumerable<SearchFtsUnitRow> units = await connection.QueryAsync<SearchFtsUnitRow>(new CommandDefinition(
             """
             select unit_id as UnitId, document_instance_id as DocumentInstanceId,
-                page_id as PageId, resolved_text as ResolvedText
+                page_id as PageId, resolved_text as ResolvedText, reading_text as ReadingText
             from search_units
-            where status = @Status and length(trim(resolved_text)) > 0;
+            where status = @Status and (reading_text is not null or length(trim(resolved_text)) > 0);
             """,
             new { Status = SearchUnitStatus.Current },
             transaction,
@@ -205,15 +194,6 @@ internal static class SearchFtsCacheWriter
         string[] unitIds = units.Select(static unit => unit.UnitId).ToArray();
         await DeleteForUnitIdsAsync(connection, transaction, unitIds, cancellationToken);
 
-        IEnumerable<ReadingRow> readingRows = await connection.QueryAsync<ReadingRow>(new CommandDefinition(
-            """
-            select su.unit_id as UnitId, b.box_type as BoxType, b.sub_type as SubType, b.payload_json as Payload
-            from search_units su
-            join document_boxes b on b.tree_revision_id = su.tree_revision_id and b.box_id = su.box_id
-            where su.unit_id in @UnitIds and instr(b.payload_json, '"contentFormat"') > 0;
-            """, new { UnitIds = unitIds }, transaction, cancellationToken: cancellationToken));
-        Dictionary<string, string> readings = readingRows.ToDictionary(row => row.UnitId,
-            ProjectReading, StringComparer.Ordinal);
         StringBuilder mapValues = new();
         Dictionary<string, object?> mapParameters = new();
         for (int i = 0; i < units.Count; i++)
@@ -224,15 +204,14 @@ internal static class SearchFtsCacheWriter
                 mapValues.Append(',');
             }
 
+            mapValues.Append("(@p").Append(i).Append("DocId,@p").Append(i).Append("UnitId)");
             string prefix = "p" + i;
-            mapValues.Append($"(@{prefix}DocId,@{prefix}UnitId,@{prefix}Reading)");
-            mapParameters[prefix + "Reading"] = readings.GetValueOrDefault(unit.UnitId);
             mapParameters[prefix + "DocId"] = unit.DocumentInstanceId;
             mapParameters[prefix + "UnitId"] = unit.UnitId;
         }
 
         await connection.ExecuteAsync(new CommandDefinition(
-            "insert into fts_row_map (document_instance_id, unit_id, reading_text) values " + mapValues,
+            "insert into fts_row_map (document_instance_id, unit_id) values " + mapValues,
             mapParameters,
             transaction,
             cancellationToken: cancellationToken));
@@ -267,10 +246,9 @@ internal static class SearchFtsCacheWriter
             ftsParameters[prefix + "DocId"] = unit.DocumentInstanceId;
             ftsParameters[prefix + "PageId"] = unit.PageId;
             string body = SearchTextAnalyzer.BuildIndexText(unit.ResolvedText);
-            ftsParameters[prefix + "Text"] =
-                readings.TryGetValue(unit.UnitId, out string? reading) && reading.Length > 0
-                    ? body + " " + SearchTextAnalyzer.BuildIndexText(reading)
-                    : body;
+            ftsParameters[prefix + "Text"] = unit.ReadingText is { Length: > 0 } reading
+                ? body + " " + SearchTextAnalyzer.BuildIndexText(reading)
+                : body;
         }
 
         await connection.ExecuteAsync(new CommandDefinition(
@@ -340,8 +318,7 @@ internal static class SearchFtsCacheWriter
             create table if not exists fts_row_map (
                 fts_row_id integer primary key autoincrement,
                 document_instance_id text not null,
-                unit_id text not null,
-                reading_text text
+                unit_id text not null
             );
             create unique index if not exists idx_fts_row_map_unit_id on fts_row_map(unit_id);
             create index if not exists idx_fts_row_map_document_instance_id
@@ -353,20 +330,6 @@ internal static class SearchFtsCacheWriter
             """,
             transaction: transaction,
             cancellationToken: cancellationToken));
-        if (!await HasReadingColumnAsync(connection, transaction, cancellationToken))
-        {
-            await connection.ExecuteAsync(new CommandDefinition(
-                "alter table fts_row_map add column reading_text text;",
-                transaction: transaction, cancellationToken: cancellationToken));
-        }
-    }
-
-    internal static Task<bool> HasReadingColumnAsync(SqliteConnection connection, DbTransaction? transaction,
-        CancellationToken cancellationToken)
-    {
-        return connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "select exists(select 1 from pragma_table_info('fts_row_map') where name = 'reading_text');",
-            transaction: transaction, cancellationToken: cancellationToken));
     }
 
     private static Task<bool> TableExistsAsync(
@@ -395,4 +358,5 @@ internal sealed class SearchFtsUnitRow
     public string DocumentInstanceId { get; set; } = "";
     public string PageId { get; set; } = "";
     public string ResolvedText { get; set; } = "";
+    public string? ReadingText { get; set; }
 }
