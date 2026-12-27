@@ -199,6 +199,20 @@ public sealed class FileSearchRootAccess : IFileSearchRootAccess, IFileMateriali
         _exclusions = CompileExclusions(exclusionPatterns ?? Array.Empty<string>());
     }
 
+    public bool IsExcluded(string relativePath)
+    {
+        for (string? entry = relativePath; !string.IsNullOrEmpty(entry); entry = Path.GetDirectoryName(entry))
+        {
+            string candidate = entry.Replace(Path.DirectorySeparatorChar, '/');
+            if (_exclusions.Any(rule => rule.Regex.IsMatch(candidate)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public void UpdateExclusionPatterns(IEnumerable<string> exclusionPatterns)
     {
         _exclusions = CompileExclusions(exclusionPatterns);

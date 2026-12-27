@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Patchouli.Core.Diagnostics;
 using Patchouli.Core.Files;
@@ -31,7 +32,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
     private readonly TimeProvider _timeProvider;
     private readonly WatchLoopSchedule _schedule;
 
-    private readonly Dictionary<string, FileSystemWatcher> _fileSearchRootWatchers =
+    private readonly ConcurrentDictionary<string, FileSystemWatcher> _fileSearchRootWatchers =
         new(FileOperationCoordinator.PathComparer);
 
     private readonly object _fileSearchRootWatchSync = new();
@@ -145,11 +146,14 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
         }
 
         HashSet<string> wanted = roots.Where(root => root.IsAvailable && Directory.Exists(root.RootPath))
-            .Select(root => Path.GetFullPath(root.RootPath)).ToHashSet(FileOperationCoordinator.PathComparer);
+            .Select(root => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root.RootPath)))
+            .ToHashSet(FileOperationCoordinator.PathComparer);
         foreach (string path in _fileSearchRootWatchers.Keys.Where(path => !wanted.Contains(path)).ToArray())
         {
-            _fileSearchRootWatchers[path].Dispose();
-            _fileSearchRootWatchers.Remove(path);
+            if (_fileSearchRootWatchers.TryRemove(path, out FileSystemWatcher? removed))
+            {
+                removed.Dispose();
+            }
         }
 
         foreach (string path in wanted)
@@ -908,6 +912,8 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
     private enum IncrementalImportOutcome
     {
         Imported,
+        Duplicate,
+        PendingDownload,
         Skipped,
         Failed,
         Deferred
@@ -933,6 +939,8 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
             int skipped = 0;
             int failed = 0;
             int deferred = 0;
+            int duplicates = 0;
+            int pendingDownloads = 0;
             using SemaphoreSlim concurrency = new(IncrementalImportConcurrency);
             Task[] passes = batch.Select(async path =>
             {
@@ -962,6 +970,12 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                         case IncrementalImportOutcome.Failed:
                             Interlocked.Increment(ref failed);
                             break;
+                        case IncrementalImportOutcome.Duplicate:
+                            Interlocked.Increment(ref duplicates);
+                            break;
+                        case IncrementalImportOutcome.PendingDownload:
+                            Interlocked.Increment(ref pendingDownloads);
+                            break;
                         case IncrementalImportOutcome.Deferred:
                             Interlocked.Increment(ref deferred);
                             break;
@@ -979,15 +993,19 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
 
             await LogOperationAsync("file-scan",
                 $"Incremental pass finished (trigger={FileWatcherTrigger}): candidates={batch.Count}, " +
-                $"imported={imported}, skipped={skipped}, failed={failed}, deferred={deferred}.");
+                $"imported={imported}, known={duplicates}, skipped={skipped}, failed={failed}, " +
+                $"pending={pendingDownloads}, deferred={deferred}.");
             // A deduplicated import can still update a renamed file's known location. Every
             // completed pass must publish its result, not only passes creating a new asset.
-            FileSearchRootRescanSummary summary = new(batch.Count, imported, skipped, failed, 0, 0, 0, 0);
+            FileSearchRootRescanSummary summary = new(batch.Count - skipped, imported, duplicates, failed)
+            {
+                PendingDownloadCount = pendingDownloads
+            };
             ApplyFileSearchRootRescanResult(
                 Result<FileSearchRootRescanSummary>.Success(summary),
                 "文件变化后自动重新扫描完成。", FileWatcherTrigger);
 
-            return deferred;
+            return deferred + pendingDownloads;
         }
         finally
         {
@@ -995,12 +1013,30 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
         }
     }
 
+    private bool IsWatchedPath(string path)
+    {
+        for (string? directory = Path.GetDirectoryName(path);
+             directory is not null;
+             directory = Path.GetDirectoryName(directory))
+        {
+            if (_fileSearchRootWatchers.ContainsKey(directory) &&
+                (_dependencies.FileSearchRootAccess is not FileSearchRootAccess access ||
+                 !access.IsExcluded(Path.GetRelativePath(directory, path))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private async Task<IncrementalImportOutcome> ImportDirtyPathAsync(
         string path,
         CancellationToken stopToken)
     {
         string normalizedPath = Path.GetFullPath(path);
-        if (!string.Equals(Path.GetExtension(normalizedPath), ".pdf", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(Path.GetExtension(normalizedPath), ".pdf", StringComparison.OrdinalIgnoreCase) ||
+            !IsWatchedPath(normalizedPath))
         {
             // Deleted, renamed away, or not a PDF (rename sources, ".importing" temps):
             // nothing to import here; full reconciliation owns database-side staleness.
@@ -1036,7 +1072,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                 if (materialized.ErrorCode == FileLocalityCodes.ICloudDownloadPending)
                 {
                     RequeueDirtyPath(normalizedPath);
-                    return IncrementalImportOutcome.Deferred;
+                    return IncrementalImportOutcome.PendingDownload;
                 }
 
                 locality = _dependencies.AssessFileLocality(normalizedPath);
@@ -1047,6 +1083,11 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
                         $"{materialized.ErrorMessage ?? locality.Reason ?? "云端文件下载未完成。"}");
                     return IncrementalImportOutcome.Failed;
                 }
+            }
+
+            if (!IsWatchedPath(normalizedPath))
+            {
+                return IncrementalImportOutcome.Skipped;
             }
 
             if (!CanOpenForRead(normalizedPath))
@@ -1076,7 +1117,7 @@ public sealed class FileSearchRootWatcherService : IAsyncDisposable
             }
 
             return importedPdf.IsDuplicate
-                ? IncrementalImportOutcome.Skipped
+                ? IncrementalImportOutcome.Duplicate
                 : IncrementalImportOutcome.Imported;
         }
     }
