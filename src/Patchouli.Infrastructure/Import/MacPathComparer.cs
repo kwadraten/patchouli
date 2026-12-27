@@ -16,9 +16,19 @@ internal sealed partial class MacPathComparer : StringComparer
         string left = x.Normalize();
         string right = y.Normalize();
         int folded = OrdinalIgnoreCase.Compare(left, right);
-        if (folded != 0 || left == right)
+        if (folded != 0)
         {
             return folded;
+        }
+
+        if ((left != x || right != y) && AreDistinctPaths(x, y) != 0)
+        {
+            return Ordinal.Compare(x, y);
+        }
+
+        if (left == right)
+        {
+            return 0;
         }
 
         return IsCaseSensitive(x) || IsCaseSensitive(y) ? Ordinal.Compare(left, right) : 0;
@@ -49,6 +59,10 @@ internal sealed partial class MacPathComparer : StringComparer
 
         return true;
     }
+
+    [LibraryImport("libpatchouli-macos-fs", EntryPoint = "patchouli_distinct_paths",
+        StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int AreDistinctPaths(string left, string right);
 
     [LibraryImport("libSystem.B.dylib", EntryPoint = "pathconf", StringMarshalling = StringMarshalling.Utf8)]
     private static partial long PathConf(string path, int name);

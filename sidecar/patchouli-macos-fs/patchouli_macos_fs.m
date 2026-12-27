@@ -170,6 +170,13 @@ static int file_status(NSURL* url, char* err, size_t err_len)
     return 1;
 }
 
+int patchouli_distinct_paths(const char* left, const char* right)
+{
+    struct stat a, b;
+    return lstat(left, &a) == 0 && lstat(right, &b) == 0 &&
+           (a.st_dev != b.st_dev || a.st_ino != b.st_ino);
+}
+
 int patchouli_file_status(const char* path, char* err, size_t err_len)
 {
     @autoreleasepool

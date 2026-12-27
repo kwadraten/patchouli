@@ -20,6 +20,8 @@ extern "C" {
  */
 int patchouli_resolve_path(const char* path, char* out, size_t out_len, char* err, size_t err_len);
 
+int patchouli_distinct_paths(const char* left, const char* right);
+
 /* Non-downloading probe: 0 local, 1 pending, 2 downloaded, negative on failure. */
 int patchouli_file_status(const char* path, char* err, size_t err_len);
 
