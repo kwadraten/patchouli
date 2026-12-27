@@ -34,6 +34,24 @@ public sealed partial class DocumentTreeServiceTests
     }
 
     [Fact]
+    public async Task Pim_draft_can_be_read_committed_and_opened_again()
+    {
+        await using Context context = await Context.CreateAsync();
+        await BoxTreeTestData.CommitTextAsync(context.DatabaseConnectionFactory, context.Clock, context.DocumentId,
+            context.PageId, "漢");
+        LocalPageContentUseCases group = PageGroup(context);
+        PageEditStart start = (await group.BeginPageEditAsync(context.DocumentId, context.PageId)).Value;
+        PimTextPayload payload = new([new PimParagraph([new PimRuby([new PimText("漢")], "かん")])]);
+        UpdateLeafCommand update = new(start.Baseline.Boxes.Single().BoxId, DocumentBoxType.Text, payload);
+        (await group.UpdateLeafAsync(start.Session.SessionId, update)).IsSuccess.Should().BeTrue();
+        (await group.ReadAsync(Draft(start.Session))).Value.Boxes.Single().Payload.Should().Be(payload);
+        (await group.CommitPageEditAsync(start.Session.SessionId)).IsSuccess.Should().BeTrue();
+        PageEditStart reopened = (await group.BeginPageEditAsync(context.DocumentId, context.PageId)).Value;
+        reopened.Baseline.Boxes.Single().Payload.Should().Be(payload);
+        await group.StopAsync();
+    }
+
+    [Fact]
     public async Task Page_group_construct_and_committed_read_never_begin_an_edit_or_open_a_native_snapshot()
     {
         await using Context context = await Context.CreateAsync();

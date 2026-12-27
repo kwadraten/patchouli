@@ -6,11 +6,28 @@ public abstract record PimPayload : DocumentBoxPayload
 {
     public abstract string ContentFormat { get; }
     public int ContentFormatVersion => 1;
+
+    // Draft concurrency checks compare independent database reads, including nested lists and annotations.
+    protected bool SameContent(PimPayload? other)
+    {
+        return ReferenceEquals(this, other) ||
+               (other is not null && PimCodec.Serialize(this) == PimCodec.Serialize(other));
+    }
 }
 
 public sealed record PimTextPayload(IReadOnlyList<PimBlock> Blocks) : PimPayload
 {
     public override string ContentFormat => "pim";
+
+    public bool Equals(PimTextPayload? other)
+    {
+        return SameContent(other);
+    }
+
+    public override int GetHashCode()
+    {
+        return StringComparer.Ordinal.GetHashCode(PimCodec.Serialize(this));
+    }
 }
 
 public sealed record PimListPayload(
@@ -21,6 +38,16 @@ public sealed record PimListPayload(
     IReadOnlyList<PimListItem> Items) : PimPayload
 {
     public override string ContentFormat => "pim-list";
+
+    public bool Equals(PimListPayload? other)
+    {
+        return SameContent(other);
+    }
+
+    public override int GetHashCode()
+    {
+        return StringComparer.Ordinal.GetHashCode(PimCodec.Serialize(this));
+    }
 }
 
 public sealed record PimListItem(
