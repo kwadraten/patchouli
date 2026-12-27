@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.4.4
+
+发布：2026-12-27 · [GitHub Release](https://github.com/kwadraten/patchouli/releases/tag/0.4.4) · [提交记录](https://github.com/kwadraten/patchouli/compare/v0.4.3...0.4.4)
+
+- 桌面端新增英文界面（#86）。界面语言默认跟随系统，也可在设置中固定使用中文或英文。重启后保留语言偏好。
+- Zotero Connector（#87）支持从浏览器上传 PDF 附件，保存 arXiv 题录时可一并保存子笔记。
+- 引用设置新增 Zotero 转换器商店（#88）。本地和远程书库均可下载、管理第三方转换器并同步到浏览器。离线时可继续使用缓存的转换器目录。
+
 ## 0.4.3
 
 发布：2026-12-07 · [GitHub Release](https://github.com/kwadraten/patchouli/releases/tag/0.4.3) · [提交记录](https://github.com/kwadraten/patchouli/compare/0.4.2...0.4.3)
