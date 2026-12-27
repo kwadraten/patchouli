@@ -70,7 +70,7 @@ public sealed class PageTranslationCompiler : IPageTranslationCompiler
             int translatedBoxCount = 0;
             foreach (DocumentBox box in contentBoxes)
             {
-                if (translations.ContainsKey(box.BoxId))
+                if (TranslationBoxCodec.HasCurrentTranslation(box, translations))
                 {
                     translatedBoxCount++;
                 }
@@ -148,6 +148,12 @@ internal static class TranslationBoxCodec
         };
     }
 
+    internal static bool HasCurrentTranslation(DocumentBox box, IReadOnlyDictionary<DocumentBoxId, string> translations)
+    {
+        return translations.TryGetValue(box.BoxId, out string? stored) &&
+               (box.Payload is not PimPayload || ReadPimTranslation(box, stored) is not null);
+    }
+
     private static PimPayload? ReadPimTranslation(DocumentBox source, string stored)
     {
         try
@@ -160,8 +166,7 @@ internal static class TranslationBoxCodec
             }
 
             // Realignment retains translations across reading, mark and physical line edits.
-            return PimCodec.WithTranslationLeaves(current, PimCodec.TranslationLeaves(translated))
-                   ?? translated with { Annotations = current.Annotations };
+            return PimCodec.RealignTranslation(current, translated);
         }
         catch (System.Text.Json.JsonException)
         {

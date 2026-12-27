@@ -963,7 +963,7 @@ public sealed class PageTranslationService : IPageTranslationService
         int translatedBoxCount = 0;
         foreach (DocumentBox box in contentBoxes)
         {
-            if (fragments.ContainsKey(box.BoxId))
+            if (TranslationBoxCodec.HasCurrentTranslation(box, fragments))
             {
                 translatedBoxCount++;
             }

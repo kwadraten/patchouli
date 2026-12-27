@@ -256,6 +256,85 @@ public static class PimCodec
         return EditableText(Encode(source)).Select(text => text.Value).ToArray();
     }
 
+    public static PimPayload? RealignTranslation(PimPayload current, PimPayload translated)
+    {
+        XElement projection = Encode(current);
+        XElement[] targets = projection.Elements().Where(block => block.Name != "noteBlock").ToArray();
+        XElement[] previous = Encode(translated).Elements().Where(block => block.Name != "noteBlock").ToArray();
+        if (targets.Length != previous.Length)
+        {
+            return null;
+        }
+
+        foreach ((XElement target, XElement prior) in targets.Zip(previous))
+        {
+            if (target.Name != prior.Name || (string?)target.Attribute("itemId") != (string?)prior.Attribute("itemId"))
+            {
+                return null;
+            }
+
+            List<List<XElement>> runs = TextRuns(target);
+            List<List<XElement>> priorRuns = TextRuns(prior);
+            if (runs.Count != priorRuns.Count)
+            {
+                return null;
+            }
+
+            foreach ((List<XElement> leaves, List<XElement> priorLeaves) in runs.Zip(priorRuns))
+            {
+                if (leaves.Count == priorLeaves.Count)
+                {
+                    foreach ((XElement leaf, XElement oldLeaf) in leaves.Zip(priorLeaves))
+                    {
+                        leaf.Value = oldLeaf.Value;
+                    }
+
+                    continue;
+                }
+
+                // Reflow only across physical line breaks, never through a different inline range.
+                string text = string.Concat(priorLeaves.Select(leaf => leaf.Value));
+                int[] starts = StringInfo.ParseCombiningCharacters(text);
+                if (starts.Length < leaves.Count)
+                {
+                    return null;
+                }
+
+                int start = 0;
+                for (int index = 0; index < leaves.Count; index++)
+                {
+                    int end = index + 1 == leaves.Count
+                        ? text.Length
+                        : starts[(int)((long)(index + 1) * starts.Length / leaves.Count)];
+                    leaves[index].Value = text[start..end];
+                    start = end;
+                }
+            }
+        }
+
+        Result<PimPayload> result = Decode(projection, current, true);
+        return result.IsSuccess ? result.Value : null;
+    }
+
+    private static List<List<XElement>> TextRuns(XElement block)
+    {
+        List<List<XElement>> runs = [];
+        XElement? previous = null;
+        foreach (XElement text in EditableText(block))
+        {
+            if (previous is null || text.PreviousNode is not XElement line || line.Name != "lineBreak" ||
+                (string?)line.Attribute("kind") != "physical" || line.PreviousNode != previous)
+            {
+                runs.Add([]);
+            }
+
+            runs[^1].Add(text);
+            previous = text;
+        }
+
+        return runs;
+    }
+
     public static PimPayload? WithTranslationLeaves(PimPayload source, string[] lines)
     {
         XElement projection = Encode(source);

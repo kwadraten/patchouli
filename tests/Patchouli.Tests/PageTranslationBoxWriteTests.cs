@@ -10,6 +10,46 @@ namespace Patchouli.Tests;
 
 public sealed class PageTranslationBoxWriteTests
 {
+    [Theory]
+    [InlineData("a\u0301b", true)]
+    [InlineData("a\u0301", false)]
+    public async Task Pim_translation_uses_current_physical_lines_and_can_be_saved_again(string text, bool fits)
+    {
+        await using TranslationTestContext context = await TranslationTestContext.CreateAsync();
+        DocumentBoxId id = DocumentBoxId.New();
+        DocumentBoxSeed seed = Leaf(id, 0, "source");
+        PimTextPayload original = new([new PimParagraph([new PimText("漢字")])]);
+        DocumentTreeRevision revision = await context.CommitAsync(seed with { Payload = original });
+        PimTextPayload translation = new([new PimParagraph([new PimText(text)])]);
+        Result<PageTranslationStatus> write = await context.Translations.PutBoxPayloadsAsync(context.DocumentId,
+            context.PageId, revision.TreeRevisionId, 0,
+            new Dictionary<DocumentBoxId, DocumentBoxPayload> { [id] = translation });
+        Assert.True(write.IsSuccess, write.ErrorMessage);
+        PimTextPayload current = new([
+            new PimParagraph([
+                new PimText("漢"), new PimLineBreak("physical"), new PimText("字")
+            ])
+        ]);
+        await context.CommitAsync(seed with { Payload = current });
+        PageXmlTranslation page = (await context.Translations.GetPageXmlAsync(context.DocumentId, context.PageId, 1))
+            .Value;
+        XDocument xml = XDocument.Parse(page.Xml);
+        Assert.Single(xml.Descendants("lineBreak"));
+        if (!fits)
+        {
+            Assert.Contains(id, page.Status.StaleBoxIds);
+            Assert.Equal(new[] { "漢", "字" }, xml.Descendants("text").Select(element => element.Value));
+            Assert.Single(await context.ListTranslationRowsAsync());
+            return;
+        }
+
+        Assert.Equal(1, page.Status.TranslatedBoxCount);
+        Assert.Equal(new[] { "a\u0301", "b" }, xml.Descendants("text").Select(element => element.Value));
+        Result<PageTranslationStatus> saved = await context.Translations.PutPageXmlAsync(
+            context.DocumentId, context.PageId, 1, page.Xml);
+        Assert.True(saved.IsSuccess, saved.ErrorMessage);
+    }
+
     [Fact]
     public async Task Pim_translation_roundtrips_as_structured_content_and_rejects_a_changed_reading()
     {
