@@ -54,21 +54,7 @@ public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
                     : FileImportErrorCodes.PathNotFound, "The local file is unavailable.");
             }
 
-            LocalImportKind downloadKind = Path.GetExtension(logical).ToLowerInvariant() switch
-            {
-                ".pdf" => LocalImportKind.Pdf,
-                ".csl" => LocalImportKind.Csl,
-                _ => LocalImportKind.Unknown
-            };
-            if (downloadKind == LocalImportKind.Unknown ||
-                !FileContentSniffer.TryParseKind(request.Kind, out LocalImportKind requested) ||
-                (requested != LocalImportKind.Unknown && requested != downloadKind))
-            {
-                return Result<string>.Failure(FileImportErrorCodes.CloudPlaceholderUnavailable,
-                    "Download the file locally before importing a file with an ambiguous type.");
-            }
-
-            Result permission = await request.AuthorizeKindAsync(downloadKind);
+            Result permission = await AuthorizeDownloadAsync(logical, request.Kind, request.AuthorizeKindAsync);
             if (permission.IsFailure)
             {
                 return Result<string>.Failure(permission.ErrorCode!, permission.ErrorMessage!);
@@ -82,6 +68,29 @@ public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
             : Result<string>.Failure(result.FailureCode == "not_found"
                 ? FileImportErrorCodes.PathNotFound
                 : result.FailureCode!, result.FailureReason!);
+    }
+
+    internal static async Task<Result> AuthorizeDownloadAsync(string path, string? kind,
+        Func<LocalImportKind, Task<Result>> authorize)
+    {
+        if (!FileContentSniffer.TryParseKind(kind, out LocalImportKind requested))
+        {
+            return Result.Failure(AppErrorCodes.InvalidArgument, "kind must be \"pdf\" or \"csl\".");
+        }
+
+        LocalImportKind inferred = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".pdf" => LocalImportKind.Pdf,
+            ".csl" => LocalImportKind.Csl,
+            _ => requested
+        };
+        if (inferred != LocalImportKind.Unknown && (requested == LocalImportKind.Unknown || requested == inferred))
+        {
+            return await authorize(inferred);
+        }
+
+        Result pdf = await authorize(LocalImportKind.Pdf);
+        return pdf.IsFailure ? pdf : await authorize(LocalImportKind.Csl);
     }
 
     public async ValueTask<NativeDirectoryResolution> ResolveDirectoryAsync(string path,

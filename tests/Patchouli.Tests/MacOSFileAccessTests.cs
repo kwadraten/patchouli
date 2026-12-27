@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Patchouli.Core.Files;
 using Patchouli.Core.Ids;
+using Patchouli.Core.Import;
 using Patchouli.Core.Results;
 using Patchouli.Infrastructure.Files;
 
@@ -8,6 +9,20 @@ namespace Patchouli.Tests;
 
 public sealed class MacOSFileAccessTests
 {
+    [Theory]
+    [InlineData("paper", "pdf", true)]
+    [InlineData("paper", null, false)]
+    [InlineData("paper.csl", "pdf", false)]
+    [InlineData("paper.pdf", null, true)]
+    public async Task Download_checks_permissions_before_content_sniffing(string path, string? kind, bool allowed)
+    {
+        Result result = await MacOSNativeFileAccessAdapter.AuthorizeDownloadAsync(path, kind,
+            requested => Task.FromResult(requested == LocalImportKind.Pdf
+                ? Result.Success()
+                : Result.Failure("denied", "CSL denied")));
+        result.IsSuccess.Should().Be(allowed);
+    }
+
     [Fact]
     public void FileSearchRootAuthorizationKinds_contains_tcc_picker()
     {
