@@ -31,7 +31,8 @@ internal sealed record MinerUContentBlock(
     IReadOnlyList<Patchouli.Core.Documents.DocumentAnnotation>? Annotations = null,
     [property: JsonPropertyName("continues_prev")]
     bool? ContinuesPrev = null,
-    string? ContinuationState = null);
+    string? ContinuationState = null,
+    Patchouli.Core.Documents.PimPayload? Structured = null);
 
 internal sealed record MinerUTableCell(
     [property: JsonPropertyName("row_index")]

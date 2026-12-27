@@ -72,6 +72,13 @@ public sealed class MarkdigMarkdownEngine : IMarkdownEngine
             return Invalid("Leaf payload is required.");
         }
 
+        if (payload is PimPayload pim)
+        {
+            return PimContent.Supports(boxType, DocumentBoxType.Algorithm, pim) && PimContent.IsValid(pim)
+                ? Result.Success()
+                : Invalid("Invalid PIM format, structure or node identity.");
+        }
+
         return boxType switch
         {
             DocumentBoxType.Equation => payload is EquationBoxPayload equation &&

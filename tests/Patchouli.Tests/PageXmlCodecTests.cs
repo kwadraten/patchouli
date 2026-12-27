@@ -3,12 +3,111 @@ using Patchouli.Core.Ids;
 using Patchouli.Core.Layout;
 using Patchouli.Core.Results;
 using Patchouli.Infrastructure.Documents;
+using Patchouli.Infrastructure.Documents.Translations;
 using System.Xml.Linq;
 
 namespace Patchouli.Tests;
 
 public sealed class PageXmlCodecTests
 {
+    [Fact]
+    public void Pim_roundtrips_through_storage_and_page_xml_without_flattening_or_unicode_normalization()
+    {
+        PimTextPayload payload = new([
+            new PimHeading(2, [new PimText("題")]),
+            new PimParagraph([
+                new PimEntity("e1", "person", [new PimRuby([new PimText("\uF900")], "き", "left")]),
+                new PimKunten("レ", "す"),
+                new PimMark("underline", [new PimText(" ")]),
+                new PimWarichu([[new PimText("甲")], [new PimText("乙")]]),
+                new PimDamage("wormhole", 1, [new PimText("補")], .5),
+                new PimLineBreak("physical"),
+                new PimUnclear([new PimText("未")], .25),
+                new PimNoteRef("n1", "※"),
+                new PimLink("l1", "https://example.org/", [new PimText("外")]),
+                new PimXRef("x1", "figure", [new PimText("圖")]),
+                new PimCite("c1", [new PimText("書")]),
+                new PimDamage("torn"),
+                new PimOpaqueInline("latex", 1, "\\alpha")
+            ]),
+            new PimQuote([new PimText("<&>")]),
+            new PimNoteBlock([new PimNoteLabel("※"), new PimText("注")]),
+            new PimOpaqueBlock("koji", 1, "unknown()", "hint")
+        ]);
+        string json = DocumentBoxPayloadSerializer.Serialize(payload)!;
+        Assert.DoesNotContain("markdown", json, StringComparison.OrdinalIgnoreCase);
+        PimTextPayload stored = Assert.IsType<PimTextPayload>(
+            DocumentBoxPayloadSerializer.Deserialize(DocumentBoxType.Text, null, json));
+        Assert.Equal("題\n\uF900 補未外圖書\n<&>\nhint", PimContent.BaseText(stored));
+        Assert.Contains("き", PimContent.ReadingText(stored));
+        DocumentBox box = Box(DocumentBoxId.New(), null, DocumentBoxType.Text, stored);
+        string xml = PageXmlCodec.EncodePage(box.DocumentInstanceId, 1, box.TreeRevisionId, [box]);
+        Assert.Contains("patchouli-page-3", xml);
+        XElement element = XDocument.Parse(xml, LoadOptions.PreserveWhitespace).Descendants("box").Single();
+        Result<DocumentBoxPayload> decoded =
+            PageXmlCodec.DecodeBox(element.ToString(SaveOptions.DisableFormatting), box, false);
+        Assert.True(decoded.IsSuccess, decoded.ErrorMessage);
+        Assert.Equal(json, DocumentBoxPayloadSerializer.Serialize(decoded.Value));
+        element.Descendants("opaqueBlock").Single().SetAttributeValue("source", "changed");
+        Assert.True(PageXmlCodec.DecodeBox(element.ToString(), box, false).IsFailure);
+        Assert.Throws<System.Text.Json.JsonException>(() => DocumentBoxPayloadSerializer.Deserialize(
+            DocumentBoxType.Text, null, json.Replace("\"contentFormatVersion\":1", "\"contentFormatVersion\":2")));
+    }
+
+    [Fact]
+    public void Pim_source_hash_keeps_base_characters_and_ignores_readings_and_physical_lines()
+    {
+        DocumentBox box = Box(DocumentBoxId.New(), null, DocumentBoxType.Text,
+            new PimTextPayload([new PimParagraph([new PimText("\uF900文")])]));
+        PimTextPayload marked = new([
+            new PimParagraph([
+                new PimEntity("n1", "person", [new PimRuby([new PimText("\uF900")], "き")]),
+                new PimKunten("レ"), new PimLineBreak("physical"), new PimText("文")
+            ])
+        ]);
+        string hash = TranslationRealigner.ComputeSourceHash(box);
+        Assert.Equal(hash, TranslationRealigner.ComputeSourceHash(box with { Payload = marked }));
+        Assert.NotEqual(hash, TranslationRealigner.ComputeSourceHash(box with
+        {
+            Payload = new PimTextPayload([new PimParagraph([new PimText("\uF900文".Normalize())])])
+        }));
+        Assert.False(PimContent.IsValid(new PimTextPayload([
+            new PimParagraph([
+                new PimLink("l1", "patchouli://items/1", [new PimText("x")])
+            ])
+        ])));
+    }
+
+    [Fact]
+    public void Pim_list_ids_are_allocated_monotonically_and_source_edits_cannot_forge_them()
+    {
+        PimListPayload list = new(null, null, "unknown", 5, [
+            new PimListItem("i1", 0, null, false, [new PimText("甲")]),
+            new PimListItem("i4", 1, "一、", false, [new PimText("乙")])
+        ]);
+        XElement xml = PimCodec.Encode(list);
+        Assert.Equal(PimCodec.Serialize(list), PimCodec.Serialize(PimCodec.Decode(xml, list, false).Value));
+        XElement item = new("item", new XAttribute("level", 0), new XAttribute("continuesPrevItem", false),
+            new XElement("text", "丙"));
+        xml.Elements().First().AddAfterSelf(item);
+        PimListPayload changed = Assert.IsType<PimListPayload>(PimCodec.Decode(xml, list, false).Value);
+        Assert.Equal(["i1", "i5", "i4"], changed.Items.Select(entry => entry.ItemId));
+        Assert.Equal(6, changed.NextSeq);
+        Assert.True(PimCodec.CanReplace(list, changed));
+        Assert.False(PimCodec.CanReplace(changed, list));
+        Assert.False(PimCodec.CanReplace(list, list with { NextSeq = 6 }));
+        Assert.Equal(new[] { "甲", "丙", "乙" }, PimCodec.TranslationLeaves(changed));
+        PimListPayload translated = Assert.IsType<PimListPayload>(
+            PimCodec.WithTranslationLeaves(changed, ["one", "three", "two"]));
+        Assert.Equal("一、", translated.Items[2].Marker);
+        Assert.Equal("i5", translated.Items[1].ItemId);
+        Assert.True(PimCodec.Decode(xml, list, true).IsFailure);
+        item.SetAttributeValue("itemId", "i3");
+        Assert.True(PimCodec.Decode(xml, list, false).IsFailure);
+        item.SetAttributeValue("itemId", "i4");
+        Assert.True(PimCodec.Decode(xml, list, false).IsFailure);
+    }
+
     [Fact]
     public void Payload_storage_normalizes_invalid_characters_before_json_escaping()
     {

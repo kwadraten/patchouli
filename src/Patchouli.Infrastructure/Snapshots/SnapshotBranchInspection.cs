@@ -894,6 +894,21 @@ public sealed class SnapshotBranchInspectionService : ISnapshotBranchInspectionS
                     new { Docs = documents },
                     transaction);
 
+                // Branch import copies committed revisions directly, including historical PIM boxes.
+                bool hasPim = await connection.ExecuteScalarAsync<bool>(
+                    """
+                    select exists (
+                        select 1 from document_tree_revisions r
+                        join document_boxes b on b.tree_revision_id = r.tree_revision_id
+                        where r.document_instance_id in @Docs and r.status = 'committed'
+                          and json_extract(b.payload_json, '$.contentFormat') in ('pim', 'pim-list')
+                    );
+                    """, new { Docs = documents }, transaction);
+                if (hasPim)
+                {
+                    await DocumentTreeService.RequirePimHostAsync(connection, transaction);
+                }
+
                 // Page maps travel with their document instances. A conflict resolved as
                 // keep_local skips the incoming map; every other case takes the branch map.
                 bool branchHasPageMaps = await TableExistsAsync(connection, "branch", "document_page_maps");

@@ -63,7 +63,14 @@ public sealed partial class DocumentTreeService
             }
 
             string effectiveType = box.BoxType;
+            if (!PimCodec.CanReplace(box.Payload, payload))
+            {
+                return Result<IReadOnlyList<DocumentBox>>.Failure(AppErrorCodes.ValidationFailed,
+                    "The PIM format, opaque content or list identities are invalid.");
+            }
+
             if (!(box.SubType == DocumentBoxType.Algorithm && payload is AlgorithmBoxPayload) &&
+                !(payload is PimPayload pim && PimContent.Supports(effectiveType, box.SubType, pim)) &&
                 !HasExpectedPayloadType(effectiveType, payload))
             {
                 string message = $"Box '{boxId}' requires a {PayloadName(effectiveType)} payload.";

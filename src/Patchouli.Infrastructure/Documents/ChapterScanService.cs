@@ -159,6 +159,7 @@ public sealed class ChapterScanService(
             MaskRange(visible, source.Start + bodyLength, source.Length - bodyLength);
             string? readableText = body.Payload switch
             {
+                PimPayload pim => PimContent.BaseText(pim),
                 TextBoxPayload text => text.Markdown,
                 ListBoxPayload list => list.Markdown,
                 TableBoxPayload table => TableContentAdapter.ToMarkdown(table),

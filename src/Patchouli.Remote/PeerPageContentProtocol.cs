@@ -45,6 +45,7 @@ public static class PeerPageContentProtocol
                          (typeof(TextBoxPayload), "text"), (typeof(EquationBoxPayload), "equation"),
                          (typeof(ListBoxPayload), "list"), (typeof(TableBoxPayload), "table"),
                          (typeof(AlgorithmBoxPayload), "algorithm"),
+                         (typeof(PimTextPayload), "pim-v1"), (typeof(PimListPayload), "pim-list-v1"),
                          (typeof(CodeBoxPayload), "code"), (typeof(MediaBoxPayload), "media")
                      })
             {

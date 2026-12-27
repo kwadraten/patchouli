@@ -79,7 +79,8 @@
         </Grid>
       </Border>
       <StackPanel Grid.Row="2" Spacing="8">
-        <ComboBox ItemsSource="{Binding Workspace.EditableBoxTypeOptions}"
+        <TextBlock Text="PIM v1 · XML" IsVisible="{Binding IsPim}" />
+        <ComboBox ItemsSource="{Binding Workspace.EditableBoxTypeOptions}" IsEnabled="{Binding !IsPim}"
                   SelectedItem="{Binding BoxType}" SelectionChanged="OnBoxTypeChanged"
                   HorizontalAlignment="Stretch" />
         <NumericUpDown Value="{Binding HeadingLevel}" Minimum="1" Maximum="6"

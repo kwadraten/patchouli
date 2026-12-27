@@ -112,7 +112,7 @@ internal sealed class DocumentTreeValidator
 
         if (!DocumentBoxType.IsValidSubType(box.BoxType, box.SubType) ||
             (box.BoxType == DocumentBoxType.Code &&
-             box.SubType == DocumentBoxType.Algorithm != box.Payload is AlgorithmBoxPayload))
+             box.SubType == DocumentBoxType.Algorithm != box.Payload is AlgorithmBoxPayload or PimTextPayload))
         {
             return Invalid("Document box subtype and payload do not agree.");
         }
@@ -168,6 +168,12 @@ internal sealed class DocumentTreeValidator
         if (box.BoxType is not (DocumentBoxType.Code or DocumentBoxType.Algorithm) && box.CodeLanguage is not null)
         {
             return Invalid("Only code boxes can store code_language.");
+        }
+
+        if (box.Payload is PimListPayload { Items: [{ ContinuesPrevItem: true }, ..] } &&
+            box.ContinuesFromBoxId is null)
+        {
+            return Invalid("A partial list item requires a continuation source.");
         }
 
         return _markdown.ValidateLeaf(box.BoxType, box.Payload);

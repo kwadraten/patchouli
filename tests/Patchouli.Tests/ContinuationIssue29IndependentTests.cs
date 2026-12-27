@@ -140,9 +140,9 @@ public sealed class ContinuationIssue29IndependentTests
             DocumentBox[] lists = boxes.Where(box => box.BoxType == DocumentBoxType.List).ToArray();
             lists.Should().HaveCount(2);
             DocumentBox first = lists.Single(box =>
-                box.Payload is ListBoxPayload list && list.Markdown.Contains("Item one."));
+                box.Payload is PimListPayload list && PimContent.BaseText(list) == "Item one.");
             DocumentBox second = lists.Single(box =>
-                box.Payload is ListBoxPayload list && list.Markdown.Contains("Item two."));
+                box.Payload is PimListPayload list && PimContent.BaseText(list) == "Item two.");
             second.ContinuesFromBoxId.Should().Be(first.BoxId);
             second.ContinuationState.Should().BeNull();
         }

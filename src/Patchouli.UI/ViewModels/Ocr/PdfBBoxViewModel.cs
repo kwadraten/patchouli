@@ -68,6 +68,8 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
     public PdfWorkspaceViewModel Workspace { get; }
     public DocumentBoxId BoxId { get; }
     public DocumentBoxPayload? Payload { get; }
+    public bool IsPim => Payload is PimPayload;
+    public string? SaveError { get; private set; }
     public DocumentBoxId? ParentBoxId { get; }
     public DocumentBoxId? NextSiblingBoxId { get; }
     public DocumentBoxId? ContinuesFromBoxId { get; }
@@ -194,6 +196,7 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
     private async Task SaveTextAsync()
     {
+        SaveError = null;
         using IDisposable? operation = Workspace.EnterOperation();
         if (operation is null)
         {
@@ -211,9 +214,26 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
             return;
         }
 
+        DocumentBoxPayload payload;
+        if (Payload is PimPayload pim)
+        {
+            Result<PimPayload> decoded = PimCodec.Decode(Text ?? string.Empty, pim);
+            if (decoded.IsFailure)
+            {
+                SaveError = Workspace.Status = UiText.Format("FailedToUpdateText", decoded.ErrorMessage);
+                return;
+            }
+
+            payload = decoded.Value;
+        }
+        else
+        {
+            payload = PayloadForText(Text);
+        }
+
         HostServices services = await _main.ServicesAsync();
         int generation = _main.LibraryGeneration;
-        UpdateLeafCommand command = new(BoxId, BoxType, PayloadForText(Text), HeadingLevel, CodeLanguage,
+        UpdateLeafCommand command = new(BoxId, BoxType, payload, HeadingLevel, CodeLanguage,
             Payload is AlgorithmBoxPayload ? DocumentBoxType.Algorithm : null);
         Result result = await Task.Run(() => services.DocumentTreeEditor.UpdateLeafAsync(sessionId.Value, command));
         if (!_main.IsCurrentLibraryContext(services, generation) || Workspace.EditSessionId != sessionId)
@@ -223,7 +243,7 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
 
         if (result.IsFailure)
         {
-            Workspace.Status = UiText.Format("FailedToUpdateText", result.ErrorMessage);
+            SaveError = Workspace.Status = UiText.Format("FailedToUpdateText", result.ErrorMessage);
         }
         else
         {
@@ -474,6 +494,7 @@ public sealed partial class PdfBBoxViewModel : ViewModelBase
     {
         return payload switch
         {
+            PimPayload pim => PimCodec.Encode(pim).ToString(System.Xml.Linq.SaveOptions.DisableFormatting),
             TextBoxPayload value => value.Markdown,
             ListBoxPayload value => value.Markdown,
             TableBoxPayload value => TableContentAdapter.GetPlainText(value),

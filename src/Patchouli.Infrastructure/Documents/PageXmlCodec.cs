@@ -12,6 +12,7 @@ namespace Patchouli.Infrastructure.Documents;
 public static class PageXmlCodec
 {
     private const string Profile = "patchouli-page-2";
+    private const string PimProfile = "patchouli-page-3";
 
     public static string EncodePage(
         DocumentInstanceId documentId,
@@ -24,7 +25,7 @@ public static class PageXmlCodec
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageIndex);
         XElement root = new("page",
-            new XAttribute("profile", Profile),
+            new XAttribute("profile", boxes.Any(box => box.Payload is PimPayload) ? PimProfile : Profile),
             new XAttribute("document_id", documentId),
             new XAttribute("page_index", pageIndex.ToString(CultureInfo.InvariantCulture)),
             new XAttribute("source_revision", sourceRevision),
@@ -62,7 +63,8 @@ public static class PageXmlCodec
                 return Failure<PageXmlDocument>("The page XML contains unsupported attributes or elements.");
             }
 
-            if (root.Name != "page" || Attr(root, "profile") != Profile ||
+            if (root.Name != "page" || Attr(root, "profile") !=
+                (sourceBoxes.Any(box => box.Payload is PimPayload) ? PimProfile : Profile) ||
                 Attr(root, "document_id") != documentId.ToString() ||
                 Attr(root, "page_index") != pageIndex.ToString(CultureInfo.InvariantCulture))
             {
@@ -252,7 +254,11 @@ public static class PageXmlCodec
         }
 
         string? format = PayloadFormat(boxPayload);
-        if (format is not null)
+        if (boxPayload is PimPayload pim)
+        {
+            element.Add(PimCodec.Encode(pim));
+        }
+        else if (format is not null)
         {
             XElement payloadElement = new("payload", new XAttribute("format", format));
             if (text is null && box.Payload is MediaBoxPayload)
@@ -364,7 +370,15 @@ public static class PageXmlCodec
                 : Failure<DocumentBoxPayload?>("This box does not have a translatable payload.");
         }
 
-        if (children.Length != 1 || children[0].Name != "payload" ||
+        if (children.Length == 1 && Attr(children[0], "format") is "pim-v1" or "pim-list-v1")
+        {
+            Result<PimPayload> result = PimCodec.Decode(children[0], source.Payload!, requireTranslationStructure);
+            return result.IsSuccess && PimContent.Supports(source.BoxType, source.SubType, result.Value)
+                ? Result<DocumentBoxPayload?>.Success(result.Value)
+                : Failure<DocumentBoxPayload?>(result.ErrorMessage ?? "Invalid PIM box type.");
+        }
+
+        if (source.Payload is PimPayload || children.Length != 1 || children[0].Name != "payload" ||
             Attr(children[0], "format") != expectedFormat || children[0].HasElements)
         {
             return Failure<DocumentBoxPayload?>("The box payload element does not match its source format.");
@@ -446,7 +460,7 @@ public static class PageXmlCodec
         };
         using StringReader input = new(xml);
         using XmlReader reader = XmlReader.Create(input, settings);
-        return XDocument.Load(reader, LoadOptions.None);
+        return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
     }
 
     private static bool ValidateHierarchy(
@@ -476,6 +490,7 @@ public static class PageXmlCodec
     {
         return payload switch
         {
+            PimPayload pim => pim.ContentFormat + "-v1",
             EquationBoxPayload => "latex",
             AlgorithmBoxPayload => "markdown",
             CodeBoxPayload => "code",

@@ -512,6 +512,10 @@ internal static class DocumentMarkdownRenderer
     {
         string? fragment = box.Payload switch
         {
+            PimPayload pim when box.BoxType == DocumentBoxType.Title &&
+                                pim is not PimTextPayload { Blocks: [PimHeading] } =>
+                $"{new string('#', box.HeadingLevel ?? 1)} {PimContent.Markdown(pim)}",
+            PimPayload pim => PimContent.Markdown(pim),
             TextBoxPayload text when box.BoxType == DocumentBoxType.LegacyEquationInterline =>
                 string.IsNullOrWhiteSpace(text.Markdown) ? "[Equation]" : text.Markdown,
             TextBoxPayload text when box.BoxType == DocumentBoxType.Title =>

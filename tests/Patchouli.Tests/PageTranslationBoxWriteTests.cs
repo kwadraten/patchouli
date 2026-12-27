@@ -10,6 +10,36 @@ namespace Patchouli.Tests;
 
 public sealed class PageTranslationBoxWriteTests
 {
+    [Fact]
+    public async Task Pim_translation_roundtrips_as_structured_content_and_rejects_a_changed_reading()
+    {
+        await using TranslationTestContext context = await TranslationTestContext.CreateAsync();
+        DocumentBoxId id = DocumentBoxId.New();
+        PimTextPayload source = new([new PimParagraph([new PimRuby([new PimText("漢")], "かん")])]);
+        await context.CommitAsync(Leaf(id, 0, "source") with { Payload = source });
+
+        static async Task<XDocument> ReadAsync(TranslationTestContext testContext)
+        {
+            PageXmlTranslation page = (await testContext.Translations.GetPageXmlAsync(
+                testContext.DocumentId, testContext.PageId, 1)).Value;
+            return XDocument.Parse(page.Xml);
+        }
+
+        XDocument xml = await ReadAsync(context);
+        xml.Descendants("box").Single().SetAttributeValue("translated", "true");
+        xml.Descendants("text").Single().Value = "Han";
+        Result<PageTranslationStatus> saved = await context.Translations.PutPageXmlAsync(
+            context.DocumentId, context.PageId, 1, xml.ToString());
+        Assert.True(saved.IsSuccess, saved.ErrorMessage);
+        XDocument translated = await ReadAsync(context);
+        Assert.Equal("Han", translated.Descendants("text").Single().Value);
+        Assert.Equal("かん", translated.Descendants("ruby").Single().Attribute("rt")!.Value);
+        translated.Descendants("ruby").Single().SetAttributeValue("rt", "other");
+        Assert.True((await context.Translations.PutPageXmlAsync(
+            context.DocumentId, context.PageId, 1, translated.ToString())).IsFailure);
+        Assert.Equal("Han", (await ReadAsync(context)).Descendants("text").Single().Value);
+    }
+
     [Theory]
     [InlineData("* 本论文 **译文**", "\\* 本论文 **译文**", false)]
     [InlineData("12) 此表说明", "12\\) 此表说明", false)]

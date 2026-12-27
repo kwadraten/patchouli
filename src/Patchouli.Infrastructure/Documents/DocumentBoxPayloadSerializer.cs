@@ -13,6 +13,7 @@ internal static class DocumentBoxPayloadSerializer
         return normalized switch
         {
             null => null,
+            PimPayload pim => PimCodec.Serialize(pim),
             TextBoxPayload value => JsonSerializer.Serialize(value, Options),
             EquationBoxPayload value => JsonSerializer.Serialize(value, Options),
             ListBoxPayload value => JsonSerializer.Serialize(value, Options),
@@ -29,6 +30,19 @@ internal static class DocumentBoxPayloadSerializer
         if (json is null)
         {
             return null;
+        }
+
+        if (boxType != DocumentBoxType.Table && json.Contains("contentFormat", StringComparison.OrdinalIgnoreCase))
+        {
+            using JsonDocument document = JsonDocument.Parse(json);
+            if (document.RootElement.TryGetProperty("contentFormat", out _) ||
+                document.RootElement.TryGetProperty("contentFormatVersion", out _))
+            {
+                PimPayload pim = PimCodec.Deserialize(document.RootElement);
+                return PimContent.Supports(boxType, subType, pim)
+                    ? pim
+                    : throw new JsonException("PIM format does not match the box type.");
+            }
         }
 
         return Normalize(boxType switch
@@ -56,6 +70,7 @@ internal static class DocumentBoxPayloadSerializer
 
         DocumentBoxPayload normalized = payload switch
         {
+            PimPayload pim => pim,
             TextBoxPayload text => text with { Markdown = StorageText.NormalizeInvalidCodePoints(text.Markdown)! },
             EquationBoxPayload equation => equation with
             {

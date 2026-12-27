@@ -2,6 +2,7 @@ using Dapper;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Patchouli.Core.Conflicts;
+using Patchouli.Core.Documents;
 using Patchouli.Core.Operations;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Library;
@@ -57,6 +58,20 @@ public sealed class SnapshotBranchInspectionTests
         p.Value.TreeRevisionsToImport.Should().Be(1);
         p.Value.SearchUnitsToImport.Should().Be(1);
         System.Text.Json.JsonSerializer.Serialize(p.Value).Should().NotContain(c.Secret);
+    }
+
+    [Fact]
+    public async Task Importing_a_branch_with_structured_boxes_raises_the_destination_minimum()
+    {
+        await using Ctx context = await Ctx.Create(includePim: true);
+        SnapshotBranchInspectionInfo branch = (await context.Open()).Value;
+        BranchImportPlan plan = (await context.Service.BuildImportPlanAsync(branch, [], [context.Doc])).Value;
+        await using SqliteConnection connection = context.Db.ConnectionFactory.CreateConnection();
+        await connection.OpenAsync();
+        const string minimum = "select min_host_version from library_metadata;";
+        (await connection.ExecuteScalarAsync<string>(minimum)).Should().Be("0.4.2");
+        (await context.Service.ApplyImportPlanAsync(plan, true)).IsSuccess.Should().BeTrue();
+        (await connection.ExecuteScalarAsync<string>(minimum)).Should().Be("0.5.0");
     }
 
     [Fact]
@@ -414,7 +429,7 @@ public sealed class SnapshotBranchInspectionTests
         public DocumentInstanceId Doc { get; }
         public string Secret { get; }
 
-        public static async Task<Ctx> Create(bool includeLibrarySetting = false)
+        public static async Task<Ctx> Create(bool includeLibrarySetting = false, bool includePim = false)
         {
             TemporarySqliteDatabase db = TemporarySqliteDatabase.Create();
             string root = Directory
@@ -443,7 +458,7 @@ public sealed class SnapshotBranchInspectionTests
                     insert into document_instances(document_instance_id,item_id,file_asset_id,instance_type,is_primary,status,created_at,updated_at) values(@D,@I,@F,'primary_scan',1,'active',@N,@N);
                     insert into pages(page_id,document_instance_id,page_index,rotation,coordinate_basis,renderer_basis_version,created_at,updated_at) values(@P,@D,0,0,'normalized_page','test',@N,@N);
                     insert into document_tree_revisions(tree_revision_id,document_instance_id,page_id,source,status,is_current,created_at,committed_at) values(@R,@D,@P,'manual_edit','committed',1,@N,@N);
-                    insert into document_boxes(tree_revision_id,box_id,document_instance_id,page_id,box_type,bbox_x,bbox_y,bbox_width,bbox_height,payload_json,suppressed) values(@R,@O,@D,@P,'text',0.1,0.1,0.8,0.1,'{"markdown":"branch text"}',0);
+                    insert into document_boxes(tree_revision_id,box_id,document_instance_id,page_id,box_type,bbox_x,bbox_y,bbox_width,bbox_height,payload_json,suppressed) values(@R,@O,@D,@P,'text',0.1,0.1,0.8,0.1,@Payload,0);
                     insert into search_units(unit_id,document_instance_id,page_id,box_id,tree_revision_id,resolved_text,bbox_json,box_type,ordinal,status,created_at,updated_at) values(@U,@D,@P,@O,@R,'branch text','{"x":0.1,"y":0.1,"width":0.8,"height":0.1}','text',1,'current',@N,@N);
                     insert into document_commits(commit_id,document_instance_id,parent_commit_id,source,message,created_at) values(@C,@D,null,'manual_edit','branch commit',@N);
                     insert into document_commit_pages(commit_id,page_id,tree_revision_id) values(@C,@P,@R);
@@ -452,8 +467,16 @@ public sealed class SnapshotBranchInspectionTests
                     {
                         I = item.ToString(), L = lib.LibraryId.ToString(), N = now, X = IdentifierId.New().ToString(),
                         F = FileAssetId.New().ToString(), D = doc.ToString(), P = page.ToString(), R = rev.ToString(),
-                        O = box.ToString(), U = unit.ToString(), C = commitId.ToString(), S = secret
+                        O = box.ToString(), U = unit.ToString(), C = commitId.ToString(), S = secret,
+                        Payload = includePim
+                            ? PimCodec.Serialize(new PimTextPayload([new PimParagraph([new PimText("branch text")])]))
+                            : """{"markdown":"branch text"}"""
                     });
+                if (includePim)
+                {
+                    await cn.ExecuteAsync("update library_metadata set min_host_version = '0.5.0';");
+                }
+
                 if (includeLibrarySetting)
                 {
                     await cn.ExecuteAsync(
@@ -474,6 +497,10 @@ public sealed class SnapshotBranchInspectionTests
                 await cn.OpenAsync();
                 await cn.ExecuteAsync(
                     "delete from document_commit_pages; delete from document_commits; delete from items; delete from search_index_status; delete from library_setting_records;");
+                if (includePim)
+                {
+                    await cn.ExecuteAsync("update library_metadata set min_host_version = '0.4.2';");
+                }
             }
 
             return new Ctx(db, root,

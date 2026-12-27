@@ -145,6 +145,7 @@ internal static class TranslationPageValidator
 
         return box.Payload switch
         {
+            PimPayload pim => PimContent.TranslationText(pim),
             TextBoxPayload textBox => textBox.Markdown ?? string.Empty,
             ListBoxPayload listBox => listBox.Markdown ?? string.Empty,
             TableBoxPayload tableBox => TableContentAdapter.TryGetHtml(tableBox, out string html)
@@ -189,6 +190,7 @@ internal static class TranslationPageValidator
             : null;
         return payload switch
         {
+            PimPayload pim => ClonePim(pim),
             TextBoxPayload text => text with { Annotations = annotations },
             EquationBoxPayload equation => equation with { Annotations = annotations },
             ListBoxPayload list => list with { Annotations = annotations },
@@ -327,12 +329,19 @@ internal static class TranslationPageValidator
             : null;
     }
 
+    private static PimPayload ClonePim(PimPayload payload)
+    {
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(PimCodec.Serialize(payload));
+        return PimCodec.Deserialize(document.RootElement);
+    }
+
     private static DocumentBoxPayload? CreateTranslatedPayload(
         DocumentBoxPayload? payload,
         string translated)
     {
         return payload switch
         {
+            PimPayload pim => PimCodec.WithTranslationLeaves(pim, [translated]),
             TextBoxPayload textBox => new TextBoxPayload(translated)
             {
                 Annotations = textBox.Annotations
@@ -361,6 +370,14 @@ internal static class TranslationPageValidator
         if (candidate is null || original is null || candidate.GetType() != original.GetType())
         {
             return null;
+        }
+
+        if (original is PimPayload pim && candidate is PimPayload translated)
+        {
+            return PimContent.IsValid(translated) &&
+                   PimCodec.SameStructure(PimCodec.Encode(pim), PimCodec.Encode(translated))
+                ? translated with { Annotations = SnapshotAnnotations(pim.Annotations) }
+                : null;
         }
 
         string? candidateText = candidate switch

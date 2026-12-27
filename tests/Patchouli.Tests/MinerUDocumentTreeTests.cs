@@ -68,7 +68,8 @@ public sealed class MinerUDocumentTreeTests
                 markdownSource: compiled.Markdown);
             scene.Blocks.Should().Contain(block => block.Kind == "equation" && block.Image != null);
             string xml = PageXmlCodec.EncodePage(context.DocumentId, 2, revision, boxes);
-            xml.Should().Contain("profile=\"patchouli-page-2\"").And.Contain("<image kind=\"page-region\"").And
+            boxes[3].Payload.Should().BeOfType<PimListPayload>().Which.Ordered.Should().BeNull();
+            xml.Should().Contain("profile=\"patchouli-page-3\"").And.Contain("<image kind=\"page-region\"").And
                 .NotContain("base_type").And
                 .NotContain("DO_NOT_PERSIST");
             System.Xml.Linq.XElement equation = System.Xml.Linq.XDocument.Parse(xml).Descendants("box")

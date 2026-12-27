@@ -23,6 +23,57 @@ namespace Patchouli.Tests;
 public sealed class SearchUnitFtsBoxTreeTests
 {
     [Fact]
+    public async Task Pim_protects_the_library_and_indexes_body_and_readings_separately()
+    {
+        await using Context context = await Context.CreateAsync();
+        await using SqliteConnection connection = context.ConnectionFactory.CreateConnection();
+        await connection.OpenAsync();
+        await connection.ExecuteAsync("update library_metadata set min_host_version = '0.4.2';");
+        DocumentInstanceId document = context.Document.DocumentInstanceId;
+        PageId page = context.Page.PageId;
+        DocumentBoxId id = DocumentBoxId.New();
+        DocumentTreeRevision original = (await context.Trees.BeginWorkingRevisionAsync(document, page,
+            [
+                new DocumentBoxSeed(id, null, 0, DocumentBoxType.Text, null,
+                    new NormalizedBBox(.1, .1, .8, .1), new TextBoxPayload("漢文"))
+            ],
+            DocumentTreeRevisionSource.Import)).Value;
+        (await context.Trees.CommitWorkingRevisionAsync(original.TreeRevisionId)).IsSuccess.Should().BeTrue();
+        const string minimum = "select min_host_version from library_metadata;";
+        (await connection.ExecuteScalarAsync<string>(minimum)).Should().Be("0.4.2");
+        PimTextPayload payload = new([
+            new PimParagraph([
+                new PimRuby([new PimText("漢")], "かん"), new PimKunten("レ"), new PimText("文")
+            ])
+        ]);
+        PageEditSession draft = (await context.Trees.BeginPageEditAsync(document, page)).Value;
+        (await ((IDocumentTreeEditor)context.Trees).UpdateLeafAsync(draft.SessionId,
+                new UpdateLeafCommand(id, DocumentBoxType.Text, payload)))
+            .IsSuccess.Should().BeTrue();
+        (await connection.ExecuteScalarAsync<string>(minimum)).Should().Be("0.5.0");
+        (await context.Trees.CommitPageEditAsync(draft.SessionId)).IsSuccess.Should().BeTrue();
+        (await context.Trees.ListBoxesAsync(original.TreeRevisionId)).Value.Single().Payload.Should()
+            .Be(new TextBoxPayload("漢文"));
+        (await context.Units.RebuildForDocumentInstanceAsync(document)).IsSuccess.Should().BeTrue();
+        (await context.Index.RebuildFtsForDocumentInstanceAsync(document)).IsSuccess.Should().BeTrue();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("漢文"))).Value.Results.Single()
+            .MatchedUnits.Single().Text.Should().Be("漢文");
+        (await context.Search.SearchLibraryAsync(new SearchRequest("かん"))).Value.Results.Should().BeEmpty();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:かん"))).Value.Results.Single()
+            .MatchedUnits.Single().BoxId.Should().Be(id);
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:漢文"))).Value.Results.Should().BeEmpty();
+        (await connection.ExecuteScalarAsync<string>(
+                "select reading_text from fts_row_map where reading_text is not null;"))
+            .Should().Be("かん レ");
+        await connection.ExecuteAsync("alter table fts_row_map drop column reading_text;");
+        (await context.Search.SearchLibraryAsync(new SearchRequest("漢文"))).Value.Results.Should().ContainSingle();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:かん"))).Value.Results.Should().BeEmpty();
+        (await context.Index.RebuildFtsForLibraryAsync()).IsSuccess.Should().BeTrue();
+        (await context.Search.SearchLibraryAsync(new SearchRequest("reading:かん", document))).Value.Results.Single()
+            .MatchedUnits.Single().Text.Should().Be("かん レ");
+    }
+
+    [Fact]
     public async Task Whole_book_search_can_return_every_matching_box_on_a_page()
     {
         await using Context context = await Context.CreateAsync();

@@ -119,6 +119,12 @@ public sealed class TranslationStructureValidator
 
             string expected = Describe(originalBlocks[index], original.Markdown);
             string actual = Describe(translatedBlocks[index], translatedSource);
+            if (expected == "list" && actual == "list")
+            {
+                expected = DescribeList(Slice(original.Markdown, originalBlocks[index]));
+                actual = DescribeList(Slice(translatedSource, translatedBlocks[index]));
+            }
+
             if (!string.Equals(expected, actual, StringComparison.Ordinal))
             {
                 errors.Add(new TranslationStructureError(index, expected, actual));
@@ -172,6 +178,10 @@ public sealed class TranslationStructureValidator
             {
                 storage[boxId] = stored;
             }
+            else if (box.Payload is PimPayload)
+            {
+                errors.Add(new TranslationStructureError(0, "patchouli-page-3 XML", "lossy Markdown translation"));
+            }
             else if (box.Payload is TableBoxPayload table && TableContentAdapter.TryGetHtml(table, out _))
             {
                 errors.Add(new TranslationStructureError(0,
@@ -191,6 +201,19 @@ public sealed class TranslationStructureValidator
             "table" => DescribeTable(Slice(source, block)),
             _ => block.Kind
         };
+    }
+
+    private static string DescribeList(string markdown)
+    {
+        static string Shape(Markdig.Syntax.ListBlock list)
+        {
+            string items = string.Join(",", list.OfType<Markdig.Syntax.ListItemBlock>().Select(item =>
+                "(" + string.Join(",", item.OfType<Markdig.Syntax.ListBlock>().Select(Shape)) + ")"));
+            return (list.IsOrdered ? "ordered" : "bullet") + "[" + items + "]";
+        }
+
+        return "list " + string.Join(",",
+            Markdig.Markdown.Parse(markdown).OfType<Markdig.Syntax.ListBlock>().Select(Shape));
     }
 
     private static string DescribeTable(string markdown)

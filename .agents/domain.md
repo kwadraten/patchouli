@@ -17,7 +17,7 @@ Before exploring, read these when they exist:
 - `.agents/CONTEXT.md` for project domain language and glossary.
 - `.agents/adr/` for architectural decision records relevant to the area being changed.
 - `.agents/issue-tracker.md` for issue-driven product work; there is no dedicated PRD document.
-- `.agents/protocols/` for normative contracts: `mcp-protocol.md` for MCP/CLI, `remote-catalog.md` for the peer wire and edit lifecycle, `extension-contracts.md` for FSX, and `ocr-normalization.md` for OCR content semantics.
+- `.agents/protocols/mcp-protocol.md` for MCP/CLI and page XML. The same directory contains `remote-catalog.md` for the peer wire and edit lifecycle, `extension-contracts.md` for FSX, and `ocr-normalization.md` for OCR content semantics.
 - `.agents/palettes/` for the selectable UI color palettes (one `DESIGN.md` per palette).
 - `.agents/skills/patchouli/` is the single Agent Skill Patchouli distributes to external agents (issue #23). It is the source of truth for user-facing usage guidance, including FSX extension authoring (`references/EXTENDING.md`). Repository contracts under `.agents/` stay normative for implementation; the skill states only delivered behaviour, including the static Plugin find/fetch/send surface plus declared `[[ui.views]]` view descriptors and their desktop containers, and must not describe planned capabilities as available.
 

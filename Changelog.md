@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.5.0（开发中）
+
+- 页面框树新增 PIM v1 结构化正文和列表载荷，可保留振假名、训点、割注、残损、实体范围和列表项身份。旧版 Markdown 修订继续按原格式读取。
+- 结构化页面通过 patchouli-page-3 XML 交换。正文、读音和翻译分别从同一份语义树生成。写入 PIM 后，书库要求使用 0.5.0 或更新的宿主。
+
 ## 0.4.4
 
 发布：2026-12-27 · [GitHub Release](https://github.com/kwadraten/patchouli/releases/tag/0.4.4) · [提交记录](https://github.com/kwadraten/patchouli/compare/v0.4.3...0.4.4)

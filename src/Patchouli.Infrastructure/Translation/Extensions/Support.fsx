@@ -389,7 +389,13 @@ module Support =
         | None -> None
 
     let segment (maxCharacters: int) (box: ExtensionBox) =
-        if String.Equals(box.Type, "table", StringComparison.OrdinalIgnoreCase) then
+        if box.Payload :? PimPayload then
+            PimCodec.TranslationLeaves(nonNull box.Payload :?> PimPayload)
+            |> Array.mapi (fun index text ->
+                let key = "p" + index.ToString(CultureInfo.InvariantCulture)
+                segmentText maxCharacters box (box.Id.ToString()) (Some key) index text.Length text)
+            |> Array.concat
+        elif String.Equals(box.Type, "table", StringComparison.OrdinalIgnoreCase) then
             let invalidTable () =
                 [| { Box = box; Id = box.Id.ToString() + "#invalid-table"; PartIndex = 1; Text = String.Empty
                      TableCellKey = None; TableCellStart = -1; TableCellLength = 0
@@ -578,7 +584,14 @@ module Support =
                                   key, cellSegments |> Array.sortBy (fun segment -> segment.PartIndex))
                     let invalidOutcome () = ExtensionBoxOutcome(box.Id, ExtensionBoxOutcomeKind.Failed, null, null,
                         "translation_table_invalid", "The table payload could not be reconstructed safely.")
-                    if String.Equals(box.Type, "list", StringComparison.OrdinalIgnoreCase) then
+                    if box.Payload :? PimPayload then
+                        let leaves = cells |> Array.sortBy (fun (_, parts) -> cellStart parts)
+                                           |> Array.map (fun (_, parts) -> cellText parts)
+                        match PimCodec.WithTranslationLeaves(nonNull box.Payload :?> PimPayload, leaves) with
+                        | null -> Task.FromResult(ExtensionBoxOutcome(box.Id, ExtensionBoxOutcomeKind.Failed, null, null,
+                                      "translation_pim_invalid", "The translated text does not match the PIM structure."))
+                        | payload -> Task.FromResult(ExtensionBoxOutcome.FromPayload(box.Id, payload))
+                    elif String.Equals(box.Type, "list", StringComparison.OrdinalIgnoreCase) then
                         // Item texts splice back under their original markers; continuation
                         // lines are re-indented to the item's content column.
                         let source = box.Text |> Option.ofObj |> Option.defaultValue String.Empty

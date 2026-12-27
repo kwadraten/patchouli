@@ -104,10 +104,10 @@ converted once through the safe Markdown pipeline. Conversions never round-trip 
 a second representation, and a table block with no cells, HTML, or text degrades to a
 non-blocking `[Table]` placeholder warning instead of rejecting the document.
 
-Middle JSON `superscript` and `subscript` spans use the existing Markdig `^` and `~`
-syntax. The current safe Markdown pipeline has no underline representation and disables
-raw HTML; an `underline` text span therefore fails explicitly with
-`unsupported_middle_semantics` rather than losing its style. The MinerU region OCR
+Middle JSON blocks containing `underline`, `ruby` or `phonetic` spans use PIM v1.
+Ruby and phonetic spans require an explicit reading. Lists and indexes use PIM
+list items with host-assigned IDs. Ordinary Markdown blocks retain Markdig `^`
+and `~` syntax for superscript and subscript. The MinerU region OCR
 shortcut accepts only ordinary text boxes. If structured content is returned, it asks
 the user to use full-page or structured OCR review instead of flattening a table,
 equation, code block, or other semantic box into a text leaf.

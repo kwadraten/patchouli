@@ -555,6 +555,13 @@ public sealed class PageTranslationService : IPageTranslationService
             return BoxPayloadFailure(source.BoxId, leafValidation.ErrorMessage ?? "The translated payload is invalid.");
         }
 
+        if (source.Payload is PimPayload pim && replacement is PimPayload translated)
+        {
+            return PimCodec.SameStructure(PimCodec.Encode(pim), PimCodec.Encode(translated))
+                ? Result<string>.Success(PimCodec.Serialize(translated with { Annotations = null }))
+                : BoxPayloadFailure(source.BoxId, "A PIM translation must retain the original structure.");
+        }
+
         if (source.Payload is TableBoxPayload diagnosticSourceTable &&
             replacement is TableBoxPayload diagnosticReplacementTable &&
             !string.Equals(diagnosticSourceTable.Html, diagnosticReplacementTable.Html, StringComparison.Ordinal) &&

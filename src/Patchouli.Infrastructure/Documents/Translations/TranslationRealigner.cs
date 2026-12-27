@@ -115,12 +115,35 @@ public sealed class TranslationRealigner
     }
 
     /// <summary>
-    /// Content hash of a box's compiled source fragment. Two boxes produce the same hash only
-    /// when their type and rendered markdown are identical, which is precisely the condition
-    /// under which a stored translation stays valid.
+    /// Hashes the translatable content and structural identity. PIM reading annotations,
+    /// physical lines and styling can change without invalidating a translation.
     /// </summary>
     public static string ComputeSourceHash(DocumentBox box)
     {
+        if (box.Payload is PimPayload pim)
+        {
+            string semantic = pim is PimListPayload list
+                ? JsonSerializer.Serialize(list.Items.Select(item => new
+                {
+                    item.ItemId, item.Level, item.ContinuesPrevItem,
+                    Text = PimContent.TranslationText(new PimTextPayload([new PimParagraph(item.Content)]))
+                }))
+                : JsonSerializer.Serialize(((PimTextPayload)pim).Blocks
+                    .Where(block => block is not PimNoteBlock)
+                    .Select(block => new
+                    {
+                        Kind = block switch
+                        {
+                            PimHeading heading => $"heading-{heading.Level}",
+                            PimQuote => "quote",
+                            PimOpaqueBlock => "opaque",
+                            _ => "paragraph"
+                        },
+                        Text = PimContent.TranslationText(new PimTextPayload([block]))
+                    }));
+            return Blake3Hash.ComputeUtf8($"{box.BoxType}\u001fpim-v1\u001f{semantic}");
+        }
+
         string fragment = box.Payload is TableBoxPayload table
             ? TableContentAdapter.GetSemanticFingerprint(table)
             : DocumentMarkdownRenderer.CompileBoxFragment(box, false) ?? string.Empty;

@@ -222,6 +222,12 @@ public sealed partial class BoxEditorDialog : Window
             else
             {
                 await viewModel.SaveTextCommand.ExecuteAsync();
+                if (viewModel.SaveError is { } error)
+                {
+                    TableEditorError.Text = error;
+                    TableEditorError.IsVisible = true;
+                    return;
+                }
             }
 
             Close();

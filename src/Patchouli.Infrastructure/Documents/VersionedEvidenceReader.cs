@@ -210,6 +210,8 @@ public sealed class VersionedEvidenceReader : IVersionedEvidenceReader
     {
         string fragment = box.Payload switch
         {
+            PimPayload => DocumentMarkdownRenderer.CompileBoxFragment(
+                box with { Payload = box.Payload with { Annotations = null } }, false) ?? string.Empty,
             TextBoxPayload text when box.BoxType == DocumentBoxType.Title =>
                 $"{new string('#', box.HeadingLevel ?? 1)} {text.Markdown.Trim()}",
             TextBoxPayload text => text.Markdown,

@@ -2125,6 +2125,7 @@ public sealed partial class PdfWorkspaceViewModel : ViewModelBase
     {
         return box.Payload switch
         {
+            PimPayload pim => PimContent.Markdown(pim),
             TextBoxPayload value => value.Markdown,
             ListBoxPayload value => value.Markdown,
             TableBoxPayload value => value.Markdown,

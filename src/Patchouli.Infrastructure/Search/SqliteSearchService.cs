@@ -25,6 +25,16 @@ public sealed class SqliteSearchService : ISearchService
     public async Task<Result<SearchResultPage>> SearchLibraryAsync(SearchRequest request,
         CancellationToken cancellationToken = default)
     {
+        const string readingPrefix = "reading:";
+        bool readings = request.Query?.StartsWith(readingPrefix, StringComparison.OrdinalIgnoreCase) == true;
+        if (readings)
+        {
+            request = request with
+            {
+                Query = request.Query![readingPrefix.Length..].Trim(), DisableQueryRewrite = true
+            };
+        }
+
         if (string.IsNullOrWhiteSpace(request.Query))
         {
             return Result<SearchResultPage>.Failure(AppErrorCodes.ValidationFailed, "Search query is required.");
@@ -113,8 +123,16 @@ public sealed class SqliteSearchService : ISearchService
             string documentScopePredicate = request.DocumentInstanceId is null
                 ? string.Empty
                 : "and su.document_instance_id = @DocumentInstanceId";
+            if (readings && (!useFtsCandidates ||
+                             !await SearchFtsCacheWriter.HasReadingColumnAsync(connection, null, cancellationToken)))
+            {
+                return Result<SearchResultPage>.Success(new SearchResultPage([], null, 0,
+                    SearchIndexStatusValue.Stale, "Rebuild the full-text index to search readings."));
+            }
+
+            string textProjection = readings ? "coalesce(fm.reading_text, '')" : "su.resolved_text";
             string exactPredicate = string.Join(" OR ",
-                queries.Select((_, index) => $"{ExactContainsFunction}(su.resolved_text, @ExactQuery{index})"));
+                queries.Select((_, index) => $"{ExactContainsFunction}({textProjection}, @ExactQuery{index})"));
             connection.CreateFunction<string, string, bool>(ExactContainsFunction,
                 static (text, query) => text.Contains(query, StringComparison.OrdinalIgnoreCase),
                 true);
@@ -149,7 +167,7 @@ public sealed class SqliteSearchService : ISearchService
                     $"""
                      with matched_candidates as materialized (
                          select su.unit_id as UnitId, su.page_id as PageId, su.box_id as BoxId,
-                                su.resolved_text as Text, su.box_type as BoxType,
+                                {textProjection} as Text, su.box_type as BoxType,
                                 su.ordinal as Ordinal, su.tree_revision_id as TreeRevisionId,
                                 i.item_id as ItemId, i.title as ItemTitle, di.document_instance_id as DocumentInstanceId,
                                 p.page_label as PageLabel, p.page_index as PageIndex

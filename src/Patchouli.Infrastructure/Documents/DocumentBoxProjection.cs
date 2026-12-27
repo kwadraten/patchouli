@@ -39,6 +39,7 @@ internal static class DocumentBoxProjection
         "(b.box_type <> 'logical_page' or b.payload_json is not null) and not (" +
         "(b.continues_from_box_id is not null or b.continuation_state is not null) and " +
         "b.box_type in ('text', 'ref_text', 'list', 'table') and " +
+        "coalesce(json_extract(b.payload_json, '$.contentFormat'), '') not in ('pim', 'pim-list') and " +
         $"trim(coalesce(json_extract(b.payload_json, '$.markdown'), ''), {SqlWhitespace}) = '' and " +
         $"trim(coalesce(json_extract(b.payload_json, '$.html'), ''), {SqlWhitespace}) = '')";
 
@@ -92,6 +93,7 @@ internal static class DocumentBoxProjection
     {
         string plainText = box.Payload switch
         {
+            PimPayload pim => PimContent.BaseText(pim),
             TextBoxPayload text => markdown.ToPlainText(text.Markdown),
             AlgorithmBoxPayload algorithm => markdown.ToPlainText(algorithm.Markdown),
             EquationBoxPayload equation => equation.Latex,

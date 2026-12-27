@@ -135,11 +135,22 @@ replacement preserves input order, including entries sharing a creation timestam
 The CSL `call-number` field maps to the internal `call_number` identifier scheme; the older
 hyphenated scheme spelling is accepted and normalized on write.
 
-Page XML uses profile `patchouli-page-2`. The page identifies its document, one-based page,
+Page XML uses `patchouli-page-3` when any box contains PIM and `patchouli-page-2`
+otherwise. The page identifies its document, one-based page,
 source revision, translation version, and completeness. Boxes retain stable IDs and source
 structure; payloads wrap existing Markdown, LaTeX, code, or descriptions. Suppressed nodes,
 including page footnotes, are included. Only image-formula page-region geometry is exposed; local paths, media asset locations,
 and secrets are not exposed. XML processing disables DTDs and external entities.
+
+PIM v1 stores a typed JSON tree in the leaf box. Page XML projects its blocks or
+list items as children of `<payload format="pim-v1">` or `<payload format="pim-list-v1">`.
+For example, `<paragraph><ruby rt="かん" side="right" kind="furigana"><text>漢</text></ruby><text>文</text></paragraph>`
+contributes `漢文` to body search and `かん` to a `reading:かん` search.
+Source XML edits preserve opaque fragments and the list's `nextSeq`. Keep each
+existing item's `itemId` and omit it on new items so the host can assign an ID.
+Translation XML edits may change body text leaves while retaining annotations,
+readings, node attributes and list structure. The first PIM write raises the
+library's minimum host version to at least 0.5.0.
 
 Continuation (MinerU v4 `continues_prev`) is expressed as independent box metadata, never
 mixed into payload text. A box that continues an earlier box carries
@@ -488,7 +499,7 @@ RANGES
 CANONICAL REPRESENTATIONS
   item URI             CSL/application YAML profile `patchouli-item-1`
   text document URI    Document outline, owning item link, and page links
-  text page URI        Page XML profile `patchouli-page-2`, box metadata and payloads
+  text page URI        Page XML profile `patchouli-page-2` or `patchouli-page-3`, box metadata and payloads
   text page ?rev=&box= URI  Versioned evidence text, source mapping, and owning item link
   text page-map URI    Page-map YAML profile `patchouli-page-map-1` (or the empty-map projection)
   translation document URI  Page list with per-page translation status

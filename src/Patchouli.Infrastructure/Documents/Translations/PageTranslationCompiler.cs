@@ -124,7 +124,7 @@ public sealed class PageTranslationCompiler : IPageTranslationCompiler
 /// <summary>
 /// Converts a box's translated page fragment into the storage form kept in
 /// <c>translation_boxes</c> and back. Titles store plain text, equations store LaTeX and code
-/// boxes store raw code; every other payload stores its markdown fragment verbatim.
+/// boxes store raw code and PIM translations retain the typed payload.
 /// </summary>
 internal static class TranslationBoxCodec
 {
@@ -135,6 +135,7 @@ internal static class TranslationBoxCodec
     {
         return box.Payload switch
         {
+            PimPayload => ReadPimTranslation(box, stored),
             TextBoxPayload => new TextBoxPayload(stored),
             EquationBoxPayload equation => equation with { Latex = stored },
             AlgorithmBoxPayload algorithm => algorithm with { Markdown = stored },
@@ -145,6 +146,27 @@ internal static class TranslationBoxCodec
                 new MediaBoxPayload(media.AssetId, description),
             _ => null
         };
+    }
+
+    private static PimPayload? ReadPimTranslation(DocumentBox source, string stored)
+    {
+        try
+        {
+            using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(stored);
+            PimPayload translated = PimCodec.Deserialize(document.RootElement);
+            if (source.Payload is not PimPayload current || current.GetType() != translated.GetType())
+            {
+                return null;
+            }
+
+            // Realignment retains translations across reading, mark and physical line edits.
+            return PimCodec.WithTranslationLeaves(current, PimCodec.TranslationLeaves(translated))
+                   ?? translated with { Annotations = current.Annotations };
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     public static string? ToStorage(DocumentBox box, string fragment)
@@ -222,6 +244,10 @@ internal static class TranslationBoxCodec
         string value = stored ?? string.Empty;
         return box.Payload switch
         {
+            PimPayload => ReadPimTranslation(box, value) is { } pim
+                ? DocumentMarkdownRenderer.CompileBoxFragment(box with { Payload = pim with { Annotations = null } },
+                    false)
+                : null,
             TextBoxPayload when box.BoxType == DocumentBoxType.Title =>
                 $"{new string('#', Math.Clamp(box.HeadingLevel ?? 1, 1, 6))} {value.Trim()}",
             TextBoxPayload => value,

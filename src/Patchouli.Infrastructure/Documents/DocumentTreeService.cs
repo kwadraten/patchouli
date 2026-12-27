@@ -9,6 +9,7 @@ using Patchouli.Core.Layout;
 using Patchouli.Core.Library;
 using Patchouli.Core.Results;
 using Patchouli.Core.Time;
+using Patchouli.Core.Update;
 using Patchouli.Infrastructure.Database;
 
 namespace Patchouli.Infrastructure.Documents;
@@ -1164,6 +1165,11 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
             }
 
             string boxType = command.BoxType.Trim();
+            if (!PimCodec.CanReplace(boxes[index].Payload, command.Payload))
+            {
+                return Mutation<DocumentBox>.Failure("The PIM format, opaque content or list identities are invalid.");
+            }
+
             DocumentBox updated = boxes[index] with
             {
                 BoxType = boxType,
@@ -1264,6 +1270,13 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
                 }
 
                 DocumentBox original = boxes[index];
+                if (original.Payload is PimPayload &&
+                    (command.FirstPayload is not PimPayload || command.SecondPayload is not PimPayload))
+                {
+                    return Mutation<IReadOnlyList<DocumentBox>>.Failure(
+                        "Splitting PIM content requires structured fragments.");
+                }
+
                 DocumentBox first = original with
                 {
                     BoxId = DocumentBoxId.New(),
@@ -1326,6 +1339,11 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
                 }
 
                 DocumentBox first = selected[0];
+                if (selected.Any(box => box.Payload is PimPayload) && command.Payload is not PimPayload)
+                {
+                    return Mutation<DocumentBox>.Failure("Merging PIM content requires a structured payload.");
+                }
+
                 if (selected.Any(box => box.ParentBoxId != first.ParentBoxId || box.BoxType != first.BoxType ||
                                         box.HeadingLevel != first.HeadingLevel))
                 {
@@ -1371,6 +1389,7 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
     {
         return payload switch
         {
+            PimPayload => true,
             TextBoxPayload value => !string.IsNullOrWhiteSpace(value.Markdown),
             EquationBoxPayload value => !string.IsNullOrWhiteSpace(value.Latex) || value.HasImage,
             AlgorithmBoxPayload value => !string.IsNullOrWhiteSpace(value.Markdown),
@@ -2401,12 +2420,30 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
 
     private const int BoxWriteBatchSize = 500;
 
+    internal static async Task RequirePimHostAsync(SqliteConnection connection, DbTransaction transaction)
+    {
+        const string required = "0.5.0";
+        string? minimum = await connection.ExecuteScalarAsync<string?>(
+            "select min_host_version from library_metadata limit 1;", transaction: transaction);
+        if (string.IsNullOrWhiteSpace(minimum) ||
+            UpdateVersion.Parse(minimum).CompareTo(UpdateVersion.Parse(required)) < 0)
+        {
+            await connection.ExecuteAsync(
+                "update library_metadata set min_host_version = @Required;", new { Required = required }, transaction);
+        }
+    }
+
     private static async Task ReplaceBoxesAsync(
         SqliteConnection connection,
         DbTransaction transaction,
         DocumentTreeRevisionId revisionId,
         IReadOnlyList<DocumentBox> boxes)
     {
+        if (boxes.Any(box => box.Payload is PimPayload))
+        {
+            await RequirePimHostAsync(connection, transaction);
+        }
+
         await connection.ExecuteAsync(
             "delete from document_boxes where tree_revision_id = @RevisionId;",
             new { RevisionId = revisionId.ToString() },
@@ -2424,6 +2461,11 @@ public sealed partial class DocumentTreeService : IDocumentTreeService, IDocumen
         IReadOnlyList<DocumentBox> original,
         IReadOnlyList<DocumentBox> updated)
     {
+        if (updated.Any(box => box.Payload is PimPayload))
+        {
+            await RequirePimHostAsync(connection, transaction);
+        }
+
         Dictionary<DocumentBoxId, DocumentBox> oldById = original.ToDictionary(box => box.BoxId);
         Dictionary<DocumentBoxId, DocumentBox> newById = updated.ToDictionary(box => box.BoxId);
         DocumentBox[] changed = updated.Where(box =>

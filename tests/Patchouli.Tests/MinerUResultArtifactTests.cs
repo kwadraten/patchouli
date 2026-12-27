@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using FluentAssertions;
+using Patchouli.Core.Documents;
 using Patchouli.Core.Ids;
 using Patchouli.Core.Layout;
 using Patchouli.Core.Results;
@@ -138,16 +139,22 @@ public sealed class MinerUResultArtifactTests
     }
 
     [Fact]
-    public void Does_not_drop_unsupported_middle_styles_to_use_a_legacy_projection()
+    public void Preserves_underlined_text_and_ruby_in_the_authoritative_middle_payload()
     {
         string underline = Middle.Replace("\"content\":\"selected\"",
-            "\"content\":\"selected\",\"styles\":[\"underline\"]", StringComparison.Ordinal);
+            "\"content\":\"selected\",\"styles\":[\"underline\"]},{\"type\":\"ruby\",\"content\":\"字\",\"rt\":\"じ\"",
+            StringComparison.Ordinal);
         WithZip([("middle_json.json", underline), ("paper_content_list.json", Flat)], path =>
         {
             Result<string> result = new MinerUResultParser().ParsePlainText(new MinerUPreparedResult(path, [], null));
-            result.ErrorCode.Should().Be("unsupported_middle_semantics");
-            result.ErrorMessage.Should().Contain("middle_json.json").And.Contain("underline")
-                .And.Contain("No fallback was attempted");
+            result.Value.Should().Be("selected字");
+            using MinerUZipReader reader = MinerUZipReader.Open(path);
+            MinerUContentBlock block = MinerUResultArtifactReader.Read(reader).Value.Document.Pages.Single().Blocks
+                .Single();
+            PimTextPayload payload = block.Structured.Should().BeOfType<PimTextPayload>().Subject;
+            PimContent.ReadingText(payload).Should().Be("じ");
+            payload.Blocks.Single().Should().BeOfType<PimParagraph>().Which.C.First()
+                .Should().BeOfType<PimMark>().Which.Kind.Should().Be("underline");
         });
     }
 

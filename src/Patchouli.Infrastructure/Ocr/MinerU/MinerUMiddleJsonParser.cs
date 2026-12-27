@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Patchouli.Core.Documents;
 
 namespace Patchouli.Infrastructure.Ocr.MinerU;
 
@@ -18,6 +19,7 @@ internal static class MinerUMiddleJsonParser
         }
 
         JsonArray result = [];
+        List<List<PimPayload?>> structured = [];
         int previousPage = -1;
         foreach (JsonElement page in root.GetProperty("pages").EnumerateArray())
         {
@@ -29,6 +31,8 @@ internal static class MinerUMiddleJsonParser
 
             previousPage = pageIndex;
             JsonArray blocks = [];
+            List<PimPayload?> payloads = [];
+            structured.Add(payloads);
             int previousOrder = -1;
             foreach (JsonElement block in page.GetProperty("blocks").EnumerateArray())
             {
@@ -39,7 +43,8 @@ internal static class MinerUMiddleJsonParser
                 }
 
                 previousOrder = order;
-                blocks.Add(ConvertBlock(block));
+                blocks.Add(ConvertBlock(block, out PimPayload? payload));
+                payloads.Add(payload);
             }
 
             // Keep empty pages and original source page numbers, including selected-page results.
@@ -51,11 +56,23 @@ internal static class MinerUMiddleJsonParser
             new MinerUContentListParser().Parse(new JsonObject { ["pages"] = result }.ToJsonString())
             ?? throw new InvalidOperationException("Middle JSON contains no readable pages.");
         // Middle JSON 2.0 是 v4 产物：continues_prev 显式标记是唯一接续来源，绝不走旧版空框推断。
-        return parsed with { ContinuationSemantics = MinerUContinuationSemantics.Explicit };
+        return parsed with
+        {
+            ContinuationSemantics = MinerUContinuationSemantics.Explicit,
+            Pages = parsed.Pages.Select((page, pageIndex) => page with
+            {
+                Blocks = page.Blocks.Select((block, index) => block with
+                {
+                    Structured = structured[pageIndex][index]
+                }).ToArray()
+            }).ToArray()
+        };
     }
 
-    private static JsonObject ConvertBlock(JsonElement block)
+    private static JsonObject ConvertBlock(JsonElement block, out PimPayload? payload)
     {
+        payload = null;
+        int linkSequence = 0;
         string type = String(block, "type") ?? throw new InvalidOperationException("Block type is required.");
         JsonElement content = block.GetProperty("content");
         string? subtype = String(block, "sub_type");
@@ -97,7 +114,13 @@ internal static class MinerUMiddleJsonParser
                 }
 
                 JsonElement body = bodies[0].GetProperty("content");
-                string text = body.ValueKind == JsonValueKind.String ? body.GetString() ?? string.Empty : Inlines(body);
+                if (subtype == "algorithm" && RequiresPim(body))
+                {
+                    payload = new PimTextPayload([new PimParagraph(StructuredInlines(body, ref linkSequence))]);
+                }
+
+                string text = payload != null ? PimContent.BaseText(payload) :
+                    body.ValueKind == JsonValueKind.String ? body.GetString() ?? string.Empty : Inlines(body);
                 item[type == "table" ? "table_body" : "text"] = text;
                 item["code_language"] = String(block, "guess_lang");
                 JsonArray annotations = [];
@@ -118,10 +141,31 @@ internal static class MinerUMiddleJsonParser
                 break;
             }
             case "list" or "index":
-                item["text"] = List(content, 0);
+                payload = List(block);
+                item["text"] = PimContent.Markdown(payload);
                 break;
             default:
-                item["text"] = Inlines(content);
+                if (RequiresPim(content) || type is "phonetic" or "ruby")
+                {
+                    IReadOnlyList<PimInline> nodes = StructuredInlines(content, ref linkSequence);
+                    if (type is "phonetic" or "ruby")
+                    {
+                        nodes =
+                        [
+                            new PimRuby(nodes, String(block, "rt") ?? String(block, "reading") ??
+                                throw new UnsupportedMiddleJsonSemanticsException("Missing block reading."))
+                        ];
+                        item["type"] = "text";
+                    }
+
+                    payload = new PimTextPayload([new PimParagraph(nodes)]);
+                    item["text"] = PimContent.BaseText(payload);
+                }
+                else
+                {
+                    item["text"] = Inlines(content);
+                }
+
                 break;
         }
 
@@ -140,30 +184,118 @@ internal static class MinerUMiddleJsonParser
         return new JsonArray(values.Select(value => (JsonNode?)JsonValue.Create(value * 1000)).ToArray());
     }
 
-    private static string List(JsonElement children, int depth)
+    private static PimListPayload List(JsonElement block)
     {
-        List<string> lines = [];
-        foreach (JsonElement child in children.EnumerateArray())
+        List<PimListItem> items = [];
+        int linkSequence = 0;
+
+        void Append(JsonElement children, int depth)
         {
-            string? type = String(child, "type");
-            JsonElement content = child.GetProperty("content");
-            if (type is "list" or "index")
+            foreach (JsonElement child in children.EnumerateArray())
             {
-                lines.Add(List(content, depth + 1));
-            }
-            else if (type is "text" or "ref_text" or "doc_title" or "paragraph_title")
-            {
-                string indent = new(' ', depth * 2);
-                lines.Add(
-                    indent + "- " + Inlines(content).Replace("\n", "\n" + indent + "  ", StringComparison.Ordinal));
-            }
-            else
-            {
-                throw new InvalidOperationException($"Unsupported list child '{type}'.");
+                string? type = String(child, "type");
+                JsonElement content = child.GetProperty("content");
+                if (type is "list" or "index")
+                {
+                    Append(content, depth + 1);
+                }
+                else if (type is "text" or "ref_text" or "doc_title" or "paragraph_title")
+                {
+                    items.Add(new PimListItem($"i{items.Count + 1}",
+                        child.TryGetProperty("level", out JsonElement level) ? level.GetInt32() : depth,
+                        String(child, "markerText") ?? String(child, "marker"),
+                        child.TryGetProperty("continuesPrevItem", out JsonElement partial) && partial.GetBoolean(),
+                        StructuredInlines(content, ref linkSequence)));
+                }
+                else
+                {
+                    throw new InvalidOperationException($"Unsupported list child '{type}'.");
+                }
             }
         }
 
-        return string.Join("\n", lines);
+        Append(block.GetProperty("content"), 0);
+        return new PimListPayload(
+            block.TryGetProperty("ordered", out JsonElement ordered) && ordered.ValueKind != JsonValueKind.Null
+                ? ordered.GetBoolean()
+                : null,
+            block.TryGetProperty("start", out JsonElement start) && start.ValueKind != JsonValueKind.Null
+                ? start.GetInt32()
+                : null,
+            String(block, "markerStyle") ?? "unknown", items.Count + 1, items);
+    }
+
+    private static bool RequiresPim(JsonElement spans)
+    {
+        return spans.ValueKind == JsonValueKind.Array && spans.EnumerateArray().Any(span =>
+            String(span, "type") is "phonetic" or "ruby" or "underline" ||
+            (span.TryGetProperty("styles", out JsonElement styles) &&
+             styles.EnumerateArray().Any(style => style.GetString() == "underline")) ||
+            (span.TryGetProperty("content", out JsonElement content) && RequiresPim(content)));
+    }
+
+    private static IReadOnlyList<PimInline> StructuredInlines(JsonElement spans, ref int linkSequence)
+    {
+        List<PimInline> nodes = [];
+        foreach (JsonElement span in spans.EnumerateArray())
+        {
+            string? type = String(span, "type");
+            JsonElement content = span.GetProperty("content");
+            string? literal = content.ValueKind == JsonValueKind.String ? content.GetString() : null;
+            if (literal == "")
+            {
+                continue;
+            }
+
+            IReadOnlyList<PimInline> children = literal is null
+                ? StructuredInlines(content, ref linkSequence)
+                : [new PimText(literal)];
+            switch (type)
+            {
+                case "text":
+                    if (span.TryGetProperty("styles", out JsonElement styles))
+                    {
+                        foreach (JsonElement style in styles.EnumerateArray())
+                        {
+                            string kind = style.GetString() switch
+                            {
+                                "bold" => "strong", "italic" or "emphasis" => "em", "strikethrough" => "strike",
+                                "superscript" => "sup", "subscript" => "sub", "underline" => "underline",
+                                _ => throw new UnsupportedMiddleJsonSemanticsException("Unknown inline style.")
+                            };
+                            children = [new PimMark(kind, children)];
+                        }
+                    }
+
+                    nodes.AddRange(children);
+                    break;
+                case "underline":
+                case "code_inline":
+                    nodes.Add(new PimMark(type == "underline" ? type : "code", children));
+                    break;
+                case "ruby":
+                case "phonetic":
+                    string? reading = String(span, "rt") ?? String(span, "reading") ?? String(span, "phonetic");
+                    if (string.IsNullOrEmpty(reading))
+                    {
+                        throw new UnsupportedMiddleJsonSemanticsException("Ruby requires an explicit reading.");
+                    }
+
+                    nodes.Add(new PimRuby(children, reading, String(span, "side") ?? "right",
+                        String(span, "kind") ?? "furigana"));
+                    break;
+                case "hyperlink":
+                    nodes.Add(new PimLink($"link{++linkSequence}", String(span, "url") ?? "", children));
+                    break;
+                case "equation_inline" when literal != null:
+                    nodes.Add(new PimOpaqueInline("latex", 1, literal, literal));
+                    break;
+                default:
+                    throw new UnsupportedMiddleJsonSemanticsException($"Unsupported inline type '{type}'.");
+            }
+        }
+
+        return nodes;
     }
 
     internal static string Inlines(JsonElement spans)
