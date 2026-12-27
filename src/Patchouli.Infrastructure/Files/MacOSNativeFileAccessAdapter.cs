@@ -26,12 +26,53 @@ public sealed class MacOSNativeFileAccessAdapter : INativeFileAccessAdapter
         _nativeCallTimeout = nativeCallTimeout;
     }
 
-    internal static async Task<Result<string>> PrepareImportAsync(string path, CancellationToken cancellationToken)
+    internal static async Task<Result<string>> PrepareImportAsync(string path, CancellationToken cancellationToken,
+        FileImportRequest? request = null)
     {
         string logical = FileLocalityClassifier.LogicalPdfPath(path) ?? path;
-        if (logical != path && (!File.Exists(path) || File.Exists(logical)))
+        if (logical != path && File.Exists(logical))
         {
-            return Result<string>.Failure(FileImportErrorCodes.PathNotFound, "No matching iCloud placeholder.");
+            if (File.Exists(path) || !FileLocalityClassifier.Assess(logical).IsCloudPath)
+            {
+                return Result<string>.Failure(FileImportErrorCodes.PathNotFound,
+                    $"No matching iCloud placeholder. Retry with '{Path.GetFileName(logical)}'.");
+            }
+        }
+
+        if (request?.AuthorizeKindAsync is not null)
+        {
+            FileLocalityAssessment locality = FileLocalityClassifier.Assess(logical);
+            if (locality.Readiness != FileLocalityReadiness.CloudUnready)
+            {
+                return Result<string>.Success(logical);
+            }
+
+            if (!locality.IsCloudPath)
+            {
+                return Result<string>.Failure(File.Exists(logical)
+                    ? FileImportErrorCodes.UnreadableFile
+                    : FileImportErrorCodes.PathNotFound, "The local file is unavailable.");
+            }
+
+            LocalImportKind downloadKind = Path.GetExtension(logical).ToLowerInvariant() switch
+            {
+                ".pdf" => LocalImportKind.Pdf,
+                ".csl" => LocalImportKind.Csl,
+                _ => LocalImportKind.Unknown
+            };
+            if (downloadKind == LocalImportKind.Unknown ||
+                !FileContentSniffer.TryParseKind(request.Kind, out LocalImportKind requested) ||
+                (requested != LocalImportKind.Unknown && requested != downloadKind))
+            {
+                return Result<string>.Failure(FileImportErrorCodes.CloudPlaceholderUnavailable,
+                    "Download the file locally before importing a file with an ambiguous type.");
+            }
+
+            Result permission = await request.AuthorizeKindAsync(downloadKind);
+            if (permission.IsFailure)
+            {
+                return Result<string>.Failure(permission.ErrorCode!, permission.ErrorMessage!);
+            }
         }
 
         NativeFileMaterialization result = await new MacOSNativeFileAccessAdapter()

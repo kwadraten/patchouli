@@ -256,7 +256,7 @@ public sealed class FileImportService : IFileImportService
         if (OperatingSystem.IsMacOS())
         {
             Result<string> prepared =
-                await MacOSNativeFileAccessAdapter.PrepareImportAsync(fullPath, cancellationToken);
+                await MacOSNativeFileAccessAdapter.PrepareImportAsync(fullPath, cancellationToken, request);
             if (prepared.IsFailure)
             {
                 return Result<ValidatedImportFile>.Failure(prepared.ErrorCode!, prepared.ErrorMessage!);
